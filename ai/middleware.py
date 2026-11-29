@@ -155,7 +155,8 @@ class ExternalAuthMiddleware:
         logger.info(f"Middleware init: skip_paths={self.skip_paths}")
 
     def _build_skip_paths(self, raw_paths: str) -> list[str]:
-        default_paths = ["/health", "/ai/assets/", "/ai/api/groq-limits"]
+        # У Check AI для DL своя серверная авторизация по Bearer-токену.
+        default_paths = ["/health", "/ai/assets/", "/ai/api/groq-limits", "/ai/api/check-ai"]
         entries = [*default_paths, *[p.strip() for p in raw_paths.split(",") if p.strip()]]
         normalized = []
         for path in entries:

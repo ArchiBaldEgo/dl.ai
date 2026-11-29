@@ -90,6 +90,47 @@ def _is_program(path):
     )
 
 
+def invalid_batch_file(path, error):
+    return AICheckBatchFile(
+        relative_path=path, status=Status.ERROR, checked_at=timezone.now(), error=error,
+    )
+
+
+def prepare_batch_file(path, upload):
+    form = BatchCheckFileForm(data={}, files={"file": upload})
+    if not form.is_valid():
+        return invalid_batch_file(path, next(iter(form.errors.values()))[0])
+    text = form.cleaned_data["text"]
+    return AICheckBatchFile(
+        relative_path=path, source_text=text,
+        result={"short_input": len(text.split()) < SHORT_INPUT_WORDS},
+    )
+
+
+def save_batch(items, *, user, name, skipped, submission_id=None, api_id=None):
+    fields = {
+        "created_by": user,
+        "checker_name": (user.get_full_name() or user.get_username()) if user is not None else "DL",
+        "skipped_count": skipped,
+        "name": name,
+    }
+    # Очередь увидит пакет только после записи всех его файлов.
+    with transaction.atomic():
+        if api_id:
+            batch, created = AICheckBatch.objects.get_or_create(api_id=api_id, defaults=fields)
+        elif submission_id:
+            batch, created = AICheckBatch.objects.get_or_create(
+                created_by=user, submission_id=submission_id, defaults=fields,
+            )
+        else:
+            batch, created = AICheckBatch.objects.create(**fields), True
+        if created:
+            for item in items:
+                item.batch_id = batch.pk
+            AICheckBatchFile.objects.bulk_create(items, batch_size=20)
+    return batch
+
+
 def _submit_batch(request):
     batch_form = BatchCheckForm(request.POST)
     if not batch_form.is_valid():
@@ -122,38 +163,9 @@ def _submit_batch(request):
     if sum(upload.size for upload in programs.values()) > MAX_BATCH_MIB * 1024 * 1024:
         return JsonResponse({"error": f"Общий размер программ в пакете — до {MAX_BATCH_MIB} МиБ."}, status=400)
 
-    items = []
-    for path, upload in sorted(programs.items()):
-        form = BatchCheckFileForm(data={}, files={"file": upload})
-        item = AICheckBatchFile(relative_path=path)
-        if form.is_valid():
-            item.source_text = form.cleaned_data["text"]
-            item.result["short_input"] = len(item.source_text.split()) < SHORT_INPUT_WORDS
-        else:
-            item.status = Status.ERROR
-            item.checked_at = timezone.now()
-            item.error = next(iter(form.errors.values()))[0]
-        items.append(item)
-
-    # Работа становится видна очереди только после записи всех её файлов.
-    batch_fields = {
-        "checker_name": request.user.get_full_name() or request.user.get_username(),
-        "skipped_count": skipped,
-        "name": batch_form.cleaned_data["name"],
-    }
-    with transaction.atomic():
-        if submission_id:
-            # Уникальность в БД также защищает от двух одновременных отправок.
-            batch, created = AICheckBatch.objects.get_or_create(
-                created_by=request.user, submission_id=submission_id, defaults=batch_fields,
-            )
-            if not created:
-                return _batch_created_response(batch)
-        else:
-            batch = AICheckBatch.objects.create(created_by=request.user, **batch_fields)
-        for item in items:
-            item.batch_id = batch.pk
-        AICheckBatchFile.objects.bulk_create(items, batch_size=20)
+    items = [prepare_batch_file(path, upload) for path, upload in sorted(programs.items())]
+    batch = save_batch(items, user=request.user, name=batch_form.cleaned_data["name"],
+                       skipped=skipped, submission_id=submission_id)
     return _batch_created_response(batch)
 
 

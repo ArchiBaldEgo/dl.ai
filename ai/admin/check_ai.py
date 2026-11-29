@@ -105,7 +105,11 @@ class CheckAiForm(forms.Form):
         has_control_characters = upload and re.search(r"[\x01-\x08\x0e-\x1f\x7f-\x9f]", text)
         if "\x00" in text or has_control_characters:
             raise forms.ValidationError("Для проверки нужен обычный текст или исходный код.")
-        if len(text.encode("utf-8")) > max_bytes:
+        try:
+            size = len(text.encode("utf-8"))
+        except UnicodeEncodeError as exc:
+            raise forms.ValidationError("Текст содержит недопустимые символы.") from exc
+        if size > max_bytes:
             raise forms.ValidationError(f"Максимальный размер текста — {self.max_input_mib} МиБ.")
         data["text"] = text
         return data
@@ -118,7 +122,7 @@ def _record_single_check(user, data, started_at, duration_seconds, result, error
             kind=AICheckBatch.Kind.SINGLE,
             created_by=user,
             created_at=started_at,
-            checker_name=user.get_full_name() or user.get_username(),
+            checker_name=(user.get_full_name() or user.get_username()) if user is not None else "DL",
             name=data["name"],
         )
         check.files.create(
@@ -130,6 +134,21 @@ def _record_single_check(user, data, started_at, duration_seconds, result, error
             checked_at=timezone.now(),
             duration_seconds=duration_seconds,
         )
+    return check
+
+
+def run_single_check(user, data):
+    text = data["text"]
+    started_at = timezone.now()
+    started = monotonic()
+    result, error, status = None, None, 200
+    try:
+        result = check_text(text)
+        result["short_input"] = len(text.split()) < SHORT_INPUT_WORDS
+    except PangramError as exc:
+        status, error = exc.status, str(exc)
+    check = _record_single_check(user, data, started_at, monotonic() - started, result, error)
+    return check, result, error, status
 
 
 @require_http_methods(["GET", "POST"])
@@ -144,15 +163,7 @@ def admin_check_ai_view(request):
     if request.method == "POST":
         form = CheckAiForm(request.POST, request.FILES)
         if form.is_valid():
-            text = form.cleaned_data["text"]
-            started_at = timezone.now()
-            started = monotonic()
-            try:
-                result = check_text(text)
-                result["short_input"] = len(text.split()) < SHORT_INPUT_WORDS
-            except PangramError as exc:
-                status, error = exc.status, str(exc)
-            _record_single_check(request.user, form.cleaned_data, started_at, monotonic() - started, result, error)
+            _, result, error, status = run_single_check(request.user, form.cleaned_data)
         else:
             status = 400
 
