@@ -1,6 +1,7 @@
 """API проверки решений для серверной интеграции с DL."""
 
 import json
+import re
 from collections import Counter
 from functools import wraps
 from io import BytesIO
@@ -147,14 +148,22 @@ def submit_batch(request):
         return JsonResponse({"error": f"Размер RAR ограничен {MAX_BATCH_MIB} МиБ."}, status=413)
 
     items = []
+    skipped = 0
     try:
         for path, content in read_rar(
             archive, max_files=MAX_BATCH_FILES, max_total_bytes=max_total_bytes,
             max_file_bytes=BatchCheckFileForm.max_input_mib * 1024 * 1024, is_program=_is_program,
         ):
+            if path.casefold() == "readme.txt":
+                skipped += 1
+                continue
             if content is None:
-                message = ("Формат файла не поддерживается." if not _is_program(path)
-                           else f"Максимальный размер программы — {BatchCheckFileForm.max_input_mib} МиБ.")
+                if path.lower().endswith(".prd"):
+                    message = "Файл проекта HLCCAD (.prd) двоичный. Для Pangram нужен текстовый исходник."
+                elif not _is_program(path):
+                    message = "Формат файла не поддерживается."
+                else:
+                    message = f"Максимальный размер программы — {BatchCheckFileForm.max_input_mib} МиБ."
                 item = invalid_batch_file(path, message)
             else:
                 item = prepare_batch_file(path, SimpleUploadedFile(path.rsplit("/", 1)[-1], content))
@@ -164,9 +173,9 @@ def submit_batch(request):
     except ArchiveReaderUnavailable as exc:
         return JsonResponse({"error": str(exc)}, status=503)
     if not items:
-        return JsonResponse({"error": "В архиве нет файлов."}, status=400)
+        return JsonResponse({"error": "В архиве нет файлов решений."}, status=400)
 
-    batch = save_batch(items, user=None, name=form.cleaned_data["name"], skipped=0, api_id=batch_id)
+    batch = save_batch(items, user=None, name=form.cleaned_data["name"], skipped=skipped, api_id=batch_id)
     return _accepted_batch(batch)
 
 
@@ -197,7 +206,12 @@ def _result_archive(batch, state):
 
 def _results_json(batch):
     files = list(batch.files.order_by("relative_path").values("relative_path", "status", "result"))
-    ids = [file["relative_path"].split("/", 1)[0] for file in files]
+    ids = []
+    for file in files:
+        path = file["relative_path"]
+        # Экспорт DL добавляет пару идентификаторов к имени файла решения.
+        match = re.search(r"\(uid=(\d+),\s*qid=(\d+)\)\.[^./]+$", path, re.IGNORECASE)
+        ids.append(f"uid={match[1]},qid={match[2]}" if match else path.split("/", 1)[0])
     id_counts = Counter(ids)
     outcomes = []
     for file, solution_id in zip(files, ids):

@@ -11,6 +11,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from .admin.batch_check import _is_program
 from .models import AICheckBatch, AICheckBatchFile
 from .services.check_ai_queue import process_next_file
 
@@ -118,6 +119,39 @@ class CheckAiApiTests(TestCase):
         url = reverse("dl_check_ai_batch_results", args=[batch.api_id])
         response = self.client.get(url, {"format": "json"}, **self.auth)
         self.assertEqual([item["id"] for item in response.json()], ["old/subfolder/a.py", "old/subfolder/b.py"])
+
+    @patch("ai.services.check_ai_queue.check_text")
+    def test_binary_prd_keeps_uid_qid_without_a_fake_score(self, check):
+        response = self.client.post(reverse("dl_check_ai_batch"), {
+            "archive": _rar([("student(uid=123,qid=456).prd", b"HLCCAD Project file\x00"),
+                             ("readme.txt", b"list")]),
+        }, **self.auth)
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(response.json()["total"], 1)
+        results_url = response.json()["results_url"]
+        self.assertEqual(self.client.get(results_url, {"format": "json"}, **self.auth).json(), [
+            {"id": "uid=123,qid=456", "status": "error", "percent_ai": None},
+        ])
+        check.assert_not_called()
+
+    def test_dl_text_extensions_are_queued_and_keep_uid_qid(self):
+        for extension in ("g131", "g131x64", "g142", "ppw26"):
+            self.assertTrue(_is_program(f"student(uid=123,qid=456).{extension}"))
+        response = self.client.post(reverse("dl_check_ai_batch"), {
+            "archive": _rar([("student(uid=123,qid=456).g131", b"int main() { return 0; }"),
+                             ("student(uid=123,qid=457).ppw26", b"begin writeln(1); end."),
+                             ("readme.txt", b"names")]),
+        }, **self.auth)
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(response.json()["total"], 2)
+        batch = AICheckBatch.objects.get(api_id=response.json()["batch_id"])
+        self.assertEqual(batch.skipped_count, 1)
+        self.assertEqual(set(batch.files.values_list("source_text", flat=True)),
+                         {"int main() { return 0; }", "begin writeln(1); end."})
+        batch.files.update(status=AICheckBatchFile.Status.ERROR, checked_at=timezone.now())
+        response = self.client.get(response.json()["results_url"], {"format": "json"}, **self.auth)
+        self.assertEqual({item["id"] for item in response.json()},
+                         {"uid=123,qid=456", "uid=123,qid=457"})
 
     def test_invalid_archive_is_rejected_and_admin_batches_are_not_exposed(self):
         url = reverse("dl_check_ai_batch")

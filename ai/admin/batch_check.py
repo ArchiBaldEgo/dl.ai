@@ -29,6 +29,7 @@ PROGRAM_EXTENSIONS = frozenset("""
     .exs .f .f90 .fs .fsx .go .h .hh .hpp .hs .hxx .java .jl .js .jsx .kts .kt
     .lisp .lpr .lua .m .mjs .ml .mli .nim .ocaml .p .pas .php .pl .pp .pro .py .pyw .r .rb
     .rs .scala .scm .sh .sql .swift .tcl .ts .tsx .vb .vbs .zig
+    .g131 .g131x64 .g142 .ppw26
 """.split())
 IGNORED_FOLDERS = frozenset({"__pycache__", "node_modules", "venv"})
 Status = AICheckBatchFile.Status
