@@ -75,15 +75,17 @@ services:
     networks:
       - shared-network
 
-  # Планировщик под самим основным сервисом
-  scheduler:
-    build: .
-    container_name: "dl_ai_web_scheduler${PROJ_PREFIX:-}"
-    command: python manage.py scheduler
-    env_file: [.env]
-    depends_on: [db, redis]
-    restart: unless-stopped
-    networks: [shared-network]
+  # Планировщик отключён (2026-11-30, повелитель): сборка scheduler падала на
+  # apt-get из-за DNS к deb.debian.org. Сервис закомментирован, чтобы `up -d`
+  # не тянул его сборку. Включить обратно — раскомментировать блок.
+  # scheduler:
+  #   build: .
+  #   container_name: "dl_ai_web_scheduler${PROJ_PREFIX:-}"
+  #   command: python manage.py scheduler
+  #   env_file: [.env]
+  #   depends_on: [db, redis]
+  #   restart: unless-stopped
+  #   networks: [shared-network]
 
   db:
     image: postgres:14
