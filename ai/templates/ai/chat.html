@@ -10,6 +10,9 @@
 
 {% block extra_css %}
     <link rel="stylesheet" href="/ai/assets/admin/css/chat.css?v=3"/>
+    {% comment %}Зимний снег: слой снежинок и кнопка-переключатель создаются
+    snow.js, стили — в snow.css. Только на странице чата.{% endcomment %}
+    <link rel="stylesheet" href="/ai/assets/admin/css/snow.css?v=1"/>
 {% endblock %}
 
 {% block form_content %}
@@ -43,6 +46,11 @@
 _top_panel.html, здесь только место для неё.{% endcomment %}
 {% block extra_buttons %}
 <div class="composer-model" id="composerModelSlot"></div>
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script src="/ai/assets/admin/js/snow.js?v=1" defer></script>
 {% endblock %}
 
 {% block extra_body_script %}

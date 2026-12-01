@@ -1,0 +1,120 @@
+/* ==========================================================================
+   snow.css — зимний снег на странице чата (/ai/chat/).
+
+   Подключается ТОЛЬКО из chat.html (extra_css) и работает под
+   body.ai-page--chat: на «Реши задачу», «В чём ошибка» и «Мои AI-модели»
+   снега нет.
+
+   Слой создаёт snow.js (вариант «CSS-анимация на сгенерированных
+   элементах»): он строит #snowLayer и ~60 <span class="snowflake"> с
+   рандомными CSS-переменными (--left/--size/--opacity/--drift/--spin и
+   animation-duration/delay), а всё движение рисует CSS на transform —
+   дёшево для браузера, без таймеров и requestAnimationFrame.
+
+   Слой декоративный: pointer-events: none (не перехватывает клики по ленте
+   и композеру) и z-index ниже модалки инструкции (3000) и тура-визарда
+   (12000+), поэтому снег не лезет поверх диалогов.
+   ========================================================================== */
+
+.ai-page--chat .snow-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.ai-page--chat .snow-layer.is-off {
+    display: none;
+}
+
+/* Скрытая вкладка / свёрнутое окно: анимация замирает, а не жжёт CPU. */
+.ai-page--chat .snow-layer.is-paused .snowflake {
+    animation-play-state: paused;
+}
+
+.ai-page--chat .snowflake {
+    position: absolute;
+    top: -12vh;
+    left: var(--left, 0%);
+    font-size: var(--size, 14px);
+    line-height: 1;
+    /* Голубой, чтобы снежинки были видны и на белом фоне, и в тёмной теме. */
+    color: #3f8cf0;
+    opacity: var(--opacity, 0.7);
+    user-select: none;
+    will-change: transform;
+    animation-name: ai-snow-fall;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+    animation-duration: var(--duration, 12s);
+    animation-delay: var(--delay, 0s);
+}
+
+@keyframes ai-snow-fall {
+    from {
+        transform: translate3d(0, -12vh, 0) rotate(0deg);
+    }
+    to {
+        transform: translate3d(var(--drift, 0px), 112vh, 0) rotate(var(--spin, 180deg));
+    }
+}
+
+/* Кнопка «снег» — квадрат со снежинкой в правом верхнем углу. */
+.ai-page--chat .snow-toggle {
+    position: fixed;
+    top: 8px;
+    right: 12px;
+    z-index: 60;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    box-sizing: border-box;
+    font-family: inherit;
+    font-size: 18px;
+    line-height: 1;
+    color: #3f8cf0;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px var(--shadow);
+    cursor: pointer;
+    transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+}
+
+.ai-page--chat .snow-toggle:hover {
+    background-color: var(--bg-toggle);
+}
+
+.ai-page--chat .snow-toggle[aria-pressed="false"] {
+    color: var(--text-muted);
+    opacity: 0.6;
+}
+
+.ai-page--chat .snow-toggle:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+
+/* Кнопка фиксированная, поэтому в шапке резервируем место справа, чтобы
+   контролы (например, виджет лимитов) не уезжали под неё. */
+.ai-page--chat .line-panel {
+    padding-right: 56px;
+}
+
+@media (max-width: 720px) {
+    .ai-page--chat .snow-toggle {
+        top: 6px;
+        right: 8px;
+        width: 32px;
+        height: 32px;
+        font-size: 16px;
+    }
+
+    .ai-page--chat .line-panel {
+        padding-right: 48px;
+    }
+}
