@@ -1274,6 +1274,47 @@ function toggleVoiceControls() {
     }
 }
 
+// Меню «Голосовой режим» — закрытие кликом мимо и Escape. Без этого панель
+// оставалась открытой, пока не нажмёшь её кнопку ещё раз, и перекрывала поле
+// ввода. Закрываем через toggleVoiceControls: он же останавливает запись и
+// синтез речи, иначе микрофон остался бы включённым.
+function initVoiceMenuDismiss() {
+    var wrapper = document.querySelector('.voice-menu-wrapper');
+    if (!wrapper) return;
+
+    // Открытость считаем по двум признакам: класс .open (клик по кнопке) и
+    // inline display:flex (панель восстановлена из cookie при загрузке, класс
+    // тогда никто не ставит) — иначе закрытие не сработало бы для
+    // восстановленного меню.
+    function voiceMenuOpen() {
+        if (wrapper.classList.contains('open')) return true;
+        var controls = document.getElementById('voiceControls');
+        return !!(controls && controls.style.display === 'flex');
+    }
+
+    function closeVoiceMenu() {
+        if (!voiceMenuOpen()) return;
+        wrapper.classList.remove('open');
+        var controls = document.getElementById('voiceControls');
+        if (controls && controls.style.display === 'flex') {
+            toggleVoiceControls();
+        }
+        if (typeof saveSelections === 'function') saveSelections();
+    }
+
+    document.addEventListener('click', function (event) {
+        if (!voiceMenuOpen()) return;
+        var target = event.target;
+        if (target && target.closest && target.closest('.voice-menu-wrapper')) return;
+        closeVoiceMenu();
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape') return;
+        closeVoiceMenu();
+    });
+}
+
 async function initMediaRecorder() {
     try {
         audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1613,6 +1654,7 @@ var localization = {
         placeholder: "Задайте вопрос (желательно на английском во избежание ошибок), для красивого форматирования оберните код в ```(буква Ё на клавиатуре)\nПример форматирования кода:\n```\nprint('Hello, world!')\n```",
         adminPanel: "Админ-Панель",
         myModels: "Мои AI-модели",
+        chatPlaceholder: "Введите ваш запрос",
         testPanel: "Тест-панель",
         chat: "Чат с DLAI",
         decideTask: "Реши задачу",
@@ -1749,6 +1791,7 @@ var localization = {
         placeholder: "Ask a question (preferably in English to avoid errors), for nice formatting wrap the code in ```\nExample of code formatting:\n```\nprint('Hello, world!')\n```",
         adminPanel: "Admin Panel",
         myModels: "My AI models",
+        chatPlaceholder: "Type your request",
         testPanel: "Test Panel",
         chat: "Chat with DLAI",
         decideTask: "Solve the task",
@@ -1883,6 +1926,7 @@ var localization = {
         placeholder: "Posez une question (de préférence en anglais pour éviter les erreurs), pour un bon formatage, encadrez le code dans ```\nExemple de formatage du code:\n```\nprint('Hello, world!')\n```",
         adminPanel: "Panneau Admin",
         myModels: "Mes modèles IA",
+        chatPlaceholder: "Saisissez votre requête",
         testPanel: "Panneau Test",
         chat: "Chat avec DLAI",
         decideTask: "Résoudre la tâche",
@@ -2309,7 +2353,15 @@ function initAccordionForMessages() {
         }
     });
 
+    window._accordionRoles = roles;
+
     if (allMessages.length > 0) {
+        // Чат (/ai/chat/) показывает переписку раскрытой — как обычный
+        // мессенджер (флаг window.AI_CHAT_AUTOEXPAND выставляет chat.html).
+        if (window.AI_CHAT_AUTOEXPAND) {
+            expandAllMessages();
+            return;
+        }
         var lastLi = allMessages[allMessages.length - 1];
         var lastBtn = lastLi.querySelector('.accordion');
         var lastPanel = lastLi.querySelector('.panel');
@@ -2321,7 +2373,34 @@ function initAccordionForMessages() {
             lastBtn.textContent = L.show(L.role(lastRole));
         }
     }
-    window._accordionRoles = roles;
+}
+
+// Чат: раскрыть все сообщения ленты (роль-чип остаётся переключателем —
+// клик по нему по-прежнему сворачивает отдельное сообщение).
+function expandAllMessages() {
+    var messages = document.getElementById('messages');
+    if (!messages) return;
+    // Только прямые потомки #messages — вложенные li из markdown-списков
+    // внутри панелей не трогаем (как в initAccordionForMessages).
+    var allMessages = messages.querySelectorAll(':scope > li');
+    var L = _accordionLabels();
+    var roles = window._accordionRoles || [];
+    // Автоскролл вниз — только если пользователь и так читал конец ленты.
+    var wasAtBottom = (messages.scrollHeight - messages.scrollTop - messages.clientHeight) < 240;
+
+    allMessages.forEach(function(li, idx) {
+        var btn = li.querySelector('.accordion');
+        var panel = li.querySelector('.panel');
+        if (!btn || !panel) return;
+        var role = roles[idx] || 'other';
+        panel.classList.add('open');
+        btn.classList.add('active');
+        btn.textContent = L.hide(L.role(role));
+    });
+
+    if (wasAtBottom) {
+        messages.scrollTo({ top: messages.scrollHeight, behavior: 'auto' });
+    }
 }
 
 // Подпись «Последнее обновление» в сайдбаре (base_chat.html) — переводится
@@ -2349,6 +2428,10 @@ function updateAccordionLabels() {
 }
 
 function collapseAllMessages() {
+    if (window.AI_CHAT_AUTOEXPAND) {
+        expandAllMessages();
+        return;
+    }
     // Только прямые потомки #messages (как в initAccordionForMessages):
     // querySelectorAll('li') зацепил бы вложенные li из markdown-списков
     // внутри панелей — индексы ролей съезжали бы и кнопки получали «Други».
@@ -2485,7 +2568,8 @@ document.addEventListener("keydown", function(event) {
 
 // === Common: theme toggle (light/dark), persisted in localStorage('ai-theme') ===
 // Атрибут data-theme на <html> выставляется инлайн-скриптом в <head> до отрисовки
-// (без FOUC) — по умолчанию 'light'. Здесь только переключаем по клику и храним выбор.
+// (без FOUC): сохранённый выбор, а если его нет — тема системы
+// (prefers-color-scheme). Здесь только переключаем по клику и храним выбор.
 
 var AI_THEME_KEY = 'ai-theme';
 
@@ -2697,6 +2781,7 @@ document.addEventListener('DOMContentLoaded', initUserDocs);
 document.addEventListener('DOMContentLoaded', initAiTaskNodeId);
 document.addEventListener('DOMContentLoaded', initTypeSwitcher);
 document.addEventListener('DOMContentLoaded', initCommonPageActions);
+document.addEventListener('DOMContentLoaded', initVoiceMenuDismiss);
 
 // === Conversation persistence across reloads (until «Clear Context») ===
 // Каждое пришедшее по WS сообщение диалога (эхо пользователя «Обрабатываю

@@ -1,0 +1,396 @@
+/* ==========================================================================
+   chat.css — раскладка страницы «Чат с DLAI» (/ai/chat/).
+
+   Подключается ТОЛЬКО из chat.html (extra_css) и работает под
+   body.ai-page--chat: остальные клиентские страницы («Реши задачу»,
+   «В чём ошибка», «Мои AI-модели») остаются на своей раскладке из
+   ai.css / decide_task.css / find_error.css.
+
+   Что заменяет старую раскладку «лента слева + огромная форма справа»:
+   одна колонка по центру — лента сообщений сверху (растёт, скроллится),
+   композер прижат к низу страницы.
+
+   DOM не меняется: все ID/классы — контракт ai-common.js и
+   chat_template.js (#messages, #chatForm, #messageText, .buttons-block,
+   button.accordion + .panel). Специфичность селекторов выше базовых
+   (.ai-page--chat + #id), поэтому тема (ai_theme.css подключается позже)
+   продолжает работать через переменные --bg-* / --text-*.
+   ========================================================================== */
+
+/* --- Каркас страницы ---------------------------------------------------- */
+
+.ai-page--chat #content {
+    padding-bottom: 28px; /* место под фиксированный футер «Загрузка: …» */
+}
+
+/* Шапка: плоская полоса поверхности с тонкой границей вместо серой панели. */
+.ai-page--chat .line-panel {
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 16px 12px 16px;
+    gap: 10px;
+    box-shadow: 0 1px 2px var(--shadow);
+    z-index: 20;
+}
+
+.ai-page--chat #content > hr {
+    display: none;
+}
+
+/* --- Лента сообщений ---------------------------------------------------- */
+
+.ai-page--chat .blo {
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+    background: var(--bg-body);
+}
+
+.ai-page--chat #messages {
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: 920px;
+    min-height: 0;
+    height: auto;
+    margin: 0 auto;
+    padding: 20px 20px 4px 20px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+}
+
+/* Сообщение = роль-чип + пузырь. */
+.ai-page--chat #messages > li {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin: 0 0 18px 0;
+    font-size: 15px;
+    border-left: 0;
+    background: transparent;
+}
+
+.ai-page--chat #messages > li.msg-user {
+    align-items: flex-end;
+}
+
+/* Клик по роли по-прежнему сворачивает/разворачивает сообщение — но это
+   ненавязчивый чип, а не цветная полоса на всю ширину. */
+.ai-page--chat #messages > li > .accordion {
+    order: 0;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 2px 8px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-muted);
+    box-shadow: none;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ai-page--chat #messages > li > .accordion:hover,
+.ai-page--chat #messages > li > .accordion.active {
+    background: var(--bg-accordion);
+    color: var(--text-primary);
+}
+
+.ai-page--chat #messages > li > .accordion:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+
+/* Пузырь сообщения. */
+.ai-page--chat #messages > li > .panel {
+    box-sizing: border-box;
+    padding: 12px 16px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--bg-surface);
+    box-shadow: 0 1px 2px var(--shadow);
+    max-width: 100%;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    line-height: 1.55;
+    font-size: 15px;
+}
+
+.ai-page--chat #messages > li.msg-user > .panel {
+    background: var(--bg-msg-user);
+    border-color: transparent;
+    border-bottom-right-radius: 6px;
+    max-width: min(100%, 680px);
+}
+
+.ai-page--chat #messages > li.msg-assistant > .panel {
+    width: 100%;
+    border-bottom-left-radius: 6px;
+}
+
+.ai-page--chat #messages > li.msg-dl > .panel {
+    background: var(--bg-msg-dl);
+    border-color: #ffb300;
+}
+
+/* Отказ DL (canUseAi) — сообщение без аккордеона. */
+.ai-page--chat #messages > li > .ai-disabled-notice {
+    padding: 12px 16px;
+    border: 1px solid #d64545;
+    border-radius: 16px;
+    background: rgba(214, 69, 69, 0.08);
+}
+
+/* --- Содержимое пузыря (markdown из convertMarkdownToHTML) -------------- */
+
+.ai-page--chat #messages .panel > :first-child { margin-top: 0; }
+.ai-page--chat #messages .panel > :last-child { margin-bottom: 0; }
+
+.ai-page--chat #messages .panel p {
+    margin: 0 0 10px 0;
+}
+
+.ai-page--chat #messages .panel h1,
+.ai-page--chat #messages .panel h2,
+.ai-page--chat #messages .panel h3,
+.ai-page--chat #messages .panel h4,
+.ai-page--chat #messages .panel h5,
+.ai-page--chat #messages .panel h6 {
+    font-size: 17px;
+    line-height: 1.35;
+    margin: 14px 0 8px 0;
+    color: var(--text-primary);
+}
+
+.ai-page--chat #messages .panel ul,
+.ai-page--chat #messages .panel ol {
+    margin: 0 0 10px 0;
+    padding-left: 22px;
+}
+
+.ai-page--chat #messages .panel li {
+    font-size: inherit;
+    line-height: 1.55;
+}
+
+.ai-page--chat #messages .panel a {
+    color: var(--accent-blue);
+}
+
+.ai-page--chat #messages .panel img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 10px;
+}
+
+.ai-page--chat #messages .panel pre {
+    margin: 10px 0;
+    padding: 12px 14px;
+    background: var(--bg-accordion);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.ai-page--chat #messages .panel code {
+    font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+    font-size: 0.92em;
+    padding: 1px 5px;
+    border-radius: 6px;
+    background: var(--bg-accordion);
+}
+
+.ai-page--chat #messages .panel pre code {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: inherit;
+}
+
+/* Блок «Размышления» модели над ответом. */
+.ai-page--chat #messages .panel .think {
+    margin: 0 0 10px 0;
+    padding: 10px 12px;
+    border: 0;
+    border-left: 3px solid var(--accent-blue);
+    border-radius: 10px;
+    background: var(--bg-think);
+    box-shadow: none;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+}
+
+/* --- Композер (прижат к низу) ------------------------------------------- */
+
+.ai-page--chat .dv {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 920px;
+    height: auto;
+    margin: 0 auto;
+    padding: 6px 20px 10px 20px;
+}
+
+/* Ручка ресайза в одноколоночной раскладке не нужна. */
+.ai-page--chat .resize-button {
+    display: none;
+}
+
+.ai-page--chat .dv form {
+    height: auto;
+    max-height: none;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--bg-surface);
+    box-shadow: 0 6px 20px var(--shadow);
+    overflow: visible;
+}
+
+.ai-page--chat #messageText {
+    flex: 0 0 auto;
+    width: 100%;
+    height: 56px;
+    min-height: 56px;
+    max-height: 200px;
+    margin: 0;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 15px;
+    line-height: 1.5;
+    resize: none;
+}
+
+.ai-page--chat #messageText::placeholder {
+    color: var(--text-muted);
+}
+
+.ai-page--chat #messageText:focus {
+    outline: none;
+}
+
+/* Ряд кнопок: «Отправить» — основное действие справа, «Очистить» — тихое. */
+.ai-page--chat .buttons-block {
+    height: auto;
+    margin: 2px 0 0 0;
+    gap: 8px;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+}
+
+.ai-page--chat .dv .buttons-block button {
+    flex: 0 0 auto;
+    width: auto;
+    height: 38px;
+    padding: 0 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-secondary);
+    box-shadow: none;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.ai-page--chat .dv .buttons-block button:hover {
+    background: var(--bg-accordion);
+    color: var(--text-primary);
+}
+
+.ai-page--chat .dv .buttons-block button[type="submit"] {
+    padding: 0 22px;
+    border-color: var(--accent-blue);
+    background: var(--accent-blue);
+    color: #ffffff;
+}
+
+.ai-page--chat .dv .buttons-block button[type="submit"]:hover {
+    background: var(--accent-blue);
+    filter: brightness(1.08);
+    color: #ffffff;
+}
+
+.ai-page--chat .dv .buttons-block button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+/* Селектор модели переезжает из шапки в этот слот композера
+   (chat_template.js::moveModelSelectorToComposer): вопрос и «кем спросить» —
+   один ряд. Высота/радиус совпадают с кнопками ряда. */
+.ai-page--chat .composer-model {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    order: -1; /* всегда левее «Отправить»/«Очистить контекст» */
+    margin-right: auto;
+    min-width: 0;
+}
+
+.ai-page--chat .composer-model #select {
+    flex: 0 1 auto;
+    /* Резерв ширины (ai-common.js::reserveModelSelectWidth) ставит inline
+       min-width: — в композере он мешает сжиматься на узких экранах, а цифр
+       статистики в чате нет вовсе (displayStatsForOption для чата — null). */
+    min-width: 0 !important;
+    max-width: 260px;
+    height: 38px;
+    border-radius: 10px;
+    font-size: 14px;
+}
+
+.ai-page--chat .composer-model .think-toggle {
+    height: 38px;
+    border-radius: 10px;
+}
+
+/* --- Узкие экраны ------------------------------------------------------- */
+
+@media (max-width: 720px) {
+    .ai-page--chat .line-panel {
+        padding: 8px 12px 10px 12px;
+    }
+
+    .ai-page--chat #messages {
+        padding: 14px 12px 4px 12px;
+    }
+
+    .ai-page--chat .dv {
+        padding: 4px 12px 8px 12px;
+    }
+
+    .ai-page--chat #messages > li.msg-user > .panel {
+        max-width: 92%;
+    }
+
+    /* Модель — отдельной строкой над кнопками, на всю ширину. */
+    .ai-page--chat .composer-model {
+        flex: 1 0 100%;
+        margin-right: 0;
+        margin-bottom: 2px;
+    }
+
+    .ai-page--chat .composer-model #select {
+        flex: 1 1 auto;
+        max-width: none;
+    }
+}

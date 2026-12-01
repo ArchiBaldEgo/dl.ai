@@ -6,6 +6,25 @@
  * Здесь только специфика чата: sendMessage (type=1), simulateSend, selectLang handler, window.onload.
  */
 
+// === Модель — в композере (только страница чата) ===========================
+//
+// В шапке селектор моделей делил строку с языком/режимом/навигацией, хотя в
+// чате он относится к самому действию: «спросить» и «кем спросить» — один ряд.
+// Элемент ПЕРЕЕЗЖАЕТ в слот #composerModelSlot из chat.html, а не дублируется:
+// #select и #thinkToggleBtn — контракт ai-common.js (restoreSelections,
+// initModelSelectorStats, initThinkToggle) и ai-wizard.js. Перенос выполняется
+// на верхнем уровне файла (defer-скрипты идут по порядку), поэтому все
+// инициализаторы на DOMContentLoaded/window.onload уже видят его на новом
+// месте. Остальные клиентские страницы шапку не меняют.
+(function moveModelSelectorToComposer() {
+    var slot = document.getElementById('composerModelSlot');
+    var select = document.getElementById('select');
+    if (!slot || !select) return;
+    slot.appendChild(select);
+    var think = document.getElementById('thinkToggleBtn');
+    if (think) slot.appendChild(think);
+})();
+
 // === PDF-вложение (только чат, только модели со зрением) ====================
 //
 // Файл НЕ отправляется модели: браузер шлёт его на /ai/api/pdf/, сервер
@@ -210,6 +229,15 @@ function simulateSend() {
     saveSharedText();
 }
 
+// Поле ввода растёт под текст (до max-height из chat.css), чтобы длинный
+// вопрос было видно целиком, а не в окошке на две строки.
+function autoGrowComposer() {
+    var input = document.getElementById('messageText');
+    if (!input) return;
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 200) + 'px';
+}
+
 function sendMessage(event) {
     event.preventDefault();
     if (!ws) { alert(getUiString('notConnected', "Соединение не установлено. Пожалуйста, подождите...")); return; }
@@ -242,6 +270,7 @@ function sendMessage(event) {
     setRequestLock(true);
     notEnter = true;
     input.value = '';
+    autoGrowComposer();
     if (hasPdf) clearPendingPdf(true);
     saveSharedText();
 }
@@ -256,8 +285,13 @@ document.getElementById("selectLang").addEventListener("change", function() {
     var clearBtn = document.querySelector("#clearContextBtn");
     if (clearBtn) clearBtn.textContent = localization[selectedLang].clear;
 
+    // В чате — короткая подсказка вместо многострочного placeholder
+    // (chatPlaceholder): текст должен переключаться вместе с языком, в том
+    // числе при восстановлении языка из cookie (оно диспатчит это же событие).
     var messageText = document.getElementById("messageText");
-    if (messageText) messageText.setAttribute("placeholder", localization[selectedLang].placeholder);
+    if (messageText) {
+        messageText.setAttribute("placeholder", (localization[selectedLang] || {}).chatPlaceholder || "");
+    }
 
     var testPanelLink = document.getElementById("testPanelLink");
     if (testPanelLink) testPanelLink.textContent = localization[selectedLang].testPanel;
@@ -314,6 +348,9 @@ window.onload = function() {
     restorePersistedMessages();
     document.getElementById("selectLang").dispatchEvent(new Event("change"));
     initAccordionForMessages();
+    // Лента раскрыта — открываем её на последнем сообщении, а не на первом.
+    var messagesList = document.getElementById('messages');
+    if (messagesList) messagesList.scrollTop = messagesList.scrollHeight;
     restoreSharedText();
     updateVoiceStatus(getVoiceStatusText('ready'));
     initSelectionPersistence();
@@ -329,7 +366,11 @@ window.onload = function() {
     }
 
     var messageText = document.getElementById('messageText');
-    if (messageText) messageText.addEventListener('input', saveSharedText);
+    if (messageText) {
+        messageText.addEventListener('input', saveSharedText);
+        messageText.addEventListener('input', autoGrowComposer);
+    }
+    autoGrowComposer();
 
     // Автозагрузка условия задачи из DL-ссылки (?nid=…): кнопка «Чат с DLAI»
     // на странице задачи ведёт сюда. Раньше nid игнорировался; теперь, если

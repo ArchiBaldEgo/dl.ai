@@ -1,15 +1,24 @@
 {% extends "ai/base_chat.html" %}
 
+{% block body_class %} class="ai-page--chat"{% endblock %}
+
 {% block extra_meta %}
     {% if external_session_id %}
     <meta name="external-session-id" content="{{ external_session_id }}">
     {% endif %}
 {% endblock %}
 
+{% block extra_css %}
+    <link rel="stylesheet" href="/ai/assets/admin/css/chat.css?v=3"/>
+{% endblock %}
+
 {% block form_content %}
+    {% comment %}Короткая подсказка вместо многострочного t.placeholder (тот
+    остался для страницы «Реши задачу»). Текст переключается вместе с языком в
+    chat_template.js (chatPlaceholder из localization).{% endcomment %}
     <textarea type="text" id="messageText"
         data-node-id="{{ node_id }}"
-        placeholder="{{ t.placeholder }}"
+        placeholder="{{ t.chatPlaceholder }}"
         autocomplete="off"></textarea>
 {% endblock %}
 
@@ -28,4 +37,19 @@
 </div>
 {% endblock %}
 
-{% block extra_body_script %}{% endblock %}
+{% comment %}Селектор модели живёт не в шапке, а в нижнем ряду композера
+(chat_template.js::moveModelSelectorToComposer переносит туда #select и
+#thinkToggleBtn). Слот пустой: разметку селектора остаётся владельцем
+_top_panel.html, здесь только место для неё.{% endcomment %}
+{% block extra_buttons %}
+<div class="composer-model" id="composerModelSlot"></div>
+{% endblock %}
+
+{% block extra_body_script %}
+<script>
+// Лента чата — обычный вид переписки: все сообщения раскрыты, а не свёрнуты
+// в аккордеоны (ai-common.js::expandAllMessages). Флаг только для этой
+// страницы: «Реши задачу» и «В чём ошибка» оставляют аккордеоны как есть.
+window.AI_CHAT_AUTOEXPAND = true;
+</script>
+{% endblock %}
