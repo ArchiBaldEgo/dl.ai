@@ -42,8 +42,7 @@
     <!-- Тема подключается ПОСЛЕ страничных CSS, чтобы переменные перепобивали значения. -->
     <link rel="stylesheet" href="/ai/assets/admin/css/ai_theme.css?v=3"/>
     {% block js %}
-    <script src="/ai/assets/admin/js/ai-common.js?v=25" defer></script>
-    <script src="/ai/assets/admin/js/chat_template.js?v=11" defer></script>
+    <script src="/ai/assets/admin/js/ai-common.js?v=27" defer></script>
     {% endblock %}
     {% block extra_js %}
     <!-- Онбординг-wizard: решение «показывать ли» принимает сервер
@@ -69,23 +68,21 @@
         формы переписки — вложенные form невалидны.{% endcomment %}
         {% block main_area %}
         <div class="blo">
-            <ul id='messages'>
-            </ul>
+            <ul id="messages"></ul>
+            {% block empty_chat %}{% endblock %}
+            {% block workspace_controls %}{% endblock %}
             <div class="dv">
-                <div class="resize-button">🠔 </div>
                 <form action="" method="post" id="chatForm">
                     {% csrf_token %}
                     {% block form_content %}{% endblock %}
                     {% block attach_control %}{% endblock %}
+                    <div class="top-dv">{% block top_dv %}{% endblock %}</div>
                     <div class="buttons-block">
                         <button type="submit">{{ t.send }}</button>
                         <button type="button" id="clearContextBtn">{{ t.clear }}</button>
                         {% block extra_buttons %}{% endblock %}
                     </div>
 
-                    <div class="top-dv">
-                        {% block top_dv %}{% endblock %}
-                    </div>
                 </form>
             </div>
         </div>

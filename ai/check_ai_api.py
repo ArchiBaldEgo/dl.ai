@@ -31,6 +31,15 @@ from .services.check_ai_archive import ArchiveReaderUnavailable, InvalidCheckArc
 Status = AICheckBatchFile.Status
 
 
+class SingleApiCheckForm(CheckAiForm):
+    max_input_mib = 5
+
+
+# A UTF-8 byte in the source can take up to six bytes in a JSON escape.
+# Leave room for solution_id and the rest of the JSON envelope.
+_MAX_SINGLE_JSON_BODY_BYTES = SingleApiCheckForm.max_input_mib * 1024 * 1024 * 6 + 4096
+
+
 @require_safe
 def api_index(request):
     batch = reverse("dl_check_ai_batch")
@@ -73,8 +82,12 @@ def _dl_api(view):
 def single_check(request):
     files = None
     if request.content_type == "application/json":
+        # request.body would apply Django's smaller global memory limit.
+        body = request.read(_MAX_SINGLE_JSON_BODY_BYTES + 1)
+        if len(body) > _MAX_SINGLE_JSON_BODY_BYTES:
+            raise RequestDataTooBig
         try:
-            data = json.loads(request.body)
+            data = json.loads(body)
         except ValueError:
             return JsonResponse({"error": "Не удалось прочитать JSON."}, status=400)
         if not isinstance(data, dict) or not isinstance(data.get("text"), str):
@@ -93,9 +106,14 @@ def single_check(request):
     if not solution_id or len(solution_id) > 100 or not solution_id.isprintable():
         return JsonResponse({"error": "Некорректный solution_id."}, status=400)
 
-    form = CheckAiForm({"text": data.get("text", ""), "name": f"Решение DL {solution_id}"}, files)
+    form = SingleApiCheckForm({"text": data.get("text", ""), "name": f"Решение DL {solution_id}"}, files)
     if not form.is_valid():
-        return JsonResponse({"solution_id": solution_id, "errors": form.errors.get_json_data()}, status=400)
+        errors = form.errors.get_json_data()
+        payload = {"solution_id": solution_id, "errors": errors}
+        for error in errors.get("__all__", []):
+            if error["code"] == "input_too_large":
+                return JsonResponse({**payload, "error": error["message"]}, status=413)
+        return JsonResponse(payload, status=400)
 
     check, result, error, status = run_single_check(None, form.cleaned_data)
     if error:

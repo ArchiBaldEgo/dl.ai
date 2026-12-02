@@ -91,7 +91,9 @@ class CheckAiForm(forms.Form):
         max_bytes = self.max_input_mib * 1024 * 1024
         if upload:
             if upload.size > max_bytes:
-                raise forms.ValidationError(f"Максимальный размер файла — {self.max_input_mib} МиБ.")
+                raise forms.ValidationError(
+                    f"Максимальный размер файла — {self.max_input_mib} МиБ.", code="input_too_large",
+                )
             try:
                 text = _decode_uploaded_text(upload.read())
             except UnicodeDecodeError as exc:
@@ -110,7 +112,9 @@ class CheckAiForm(forms.Form):
         except UnicodeEncodeError as exc:
             raise forms.ValidationError("Текст содержит недопустимые символы.") from exc
         if size > max_bytes:
-            raise forms.ValidationError(f"Максимальный размер текста — {self.max_input_mib} МиБ.")
+            raise forms.ValidationError(
+                f"Максимальный размер текста — {self.max_input_mib} МиБ.", code="input_too_large",
+            )
         data["text"] = text
         return data
 

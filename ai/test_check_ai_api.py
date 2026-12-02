@@ -67,6 +67,32 @@ class CheckAiApiTests(TestCase):
         self.assertEqual(response.json()["solution_id"], "766")
         check.assert_called_with("int main() {}")
 
+    @patch("ai.admin.check_ai.check_text")
+    def test_single_accepts_five_mib_in_json_and_uploaded_files(self, check):
+        check.return_value = {"ai_percent": 20, "ai_assisted_percent": 5, "human_percent": 75}
+        url = reverse("dl_check_ai_single")
+        limit = 5 * 1024 * 1024
+        source = ("int x;\n" * (limit // 7 + 1))[:limit]
+
+        for content_type in ("application/json", "multipart/form-data"):
+            with self.subTest(content_type=content_type):
+                check.reset_mock()
+
+                def submit(text):
+                    if content_type == "application/json":
+                        return self.client.post(url, {"solution_id": "767", "text": text},
+                                                content_type=content_type, **self.auth)
+                    return self.client.post(url, {
+                        "solution_id": "767", "file": SimpleUploadedFile("main.cpp", text.encode("utf-8")),
+                    }, **self.auth)
+
+                self.assertEqual(submit(source).status_code, 200)
+                self.assertEqual(len(check.call_args.args[0]), limit)
+                response = submit(source + "x")
+                self.assertEqual(response.status_code, 413)
+                self.assertIn("5 МиБ", response.json()["error"])
+                self.assertEqual(check.call_count, 1)
+
     @patch("ai.services.check_ai_queue.check_text")
     def test_rar_is_queued_once_and_zip_matches_paths_including_repeated_filenames(self, check):
         first_source = " ".join(["first"] * 50)

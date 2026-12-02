@@ -9,8 +9,8 @@
  *
  * Кнопка-переключатель (квадрат со снежинкой) фиксирована в правом верхнем
  * углу. Выбор живёт в localStorage('ai-snow') и переживает перезагрузку.
- * При prefers-reduced-motion снег по умолчанию выключен, а при скрытой
- * вкладке анимация ставится на паузу.
+ * Пока пользователь не выбрал режим вручную, снег следует настройке
+ * prefers-reduced-motion. В скрытой вкладке анимация ставится на паузу.
  *
  * Подключается только из chat.html: на остальных страницах снега нет.
  */
@@ -24,18 +24,10 @@
     // Подписи кнопки на трёх языках интерфейса. Словарь локальный: снег есть
     // только в чате, а общий localization в ai-common.js трогать незачем.
     var TEXT = {
-        Russian: { on: 'Снег включён', off: 'Снег выключен' },
-        English: { on: 'Snow on', off: 'Snow off' },
-        French: { on: 'Neige activée', off: 'Neige désactivée' }
+        Russian: 'Снег',
+        English: 'Snow',
+        French: 'Neige'
     };
-
-    function prefersReducedMotion() {
-        try {
-            return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        } catch (e) {
-            return false;
-        }
-    }
 
     function currentLanguage() {
         var sel = document.getElementById('selectLang');
@@ -67,15 +59,17 @@
     btn.id = 'snowToggleBtn';
     btn.className = 'snow-toggle';
     btn.textContent = '\u2744'; /* ❄ */
-    btn.setAttribute('aria-pressed', 'true');
 
     document.body.appendChild(layer);
     document.body.appendChild(btn);
 
-    // Явный выбор пользователя важнее системной настройки: 'on' включает снег
-    // даже при prefers-reduced-motion, 'off' выключает навсегда до нового клика.
-    var stored = readChoice();
-    var on = (stored === 'on') || (stored !== 'off' && !prefersReducedMotion());
+    var choice = readChoice();
+    var motionQuery = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    function isSnowEnabled() {
+        if (choice === 'on' || choice === 'off') return choice === 'on';
+        return !(motionQuery && motionQuery.matches);
+    }
 
     function buildFlakes() {
         if (layer.childNodes.length) return;
@@ -102,19 +96,26 @@
     }
 
     function render() {
+        var on = isSnowEnabled();
         btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-        var dict = TEXT[currentLanguage()] || TEXT.Russian;
-        btn.title = on ? dict.on : dict.off;
-        btn.setAttribute('aria-label', btn.title);
+        var label = TEXT[currentLanguage()] || TEXT.Russian;
+        btn.title = label;
+        btn.setAttribute('aria-label', label);
         layer.classList.toggle('is-off', !on);
         if (on) buildFlakes();
     }
 
     btn.addEventListener('click', function () {
-        on = !on;
-        writeChoice(on ? 'on' : 'off');
+        choice = isSnowEnabled() ? 'off' : 'on';
+        writeChoice(choice);
         render();
     });
+
+    if (motionQuery && motionQuery.addEventListener) {
+        motionQuery.addEventListener('change', render);
+    } else if (motionQuery && motionQuery.addListener) {
+        motionQuery.addListener(render);
+    }
 
     // Переключение языка интерфейса — кнопка говорит на нём же.
     var langSelect = document.getElementById('selectLang');

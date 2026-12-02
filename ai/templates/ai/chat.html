@@ -1,6 +1,11 @@
 {% extends "ai/base_chat.html" %}
 
-{% block body_class %} class="ai-page--chat"{% endblock %}
+{% block body_class %} class="ai-page--dialogue ai-page--chat"{% endblock %}
+
+{% block js %}
+{{ block.super }}
+<script src="/ai/assets/admin/js/chat_template.js?v=14" defer></script>
+{% endblock %}
 
 {% block extra_meta %}
     {% if external_session_id %}
@@ -9,10 +14,25 @@
 {% endblock %}
 
 {% block extra_css %}
-    <link rel="stylesheet" href="/ai/assets/admin/css/chat.css?v=3"/>
+    <link rel="stylesheet" href="/ai/assets/admin/css/chat.css?v=5"/>
     {% comment %}Зимний снег: слой снежинок и кнопка-переключатель создаются
     snow.js, стили — в snow.css. Только на странице чата.{% endcomment %}
     <link rel="stylesheet" href="/ai/assets/admin/css/snow.css?v=1"/>
+{% endblock %}
+
+{% block empty_chat %}
+<section class="chat-empty" id="chatEmpty" aria-labelledby="chatEmptyTitle" hidden>
+    <div class="chat-empty-content">
+        <div class="chat-empty-icon" aria-hidden="true"><span></span></div>
+        <h1 id="chatEmptyTitle"></h1>
+        <p id="chatEmptyHint"></p>
+        <div class="chat-examples">
+            <button type="button"></button>
+            <button type="button"></button>
+            <button type="button"></button>
+        </div>
+    </div>
+</section>
 {% endblock %}
 
 {% block form_content %}
@@ -40,24 +60,11 @@
 </div>
 {% endblock %}
 
-{% comment %}Селектор модели живёт не в шапке, а в нижнем ряду композера
-(chat_template.js::moveModelSelectorToComposer переносит туда #select и
-#thinkToggleBtn). Слот пустой: разметку селектора остаётся владельцем
-_top_panel.html, здесь только место для неё.{% endcomment %}
 {% block extra_buttons %}
 <div class="composer-model" id="composerModelSlot"></div>
 {% endblock %}
 
 {% block extra_js %}
 {{ block.super }}
-<script src="/ai/assets/admin/js/snow.js?v=1" defer></script>
-{% endblock %}
-
-{% block extra_body_script %}
-<script>
-// Лента чата — обычный вид переписки: все сообщения раскрыты, а не свёрнуты
-// в аккордеоны (ai-common.js::expandAllMessages). Флаг только для этой
-// страницы: «Реши задачу» и «В чём ошибка» оставляют аккордеоны как есть.
-window.AI_CHAT_AUTOEXPAND = true;
-</script>
+<script src="/ai/assets/admin/js/snow.js?v=2" defer></script>
 {% endblock %}
