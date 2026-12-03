@@ -60,6 +60,7 @@ from .admin.permissions import (
 )
 from .middleware import _dev_bypass_enabled
 from .services.auth import ai_disabled_reason, can_use_ai, get_user_identity_for_log
+from .services.guest_access import is_guest_request
 from .services.docs import (
     CLIENT_HELP_SLUGS,
     DocUnavailableError,
@@ -298,6 +299,11 @@ def _has_page_access(request):
         return False
     if getattr(user, "is_active", True) is False:
         return False
+    # Гостевой вход (AIAppSettings.guest_access_enabled): локальная учётка
+    # без DLSID, но с обычными правами клиентских страниц. Внешнего id у
+    # гостя нет — ветка должна стоять до проверки get_external_user_id.
+    if is_guest_request(request):
+        return True
     # Dev-bypass (DEBUG-only): /ai/assets/ и /health пропускаются middleware
     # как skip-пути, поэтому request.user_info там никогда не заполняется,
     # а кук userId/DLID (фолбэк ниже) вне dl.gsu.by не существует — локальный

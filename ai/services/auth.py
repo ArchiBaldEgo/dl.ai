@@ -186,6 +186,10 @@ class WebSocketAuthService:
             return None
         if not getattr(user, "is_authenticated", False):
             return None
+        # Заблокированный гость (GuestAccessAccount → user.is_active=False)
+        # не должен открывать WS по уже существующей сессии.
+        if getattr(user, "is_active", True) is False:
+            return None
         return user
 
     def _decode_session_id(self, raw: str) -> str:

@@ -384,6 +384,78 @@ class ExternalAuthMiddleware:
             return self.get_response(request)
         return HttpResponseRedirect(self.redirect_url)
 
+    def _is_guest_candidate_path(self, path: str) -> bool:
+        """Гостевой вход положен только клиентским /ai/-страницам и API.
+
+        Админка (/ai/admin/...) и пути вне /ai/ гостей не создают.
+        Skip-пути (/health, /ai/assets/) сюда уже не доходят.
+        """
+        normalized = _normalize_path(path)
+        if normalized == "/ai/admin" or normalized.startswith("/ai/admin/"):
+            return False
+        return normalized == "/ai" or normalized.startswith("/ai/")
+
+    def _should_create_guest(self, request) -> bool:
+        """Создавать нового гостя только на первом HTML-переходе.
+
+        Защита от лавины учёток: боты/сканеры без cookie и без Accept: text/html
+        редиректятся на dl.gsu.by. Реальные AJAX-запросы гостевой страницы
+        отсекаются раньше — по маркеру сессии.
+        """
+        if request.method != "GET":
+            return False
+        accept = (request.META.get("HTTP_ACCEPT") or "").lower()
+        return "text/html" in accept
+
+    def _process_guest_access(self, request, request_path: str):
+        """Вход без DLSID: продолжить/создать гостевую учётку или отправить на DL.
+
+        Работает только когда включён ``AIAppSettings.guest_access_enabled``.
+        Гостю не даём ни ``external_session_id``, ни fake ``userId``: DL-фичи
+        должны честно получать «нет DLSID».
+        """
+        from django.contrib.auth import logout as auth_logout
+
+        from .services import guest_access
+
+        # Пути вне /ai/ и админка гостей не обслуживают — не читаем даже
+        # настройку (это SELECT/кэш) и не трогаем сессию.
+        if not self._is_guest_candidate_path(request_path):
+            return self._redirect_or_optional(request, request_path)
+
+        if not guest_access.guest_access_enabled():
+            # Тумблер выключен: активного гостя разлогиниваем, дальше — штатный
+            # редирект.
+            if guest_access.is_guest_request(request):
+                auth_logout(request)
+                guest_access.clear_guest_session(request)
+            return self._redirect_or_optional(request, request_path)
+
+        profile, token = guest_access.resolve_guest(request)
+        if profile is not None:
+            if profile.is_blocked or profile.user.is_active is False:
+                # Блокировка: не пересоздаём учётку, cookie не чистим —
+                # иначе блокированный сразу получил бы новую гостевую сессию.
+                auth_logout(request)
+                guest_access.clear_guest_session(request)
+                return self._redirect_or_optional(request, request_path)
+            guest_access.login_guest(request, profile)
+            guest_access.touch_last_seen(profile, request)
+            response = self.get_response(request)
+            if token:
+                # Восстановились по cookie — продлеваем срок её жизни.
+                guest_access.set_guest_cookie(response, token)
+            return response
+
+        if not self._should_create_guest(request):
+            return self._redirect_or_optional(request, request_path)
+
+        profile, token = guest_access.create_guest(request)
+        guest_access.login_guest(request, profile)
+        response = self.get_response(request)
+        guest_access.set_guest_cookie(response, token)
+        return response
+
     def _provision_from_user_info(self, request, user_info: dict):
         """Провижинит и сессионно логинит пользователя по внешнему user_info.
 
@@ -392,6 +464,17 @@ class ExternalAuthMiddleware:
         rotate CSRF, маркер admin_fresh_auth, request._ai_provisioned_user.
         """
         request.user_info = user_info
+
+        # Переход гость → DL: маркеры гостевой сессии больше не нужны.
+        # Cookie ai_guest_token оставляем — если DLSID снова пропадёт,
+        # пользователь вернётся к своей же гостевой учётке.
+        if hasattr(request, "session"):
+            from .services.guest_access import (
+                GUEST_LAST_SEEN_SESSION_KEY,
+                GUEST_SESSION_KEY,
+            )
+            request.session.pop(GUEST_SESSION_KEY, None)
+            request.session.pop(GUEST_LAST_SEEN_SESSION_KEY, None)
 
         # Быстрый путь: тот же DLSID уже провижинил этого же пользователя в этой
         # сессии (маркеры пишутся ниже, после успешного провижининга), а
@@ -484,11 +567,12 @@ class ExternalAuthMiddleware:
         # rebind the local session to the user the API just confirmed.
         raw_session_id = request.COOKIES.get(self.session_cookie_name)
         if not raw_session_id:
-            # No DLSID at all — anything other than admin entry points
-            # redirects to dl.gsu.by (или dev-bypass при DEBUG).
+            # No DLSID at all — dev-bypass (DEBUG) приоритетнее, затем
+            # управляемый гостевой вход; иначе штатный редирект на dl.gsu.by
+            # (кроме optional-путей админки).
             if _dev_bypass_enabled():
                 return self._process_dev_bypass(request, _dev_bypass_user_info())
-            return self._redirect_or_optional(request, request_path)
+            return self._process_guest_access(request, request_path)
 
         session_id = unquote(raw_session_id)
         logger.debug("Session ID decoded")

@@ -242,6 +242,48 @@ class ExternalDLAccount(models.Model):
         return f"{self.user.username} (DL: {self.external_login})"
 
 
+class GuestAccessAccount(models.Model):
+    """Гостевая учётка dl.ai без входа на dl.gsu.by.
+
+    НЕ ПУТАТЬ с ``ai/admin/guest_mode.py`` — там режим «Посмотреть как…»
+    для админки. Здесь: браузер без DLSID получает локального
+    Django-пользователя ``guest_<hex>`` и долгоживущий токен в cookie
+    ``ai_guest_token``; в БД хранится только sha256 токена.
+
+    Учётка создаётся один раз на браузер, не имеет пароля и прав
+    staff/superuser. Блокировка — ``blocked_at`` + ``user.is_active=False``;
+    middleware не пересоздаёт учётку, пока клиент присылает тот же токен.
+    """
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="guest_access_account",
+        verbose_name="Пользователь",
+    )
+    token_hash = models.CharField(
+        max_length=64,
+        unique=True,
+        db_index=True,
+        verbose_name="SHA-256 токена браузера",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Создан")
+    last_seen_at = models.DateTimeField(null=True, blank=True, verbose_name="Последняя активность")
+    blocked_at = models.DateTimeField(null=True, blank=True, verbose_name="Заблокирован")
+    last_ip = models.GenericIPAddressField(null=True, blank=True, verbose_name="IP")
+
+    class Meta:
+        verbose_name = "Гостевая учётка"
+        verbose_name_plural = "Гостевые учётки"
+        indexes = [models.Index(fields=["last_seen_at"], name="ai_guest_last_seen_idx")]
+
+    @property
+    def is_blocked(self) -> bool:
+        return self.blocked_at is not None
+
+    def __str__(self):
+        return f"{self.user.username} (гость)"
+
+
 class ProgrammingLanguage(models.Model):
     """Язык программирования, используемый в темах и задачах.
 
@@ -1061,6 +1103,13 @@ class AIAppSettings(models.Model):
     Модель имеет фиксированный pk=1 — только одна строка в таблице.
     """
     is_enabled = models.BooleanField(default=True, verbose_name="Включено")
+    # Гостевой вход: посетитель без cookie DLSID автоматически получает
+    # локальную гостевую учётку (GuestAccessAccount) вместо редиректа на
+    # dl.gsu.by. Выключено по умолчанию — открывается вручную из админки.
+    guest_access_enabled = models.BooleanField(
+        default=False,
+        verbose_name="Гостевой вход без dl.gsu.by",
+    )
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Обновлён")
     class Meta:
         verbose_name = "Настройки ИИ-приложения"
