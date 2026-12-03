@@ -470,11 +470,14 @@ class ExternalAuthMiddleware:
         # пользователь вернётся к своей же гостевой учётке.
         if hasattr(request, "session"):
             from .services.guest_access import (
+                GUEST_IGNORED_DLSID_SESSION_KEY,
                 GUEST_LAST_SEEN_SESSION_KEY,
                 GUEST_SESSION_KEY,
             )
             request.session.pop(GUEST_SESSION_KEY, None)
             request.session.pop(GUEST_LAST_SEEN_SESSION_KEY, None)
+            # DLSID подтверждён — старый «отвергнутый» хэш больше не актуален.
+            request.session.pop(GUEST_IGNORED_DLSID_SESSION_KEY, None)
 
         # Быстрый путь: тот же DLSID уже провижинил этого же пользователя в этой
         # сессии (маркеры пишутся ниже, после успешного провижининга), а
@@ -577,6 +580,18 @@ class ExternalAuthMiddleware:
         session_id = unquote(raw_session_id)
         logger.debug("Session ID decoded")
 
+        # Браузер всё ещё присылает уже отвергнутый DLSID (dl.gsu.by ответил
+        # 401, а мы вошли гостем). Не дёргаем внешний API на каждом запросе —
+        # сразу гостевой веткой. Новый DLSID (реальный вход на DL) не совпадёт
+        # с хэшем и пойдёт обычным путём.
+        from .services import guest_access
+        if (
+            self._is_guest_candidate_path(request_path)
+            and guest_access.dlsid_is_ignored(request, session_id)
+            and guest_access.guest_access_enabled()
+        ):
+            return self._process_guest_access(request, request_path)
+
         try:
             # Tombstone после фонового 401: кэш не доверяем, идём блокирующим
             # путём — он сделает logout/redirect (или подтвердит, что DLSID снова
@@ -600,6 +615,11 @@ class ExternalAuthMiddleware:
                 # Кэша нет (или он помечен невалидным) — единственный
                 # блокирующий путь к dl.gsu.by.
                 user_info = fetch_external_user_info(session_id, api_url=self.api_url)
+                # DL может ответить 200 на анонимную/битую сессию, но без
+                # userId. Для нас это «не авторизован»: ниже сработает
+                # гостевой fallback (или штатный редирект).
+                if not str((user_info or {}).get("userId") or "").strip():
+                    raise ExternalAuthUnauthorized("empty user info")
                 self._store_cached_user_info(request, session_id, user_info)
                 self._cache_external_user_info(session_id, user_info)
                 try:
@@ -623,7 +643,24 @@ class ExternalAuthMiddleware:
                 pass
             if _dev_bypass_enabled():
                 return self._process_dev_bypass(request, _dev_bypass_user_info())
+            # Гостевой вход: протухший DLSID (или DLSID анонимной сессии)
+            # означает «нет действующей авторизации». Если гостевой режим
+            # включён, не зацикливаем посетителя на dl.gsu.by — сбрасываем
+            # протухшую DL-сессию и входим/создаём гостя. Этот DLSID
+            # запоминаем, чтобы не проверять его в dl.gsu.by на каждом
+            # запросе, пока браузер присылает ту же cookie.
             from django.contrib.auth import logout as auth_logout
+            if (
+                guest_access.guest_access_enabled()
+                and self._is_guest_candidate_path(request_path)
+            ):
+                if (
+                    request.user.is_authenticated
+                    and not guest_access.is_guest_request(request)
+                ):
+                    auth_logout(request)
+                guest_access.remember_ignored_dlsid(request, session_id)
+                return self._process_guest_access(request, request_path)
             if request.user.is_authenticated:
                 auth_logout(request)
             return self._redirect_or_optional(request, request_path)

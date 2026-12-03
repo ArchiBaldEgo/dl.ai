@@ -625,6 +625,70 @@ class GuestAccessTests(TestCase):
             self.assertNotIn(key, request.session)
         self.assertEqual(request.session.get(self.session_key), request.user.pk)
 
+    def test_invalid_dlsid_falls_back_to_guest_when_enabled(self):
+        from ai.external_auth import ExternalAuthUnauthorized
+
+        self._set_enabled(True)
+        request = self._guest_request()
+        request.COOKIES["DLSID"] = "stale-dlsid"
+
+        with patch(
+            "ai.middleware.fetch_external_user_info",
+            side_effect=ExternalAuthUnauthorized("revoked"),
+        ):
+            response = self.middleware(request)
+
+        self.assertEqual(response.status_code, 200)
+        profile = GuestAccessAccount.objects.select_related("user").get()
+        self.assertEqual(request.user.pk, profile.user_id)
+        self.assertNotIn("external_session_id", request.session)
+        self.assertNotIn("external_user_info", request.session)
+
+    def test_invalid_dlsid_redirects_when_guest_disabled(self):
+        from ai.external_auth import ExternalAuthUnauthorized
+
+        request = self._guest_request()
+        request.COOKIES["DLSID"] = "stale-dlsid"
+
+        with patch(
+            "ai.middleware.fetch_external_user_info",
+            side_effect=ExternalAuthUnauthorized("revoked"),
+        ):
+            response = self.middleware(request)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(GuestAccessAccount.objects.count(), 0)
+
+    def test_empty_user_info_is_treated_as_unauthorized(self):
+        self._set_enabled(True)
+        request = self._guest_request()
+        request.COOKIES["DLSID"] = "anonymous-dlsid"
+
+        # DL отвечает 200, но без userId — это всё равно «не авторизован».
+        with patch(
+            "ai.middleware.fetch_external_user_info",
+            return_value={"login": "anonymous"},
+        ):
+            response = self.middleware(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(GuestAccessAccount.objects.count(), 1)
+
+    def test_ignored_dlsid_skips_external_api(self):
+        from ai.services.guest_access import remember_ignored_dlsid
+
+        self._set_enabled(True)
+        request = self._guest_request()
+        request.COOKIES["DLSID"] = "stale-dlsid"
+        remember_ignored_dlsid(request, "stale-dlsid")
+
+        with patch("ai.middleware.fetch_external_user_info") as mocked:
+            response = self.middleware(request)
+
+        self.assertEqual(response.status_code, 200)
+        mocked.assert_not_called()
+        self.assertEqual(GuestAccessAccount.objects.count(), 1)
+
     def test_non_html_request_does_not_create_guest(self):
         self._set_enabled(True)
         request = self._guest_request(accept="application/json")

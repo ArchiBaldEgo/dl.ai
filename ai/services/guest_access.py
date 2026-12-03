@@ -36,6 +36,11 @@ GUEST_COOKIE_NAME = "ai_guest_token"
 GUEST_SESSION_KEY = "ai_guest_account_pk"
 #: Когда последний раз обновляли last_seen (throttle, unix time).
 GUEST_LAST_SEEN_SESSION_KEY = "ai_guest_last_seen"
+#: sha256 DLSID, который dl.gsu.by уже отверг (401), а гостевой режим включён.
+#: Пока браузер присылает ту же протухшую cookie, не дёргаем dl.gsu.by на
+#: каждом запросе — сразу идём гостевой веткой. Смена DLSID (вход на DL)
+#: автоматически снимает совпадение.
+GUEST_IGNORED_DLSID_SESSION_KEY = "ai_ignored_dlsid_hash"
 
 _DEFAULT_COOKIE_MAX_AGE = 60 * 60 * 24 * 30  # 30 дней
 _LAST_SEEN_THROTTLE_SECONDS = 300
@@ -77,6 +82,33 @@ def is_guest_request(request) -> bool:
         return session.get(GUEST_SESSION_KEY) == user.pk
     except Exception:
         return False
+
+
+def dlsid_is_ignored(request, session_id: str) -> bool:
+    """Этот DLSID уже отвергнут, а гостевой режим тогда позволил войти."""
+    session = getattr(request, "session", None)
+    if session is None or not session_id:
+        return False
+    try:
+        return session.get(GUEST_IGNORED_DLSID_SESSION_KEY) == _hash_token(session_id)
+    except Exception:
+        return False
+
+
+def remember_ignored_dlsid(request, session_id: str) -> None:
+    """Запомнить протухший DLSID, чтобы не ходить с ним в dl.gsu.by каждый раз."""
+    session = getattr(request, "session", None)
+    if session is None or not session_id:
+        return
+    session[GUEST_IGNORED_DLSID_SESSION_KEY] = _hash_token(session_id)
+    session.modified = True
+
+
+def forget_ignored_dlsid(request) -> None:
+    session = getattr(request, "session", None)
+    if session is not None and GUEST_IGNORED_DLSID_SESSION_KEY in session:
+        del session[GUEST_IGNORED_DLSID_SESSION_KEY]
+        session.modified = True
 
 
 def _profile_from_session(request) -> GuestAccessAccount | None:
