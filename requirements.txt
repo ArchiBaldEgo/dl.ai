@@ -51,4 +51,4 @@ pypdf==6.19.0
 # Scheduled events
 apscheduler==3.11.3
 tzlocal==5.4.5
-PySocks==1.7.1
+pysocks==1.7.1

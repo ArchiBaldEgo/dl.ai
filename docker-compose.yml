@@ -76,6 +76,14 @@ services:
     depends_on:
       - db
       - redis
+    # DNS для контейнера: daemon.json уже задаёт 10.1.1.3/10.1.1.13, но корп-DNS
+    # периодически не отвечает — fallback на публичные, чтобы smtp.gmail.com /
+    # dl.gsu.by резолвились даже при сбое корп-резолвера.
+    dns:
+      - 10.1.1.3
+      - 10.1.1.13
+      - 1.1.1.1
+      - 8.8.8.8
     networks:
       - shared-network
 
@@ -96,6 +104,12 @@ services:
     env_file: [.env]
     depends_on: [db, redis]
     restart: unless-stopped
+    # Тот же DNS-набор, что у web (scheduler импортирует ai.email).
+    dns:
+      - 10.1.1.3
+      - 10.1.1.13
+      - 1.1.1.1
+      - 8.8.8.8
     networks: [shared-network]
 
   db:
