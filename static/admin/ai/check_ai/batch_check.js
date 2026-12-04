@@ -16,7 +16,8 @@
         const error = document.getElementById("check-ai-batch-error");
         const clear = document.getElementById("check-ai-clear");
         const submit = form.querySelector("[type=submit]");
-        const inputs = [document.getElementById("check-ai-folders"), document.getElementById("check-ai-files")];
+        const inputs = [document.getElementById("check-ai-folders"), document.getElementById("check-ai-files")].filter(Boolean);
+        const archiveInput = document.getElementById("check-ai-archive");
         let skipped = 0;
 
         function showError(message) {
@@ -25,13 +26,24 @@
         }
 
         function updateSelection() {
-            selection.textContent = files.size || skipped
-                ? "Выбрано программ: " + files.size + ". Пропущено файлов: " + skipped + "."
-                : "Исходники не выбраны.";
-            submit.disabled = files.size === 0;
-            clear.disabled = files.size === 0 && skipped === 0;
+            const hasArchive = !!(archiveInput && archiveInput.files && archiveInput.files.length);
+            if (files.size || skipped) {
+                selection.textContent = "На проверку пойдёт " + files.size + " файл(ов)" + (skipped ? ". Пропущено: " + skipped + "." : ".");
+            } else if (archiveInput && archiveInput.files && archiveInput.files.length) {
+                selection.textContent = "Архив выбран. На проверку пойдут все поддерживаемые файлы внутри.";
+            } else {
+                selection.textContent = "Исходники не выбраны.";
+            }
+            submit.disabled = files.size === 0 && !hasArchive;
+            clear.disabled = files.size === 0 && skipped === 0 && !hasArchive;
         }
 
+        if (archiveInput) {
+            archiveInput.addEventListener("change", () => {
+                showError("");
+                updateSelection();
+            });
+        }
         for (const input of inputs) {
             input.addEventListener("change", () => {
                 for (const file of input.files) {
@@ -56,11 +68,16 @@
         clear.addEventListener("click", () => {
             files.clear();
             skipped = 0;
+            if (archiveInput) archiveInput.value = "";
             showError("");
             updateSelection();
         });
 
         form.addEventListener("submit", async event => {
+            // Если выбран архив — обычный POST (сервер редиректит).
+            if (archiveInput && archiveInput.files && archiveInput.files.length) {
+                return;
+            }
             event.preventDefault();
             if (!files.size) return;
             if (files.size > maxFiles) {

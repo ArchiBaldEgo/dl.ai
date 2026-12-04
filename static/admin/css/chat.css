@@ -1,0 +1,759 @@
+/* Общая раскладка ленты, стартового экрана и форм трёх режимов DL.AI. */
+
+/* --- Каркас страницы ---------------------------------------------------- */
+
+.ai-page--dialogue #content {
+    height: 100dvh;
+    padding-bottom: 36px;
+    background: var(--bg-think);
+}
+
+/* Шапка: плоская полоса поверхности с тонкой границей вместо серой панели. */
+.ai-page--dialogue .line-panel {
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 16px 12px 16px;
+    gap: 10px;
+    box-shadow: 0 1px 2px var(--shadow);
+    z-index: 20;
+}
+
+.ai-page--dialogue #selectType {
+    flex: 0 0 auto;
+}
+
+/* Переключатель вида чата (#layoutToggleBtn) оформляется в ai_theme.css:
+   этот файл в классическом виде отключается, и кнопка теряла свои размеры. */
+
+.ai-page--dialogue #content > hr {
+    display: none;
+}
+
+/* --- Лента сообщений ---------------------------------------------------- */
+
+.ai-page--dialogue .blo {
+    flex-direction: column;
+    gap: 0;
+    box-sizing: border-box;
+    width: calc(100% - 32px);
+    max-width: 972px;
+    margin: 16px auto 0;
+    padding: 0;
+    border: 1px solid var(--border-soft);
+    border-radius: 22px;
+    background: var(--bg-surface);
+    box-shadow: 0 8px 26px var(--shadow);
+}
+
+.ai-page--dialogue #messages {
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: none;
+    min-height: 0;
+    height: auto;
+    margin: 0 auto;
+    padding: 20px 20px 4px 20px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+}
+
+.ai-page--dialogue #messages:empty,
+.ai-page--dialogue .chat-empty {
+    display: none;
+}
+
+.ai-page--dialogue #messages:empty + .chat-empty:not([hidden]) {
+    display: grid;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    place-items: safe center;
+    padding: 24px clamp(16px, 5vw, 48px);
+    border-radius: 22px 22px 0 0;
+    background: radial-gradient(ellipse at 50% 32%, var(--bg-think), transparent 68%);
+}
+
+.ai-page--dialogue .chat-empty-content {
+    width: 100%;
+    max-width: 630px;
+    text-align: center;
+}
+
+.ai-page--dialogue .chat-empty-icon {
+    display: grid;
+    width: 54px;
+    height: 54px;
+    margin: 0 auto 18px;
+    place-items: center;
+    border: 1px solid var(--border-soft);
+    border-radius: 16px;
+    background: var(--bg-msg-user);
+    color: var(--accent-blue);
+}
+
+.ai-page--dialogue .chat-empty-icon span {
+    position: relative;
+    width: 23px;
+    height: 16px;
+    border: 2px solid currentColor;
+    border-radius: 6px;
+}
+
+.ai-page--dialogue .chat-empty-icon span::after {
+    position: absolute;
+    bottom: -5px;
+    left: 3px;
+    width: 6px;
+    height: 6px;
+    transform: skewY(-35deg);
+    border: solid currentColor;
+    border-width: 0 0 2px 2px;
+    background: var(--bg-msg-user);
+    content: '';
+}
+
+.ai-page--dialogue .chat-empty h1 {
+    margin: 0;
+    font-size: clamp(24px, 4vw, 36px);
+    letter-spacing: -0.035em;
+    line-height: 1.15;
+}
+
+.ai-page--dialogue .chat-empty p {
+    margin: 10px 0 24px;
+    color: var(--text-secondary);
+    font-size: 15px;
+}
+
+.ai-page--dialogue .chat-examples {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 172px), 1fr));
+    gap: 8px;
+}
+
+.ai-page--dialogue .chat-examples button,
+.ai-page--dialogue .problem-starter-action {
+    width: auto;
+    min-height: 46px;
+    height: auto;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    box-shadow: none;
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.35;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ai-page--dialogue .chat-examples button:hover,
+.ai-page--dialogue .problem-starter-action:hover {
+    border-color: var(--accent-blue);
+    background: var(--bg-think);
+}
+
+/* Сообщение = роль-чип + пузырь. */
+.ai-page--dialogue #messages > li {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin: 0 0 18px 0;
+    font-size: 15px;
+    border-left: 0;
+    background: transparent;
+}
+
+.ai-page--dialogue #messages > li.msg-user {
+    align-items: flex-end;
+}
+
+/* Клик по роли по-прежнему сворачивает/разворачивает сообщение — но это
+   ненавязчивый чип, а не цветная полоса на всю ширину. */
+.ai-page--dialogue #messages > li > .accordion {
+    order: 0;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 2px 8px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-muted);
+    box-shadow: none;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ai-page--dialogue #messages > li > .accordion:hover,
+.ai-page--dialogue #messages > li > .accordion:focus-visible {
+    background: var(--bg-accordion);
+    color: var(--text-primary);
+}
+
+.ai-page--dialogue #messages > li > .accordion:focus-visible,
+.ai-page--dialogue .chat-examples button:focus-visible,
+.ai-page--dialogue .problem-starter-action:focus-visible,
+.ai-page--dialogue .chat-message-details > summary:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+
+/* Пузырь сообщения. */
+.ai-page--dialogue #messages > li > .panel {
+    box-sizing: border-box;
+    padding: 12px 16px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--bg-surface);
+    box-shadow: 0 1px 2px var(--shadow);
+    max-width: 100%;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    line-height: 1.55;
+    font-size: 15px;
+}
+
+.ai-page--dialogue #messages > li.msg-user > .panel {
+    background: var(--bg-msg-user);
+    border-color: transparent;
+    border-bottom-right-radius: 6px;
+    max-width: min(100%, 680px);
+}
+
+.ai-page--dialogue #messages > li.msg-assistant > .panel {
+    width: 100%;
+    padding: 16px 18px;
+    border-color: var(--border-soft);
+    border-bottom-left-radius: 6px;
+}
+
+.ai-page--dialogue .chat-request,
+.ai-page--dialogue .chat-reply {
+    color: var(--text-primary);
+    font-size: 16px;
+    line-height: 1.6;
+}
+
+.ai-page--dialogue .chat-request,
+.ai-page--dialogue .chat-notice {
+    white-space: pre-wrap;
+}
+
+.ai-page--dialogue .chat-request {
+    font-weight: 500;
+}
+
+.ai-page--dialogue .chat-notice {
+    color: var(--text-secondary);
+}
+
+.ai-page--dialogue .chat-notice.is-error {
+    border-inline-start: 2px solid #d64545;
+    padding-inline-start: 10px;
+}
+
+.ai-page--dialogue .chat-message-details {
+    margin-top: 12px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-soft);
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.ai-page--dialogue .chat-message-details > summary {
+    width: fit-content;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.ai-page--dialogue .chat-detail-content {
+    margin-top: 8px;
+    white-space: pre-wrap;
+}
+
+.ai-page--dialogue #messages > li.msg-dl > .panel {
+    background: var(--bg-msg-dl);
+    border-color: #ffb300;
+}
+
+/* Отказ DL (canUseAi) — сообщение без аккордеона. */
+.ai-page--dialogue #messages > li > .ai-disabled-notice {
+    padding: 12px 16px;
+    border: 1px solid #d64545;
+    border-radius: 16px;
+    background: rgba(214, 69, 69, 0.08);
+}
+
+/* --- Содержимое пузыря (markdown из convertMarkdownToHTML) -------------- */
+
+.ai-page--dialogue #messages .panel > :first-child { margin-top: 0; }
+.ai-page--dialogue #messages .panel > :last-child { margin-bottom: 0; }
+
+.ai-page--dialogue #messages .panel p {
+    margin: 0 0 10px 0;
+}
+
+.ai-page--dialogue #messages .panel h1,
+.ai-page--dialogue #messages .panel h2,
+.ai-page--dialogue #messages .panel h3,
+.ai-page--dialogue #messages .panel h4,
+.ai-page--dialogue #messages .panel h5,
+.ai-page--dialogue #messages .panel h6 {
+    font-size: 17px;
+    line-height: 1.35;
+    margin: 14px 0 8px 0;
+    color: var(--text-primary);
+}
+
+.ai-page--dialogue #messages .panel ul,
+.ai-page--dialogue #messages .panel ol {
+    margin: 0 0 10px 0;
+    padding-left: 22px;
+}
+
+.ai-page--dialogue #messages .panel li {
+    font-size: inherit;
+    line-height: 1.55;
+}
+
+.ai-page--dialogue #messages .panel a {
+    color: var(--accent-blue);
+}
+
+.ai-page--dialogue #messages .panel img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 10px;
+}
+
+.ai-page--dialogue #messages .panel pre {
+    margin: 10px 0;
+    padding: 12px 14px;
+    background: var(--bg-accordion);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.ai-page--dialogue #messages .panel code {
+    font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+    font-size: 0.92em;
+    padding: 1px 5px;
+    border-radius: 6px;
+    background: var(--bg-accordion);
+}
+
+.ai-page--dialogue #messages .panel pre code {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: inherit;
+}
+
+/* Блок «Размышления» модели над ответом. */
+.ai-page--dialogue #messages .panel .think {
+    margin: 0 0 10px 0;
+    padding: 10px 12px;
+    border: 0;
+    border-left: 3px solid var(--accent-blue);
+    border-radius: 10px;
+    background: var(--bg-think);
+    box-shadow: none;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+}
+
+/* --- Композер (прижат к низу) ------------------------------------------- */
+
+.ai-page--dialogue .dv {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    margin: 0 auto;
+    padding: 6px 20px 10px 20px;
+}
+
+/* Ручка ресайза в одноколоночной раскладке не нужна. */
+.ai-page--dialogue .resize-button {
+    display: none;
+}
+
+.ai-page--dialogue .dv form {
+    height: auto;
+    max-height: none;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--bg-surface);
+    box-shadow: 0 2px 12px var(--shadow);
+    overflow: visible;
+}
+
+.ai-page--dialogue .top-dv:empty {
+    display: none;
+}
+
+/* Поле ввода — компактное: в пустом состоянии одна-две строки, длинный
+   вопрос растягивает его до 160px (chat_template.js::autoGrowComposer держит
+   те же границы: COMPOSER_MIN_HEIGHT / COMPOSER_MAX_HEIGHT). */
+.ai-page--chat #messageText {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    height: 64px;
+    min-height: 64px;
+    max-height: 160px;
+    margin: 0;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 15px;
+    line-height: 1.5;
+    resize: none;
+}
+
+.ai-page--dialogue textarea::placeholder {
+    color: var(--text-muted);
+}
+
+.ai-page--chat #messageText:focus {
+    outline: none;
+}
+
+/* Ряд кнопок: «Отправить» — основное действие справа, «Очистить» — тихое. */
+.ai-page--dialogue .buttons-block {
+    height: auto;
+    margin: 2px 0 0 0;
+    gap: 8px;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+}
+
+.ai-page--dialogue .dv .buttons-block button {
+    flex: 0 0 auto;
+    width: auto;
+    height: 38px;
+    padding: 0 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-secondary);
+    box-shadow: none;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.ai-page--dialogue .dv .buttons-block button:hover {
+    background: var(--bg-accordion);
+    color: var(--text-primary);
+}
+
+.ai-page--dialogue .dv .buttons-block button[type="submit"] {
+    padding: 0 22px;
+    border-color: var(--accent-blue);
+    background: var(--accent-blue);
+    color: #ffffff;
+}
+
+.ai-page--dialogue .dv .buttons-block button[type="submit"]:hover {
+    background: var(--accent-blue);
+    filter: brightness(1.08);
+    color: #ffffff;
+}
+
+.ai-page--dialogue .dv .buttons-block button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+/* Селектор модели находится рядом с полями запроса. */
+.ai-page--dialogue .composer-model {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    order: -1; /* всегда левее «Отправить»/«Очистить контекст» */
+    margin-right: auto;
+    min-width: 0;
+}
+
+.ai-page--dialogue .composer-model #select {
+    flex: 0 1 auto;
+    /* Селектор с длинным именем модели не должен растягивать форму. */
+    min-width: 0 !important;
+    max-width: 260px;
+    height: 38px;
+    border-radius: 10px;
+    font-size: 14px;
+}
+
+.ai-page--dialogue .composer-model .think-toggle {
+    height: 38px;
+    border-radius: 10px;
+}
+
+/* Рабочие режимы: переписка слева, редактор задачи справа. */
+.ai-page--problem .blo {
+    --editor-width: 42%;
+    --editor-track: clamp(340px, var(--editor-width), calc(100% - 300px));
+    display: grid;
+    grid-template-areas: "conversation editor";
+    grid-template-columns: minmax(0, 1fr) var(--editor-track);
+    grid-template-rows: minmax(0, 1fr);
+    max-width: 1200px;
+}
+
+.ai-page--problem .resize-button {
+    display: block;
+    inset-inline: auto calc(var(--editor-track) - 5px);
+    width: 10px;
+    z-index: 2;
+    background: transparent;
+    box-shadow: none;
+}
+
+.ai-page--problem .resize-button:hover::after {
+    position: absolute;
+    inset: calc(50% - 18px) 4px;
+    border-radius: 2px;
+    background: var(--accent-blue);
+    content: '';
+}
+
+.ai-page--problem #messages,
+.ai-page--problem .chat-empty {
+    grid-area: conversation;
+}
+
+.ai-page--problem #messages:empty + .chat-empty {
+    border-radius: 22px 0 0 22px;
+}
+
+.ai-page--problem .problem-empty-icon {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 22px;
+    font-weight: 600;
+}
+
+.ai-page--problem .problem-starter-action {
+    min-height: 38px;
+    margin: 0;
+    font-weight: 600;
+}
+
+.ai-page--problem .dv {
+    grid-area: editor;
+    min-height: 0;
+    padding: 14px;
+    border-inline-start: 1px solid var(--border-soft);
+    border-radius: 0 22px 22px 0;
+    background: var(--bg-think);
+    overflow-y: auto;
+}
+
+.ai-page--problem .dv form {
+    flex: 1 0 auto;
+    gap: 8px;
+    min-height: 100%;
+    padding: 14px;
+}
+
+.ai-page--problem .problem-label,
+.ai-page--problem .problem-field label {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.ai-page--problem .dv textarea {
+    flex: 1 0 126px;
+    min-height: 126px;
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-input);
+    box-shadow: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.ai-page--problem .dv textarea:focus-visible {
+    border-color: var(--accent-blue);
+    outline: 1px solid var(--accent-blue);
+}
+
+.ai-page--problem #codeText {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.ai-page--problem .top-dv {
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.ai-page--problem .problem-selector-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.ai-page--problem .problem-field {
+    display: grid;
+    min-width: 0;
+    align-content: start;
+    gap: 4px;
+}
+
+.ai-page--problem .composer-model {
+    order: 0;
+    margin: 0;
+}
+
+.ai-page--problem .composer-model #select {
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: none;
+}
+
+.ai-page--problem .dv .buttons-block {
+    justify-content: flex-start;
+}
+
+.ai-page--problem .dv .buttons-block button {
+    min-height: 38px;
+    height: auto;
+    margin: 0;
+    padding: 6px 12px;
+}
+
+.ai-page--problem .dv .buttons-block button[type="submit"] {
+    padding-inline: 16px;
+}
+
+.ai-page--problem .dl-test-data,
+.ai-page--problem .dl-test-data-value {
+    border-color: var(--border);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+}
+
+.ai-page--problem .dl-test-data-label,
+.ai-page--problem .dl-test-data-note {
+    color: var(--text-secondary);
+}
+
+/* --- Узкие экраны ------------------------------------------------------- */
+
+@media (max-width: 720px) {
+    .ai-page--dialogue .line-panel {
+        padding: 8px 12px 10px 12px;
+    }
+
+    .ai-page--dialogue .blo {
+        width: calc(100% - 16px);
+        margin-top: 8px;
+        border-radius: 16px;
+    }
+
+    .ai-page--dialogue #messages {
+        padding: 14px 12px 4px 12px;
+    }
+
+    .ai-page--dialogue .dv {
+        padding: 4px 12px 8px 12px;
+    }
+
+    .ai-page--dialogue #messages > li.msg-user > .panel {
+        max-width: 92%;
+    }
+
+    /* Модель — отдельной строкой над кнопками, на всю ширину. */
+    .ai-page--dialogue .composer-model {
+        flex: 1 0 100%;
+        margin-right: 0;
+        margin-bottom: 2px;
+    }
+
+    .ai-page--dialogue .composer-model #select {
+        flex: 1 1 auto;
+        max-width: none;
+    }
+
+    .ai-page--problem .blo {
+        grid-template-areas: "conversation" "editor";
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) auto;
+    }
+
+    .ai-page--problem .resize-button {
+        display: none;
+    }
+
+    .ai-page--problem #messages:empty + .chat-empty {
+        padding: 9px 14px;
+        border-radius: 16px 16px 0 0;
+    }
+
+    .ai-page--problem .chat-empty-icon {
+        width: 36px;
+        height: 36px;
+        margin-bottom: 6px;
+        font-size: 18px;
+    }
+
+    .ai-page--problem .chat-empty h1 {
+        font-size: 22px;
+    }
+
+    .ai-page--problem .chat-empty p {
+        margin: 6px 0 10px;
+        font-size: 14px;
+    }
+
+    .ai-page--problem .problem-starter-action {
+        min-height: 34px;
+        padding: 7px 12px;
+    }
+
+    .ai-page--problem .dv {
+        max-height: 57dvh;
+        padding: 8px;
+        border-inline-start: 0;
+        border-top: 1px solid var(--border-soft);
+        border-radius: 0 0 16px 16px;
+    }
+
+    .ai-page--problem .dv form {
+        padding: 10px;
+    }
+
+    .ai-page--problem .dv textarea {
+        flex-basis: 68px;
+        min-height: 68px;
+    }
+}

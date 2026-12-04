@@ -8,7 +8,7 @@
 
 {% block extrahead %}
   {{ block.super }}
-  <script src="{% static 'admin/ai/check_ai/batch_check.js' %}?v=2" defer></script>
+  <script src="{% static 'admin/ai/check_ai/batch_check.js' %}?v=5" defer></script>
 {% endblock %}
 
 {% block content %}
@@ -35,18 +35,18 @@
       <input type="file" id="check-ai-folders" webkitdirectory multiple>
     </div>
     <div class="form-row">
-      <label for="check-ai-files">Добавить файлы</label>
-      <input type="file" id="check-ai-files" multiple accept="{{ extensions }}">
+      <label for="check-ai-archive">Добавить архив</label>
+      <input type="file" id="check-ai-archive" name="archive" accept=".rar,.zip,.7z">
     </div>
     <div class="form-row">
-      <p>До {{ max_files }} исходников, {{ max_file_mib }} МиБ на файл и {{ max_batch_mib }} МиБ на пакет. Поддерживаемые файлы будут отправлены в Pangram.</p>
-      <p id="check-ai-selection" aria-live="polite">Исходники не выбраны.</p>
+      <p>До {{ max_files }} исходников, {{ max_file_mib }} МиБ на файл и {{ max_batch_mib }} МиБ на пакет. Поддерживаемые файлы будут отправлены в Pangram. Папка из протокола, собранная в RAR, ZIP или 7z. DL.AI распакует её сам и проверит каждый исходник внутри.</p>
+      <p id="check-ai-selection" aria-live="polite"></p>
       <p id="check-ai-batch-error" class="errornote" role="alert" hidden></p>
     </div>
   </fieldset>
   <div class="submit-row">
     <button type="button" class="button" id="check-ai-clear" disabled>Очистить выбор</button>
-    <button type="submit" class="button default" disabled>Поставить в очередь</button>
+    <button type="submit" class="button default" id="check-ai-submit" disabled>Отправить на проверку</button>
   </div>
 </form>
 {% endif %}

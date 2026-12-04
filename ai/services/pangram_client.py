@@ -7,7 +7,9 @@ from urllib.parse import quote
 import requests
 
 _TASK_URL = "https://text.external-api.pangram.com/task"
-_WAIT_SECONDS = 25
+_WAIT_SECONDS = 60
+_SUBMIT_TIMEOUT_SECONDS = 30
+_POLL_TIMEOUT_SECONDS = 10
 _API_ERRORS = {
     400: (422, "Pangram не принял текст для проверки."),
     401: (503, "Pangram отклонил API-ключ."),
@@ -26,21 +28,31 @@ class PangramError(Exception):
         self.status = status
 
 
+class _TemporaryPollError(PangramError):
+    """Повторяем запрос статуса уже созданной задачи."""
+
+
 def _request(method, url, api_key, deadline, **kwargs):
     remaining = deadline - monotonic()
     if remaining <= 0:
         raise PangramError(504, "Pangram не завершил проверку вовремя.")
 
+    timeout = _SUBMIT_TIMEOUT_SECONDS if method == "POST" else _POLL_TIMEOUT_SECONDS
     try:
         response = requests.request(
             method, url, headers={"x-api-key": api_key},
-            timeout=min(remaining, 10), allow_redirects=False, **kwargs,
+            timeout=min(remaining, timeout), allow_redirects=False, **kwargs,
         )
-    except requests.Timeout as exc:
-        raise PangramError(504, "Pangram не ответил вовремя.") from exc
+    except (requests.Timeout, requests.ConnectionError) as exc:
+        error_class = _TemporaryPollError if method == "GET" else PangramError
+        if isinstance(exc, requests.Timeout):
+            raise error_class(504, "Pangram не ответил вовремя.") from exc
+        raise error_class(502, "Не удалось связаться с Pangram.") from exc
     except requests.RequestException as exc:
         raise PangramError(502, "Не удалось связаться с Pangram.") from exc
 
+    if method == "GET" and response.status_code in {500, 502, 503, 504}:
+        raise _TemporaryPollError(502, "Pangram временно не вернул статус проверки.")
     if not 200 <= response.status_code < 300:
         status, message = _API_ERRORS.get(
             response.status_code, (502, "Pangram вернул ошибку при проверке.")
@@ -80,7 +92,11 @@ def check_text(text, *, wait_seconds=_WAIT_SECONDS):
 
     task_url = f"{_TASK_URL}/{quote(task_id, safe='')}"
     while True:
-        result = _request("GET", task_url, api_key, deadline)
+        try:
+            result = _request("GET", task_url, api_key, deadline)
+        except _TemporaryPollError:
+            sleep(min(1, max(0, deadline - monotonic())))
+            continue
         stage = result.get("stage")
         if stage == "STAGE_SUCCESS":
             return {

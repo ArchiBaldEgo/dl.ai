@@ -2,7 +2,8 @@
    ai_theme.css — клиентский переключатель светлой/тёмной темы.
    Подключается ПОСЛЕ страничных CSS (ai.css / decide_task.css / find_error.css),
    поэтому правила с теми же селекторами выигрывают по source order.
-   Тема хранится в localStorage('ai-theme'); по умолчанию — светлая.
+   Тема хранится в localStorage('ai-theme'); пока выбора нет — системная
+   (prefers-color-scheme), см. инлайн-скрипт в base_chat.html.
    Атрибут data-theme на <html> выставляется инлайн-скриптом в <head> до отрисовки
    (без FOUC). CSS-переменные меняются только через [data-theme="dark"].
    ========================================================================== */
@@ -236,6 +237,27 @@ option {
     width: 20px;
     height: 20px;
     pointer-events: none;
+}
+
+/* --- Переключатель вида чата (новый / классический), #layoutToggleBtn --- */
+/* Живёт здесь, а не в chat.css: в классическом виде chat.css отключается
+   (ai-common.js::setChatStylesheet), и кнопка схлопывалась в квадрат
+   36×36 из .theme-toggle выше — подпись «Старый вид» ломалась на две строки
+   и обрезалась. ai_theme.css подключён всегда, поэтому оформление кнопки
+   переживает переключение вида. Селектор html … специфичнее .theme-toggle. */
+html .layout-toggle.theme-toggle {
+    width: auto;
+    min-width: 36px;
+    padding: 0 10px;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.layout-toggle .layout-toggle-text {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
 }
 
 /* Какую иконку показывать: луна — в светлой теме (переключить на тёмную),

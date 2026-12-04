@@ -319,6 +319,9 @@ AI_WEB_KIMI_AUTORECOVERY = _env_bool("AI_WEB_KIMI_AUTORECOVERY", default=True)
 # When True, the SambaNova / Groq model entries are imported and registered.
 AI_ENABLE_SAMBANOVA = _env_bool("AI_ENABLE_SAMBANOVA", default=False)
 AI_ENABLE_GROQ = _env_bool("AI_ENABLE_GROQ", default=False)
+# FreePay — OpenAI-совместимый агрегатор (FREEPAY_API_KEY / FREEPAY_BASE_URL).
+AI_ENABLE_FREEPAY = _env_bool("AI_ENABLE_FREEPAY", default=False)
 
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 3000
+DL_CHECK_AI_TOKEN = os.getenv("DL_CHECK_AI_TOKEN", "").strip()

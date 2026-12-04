@@ -13,6 +13,11 @@
 
 {% block content %}
 {% include "admin/ai/_check_ai_tabs.html" %}
+<form method="get" class="module" style="margin-bottom:1em;">
+  <input type="text" name="task_id" value="{{ request.GET.task_id }}" placeholder="Номер задания (task_id/qid)">
+  <input type="text" name="q" value="{{ request.GET.q }}" placeholder="Поиск по названию/пути">
+  <button type="submit" class="button">Найти</button>
+</form>
 <div id="check-ai-protocol" class="module">
   <table>
     <colgroup>

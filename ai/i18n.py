@@ -120,6 +120,7 @@ _CLIENT_STRINGS = {
             "для красивого форматирования оберните код в ```(буква Ё на клавиатуре)\n"
             "Пример форматирования кода:\n```\nprint('Hello, world!')\n```"
         ),
+        "chatPlaceholder": "Введите ваш запрос",
         "codePlaceholder": (
             "Вставьте сюда ваш код решения задачи, для красивого форматирования "
             "оберните код в ```(буква Ё на клавиатуре)"
@@ -173,6 +174,7 @@ _CLIENT_STRINGS = {
             "formatting wrap the code in ```\nExample of code formatting:\n```\n"
             "print('Hello, world!')\n```"
         ),
+        "chatPlaceholder": "Type your request",
         "codePlaceholder": (
             "Paste your solution code here, for nice formatting wrap the code "
             "in ``` (the 'Ё' key on the keyboard)"
@@ -226,6 +228,7 @@ _CLIENT_STRINGS = {
             "pour un bon formatage, encadrez le code dans ```\n"
             "Exemple de formatage du code:\n```\nprint('Hello, world!')\n```"
         ),
+        "chatPlaceholder": "Saisissez votre requête",
         "codePlaceholder": (
             "Collez ici votre code de la solution, pour un bon formatage, "
             "encadrez le code dans ``` (touche 'Ё' du clavier)"
