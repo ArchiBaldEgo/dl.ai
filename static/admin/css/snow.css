@@ -1,9 +1,10 @@
 /* ==========================================================================
-   snow.css — зимний снег на странице чата (/ai/chat/).
+   snow.css — зимний снег во всех трёх режимах: чат, «Реши задачу»,
+   «В чём ошибка».
 
-   Подключается ТОЛЬКО из chat.html (extra_css) и работает под
-   body.ai-page--chat: на «Реши задачу», «В чём ошибка» и «Мои AI-модели»
-   снега нет.
+   Подключается из chat.html и problem_workspace.html (extra_css) и работает
+   под body.ai-page--dialogue: на «Мои AI-модели» и прочих страницах без
+   этого класса снега нет.
 
    Слой создаёт snow.js (вариант «CSS-анимация на сгенерированных
    элементах»): он строит #snowLayer и ~60 <span class="snowflake"> с
@@ -16,7 +17,7 @@
    (12000+), поэтому снег не лезет поверх диалогов.
    ========================================================================== */
 
-.ai-page--chat .snow-layer {
+.ai-page--dialogue .snow-layer {
     position: fixed;
     inset: 0;
     z-index: 50;
@@ -24,16 +25,16 @@
     pointer-events: none;
 }
 
-.ai-page--chat .snow-layer.is-off {
+.ai-page--dialogue .snow-layer.is-off {
     display: none;
 }
 
 /* Скрытая вкладка / свёрнутое окно: анимация замирает, а не жжёт CPU. */
-.ai-page--chat .snow-layer.is-paused .snowflake {
+.ai-page--dialogue .snow-layer.is-paused .snowflake {
     animation-play-state: paused;
 }
 
-.ai-page--chat .snowflake {
+.ai-page--dialogue .snowflake {
     position: absolute;
     top: -12vh;
     left: var(--left, 0%);
@@ -61,7 +62,7 @@
 }
 
 /* Кнопка «снег» — квадрат со снежинкой в правом верхнем углу. */
-.ai-page--chat .snow-toggle {
+.ai-page--dialogue .snow-toggle {
     position: fixed;
     top: 8px;
     right: 12px;
@@ -85,28 +86,28 @@
     transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
 }
 
-.ai-page--chat .snow-toggle:hover {
+.ai-page--dialogue .snow-toggle:hover {
     background-color: var(--bg-toggle);
 }
 
-.ai-page--chat .snow-toggle[aria-pressed="false"] {
+.ai-page--dialogue .snow-toggle[aria-pressed="false"] {
     color: var(--text-muted);
     opacity: 0.6;
 }
 
-.ai-page--chat .snow-toggle:focus-visible {
+.ai-page--dialogue .snow-toggle:focus-visible {
     outline: 2px solid var(--accent-blue);
     outline-offset: 2px;
 }
 
 /* Кнопка фиксированная, поэтому в шапке резервируем место справа, чтобы
    контролы (например, виджет лимитов) не уезжали под неё. */
-.ai-page--chat .line-panel {
+.ai-page--dialogue .line-panel {
     padding-right: 56px;
 }
 
 @media (max-width: 720px) {
-    .ai-page--chat .snow-toggle {
+    .ai-page--dialogue .snow-toggle {
         top: 6px;
         right: 8px;
         width: 32px;
@@ -114,7 +115,7 @@
         font-size: 16px;
     }
 
-    .ai-page--chat .line-panel {
+    .ai-page--dialogue .line-panel {
         padding-right: 48px;
     }
 }

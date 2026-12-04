@@ -5,6 +5,14 @@
 {% block extra_css %}
     {% block problem_css %}{% endblock %}
     <link rel="stylesheet" href="/ai/assets/admin/css/chat.css?v=5"/>
+    {% comment %}Зимний снег: слой снежинок и кнопка-переключатель создаются
+    snow.js, стили — в snow.css. На обоих задачных режимах, как и в чате.{% endcomment %}
+    <link rel="stylesheet" href="/ai/assets/admin/css/snow.css?v=2"/>
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    <script src="/ai/assets/admin/js/snow.js?v=3" defer></script>
 {% endblock %}
 
 {% block empty_chat %}
