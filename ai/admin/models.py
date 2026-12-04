@@ -31,6 +31,7 @@ from ..models import (
     AIAccessGroup,
     DLEducationName,
     # ExternalDLAccount,
+    GuestAccessAccount,
     ProgrammingLanguage,
     Prompt,
     SharedPrompt,
@@ -801,7 +802,7 @@ class SharedPromptAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, admin.Mo
 
 
 class AIAppSettingsAdmin(admin.ModelAdmin):
-    list_display = ("is_enabled", "updated_at")
+    list_display = ("is_enabled", "guest_access_enabled", "updated_at")
     # updated_at — авторасчётное, не редактируем.
     exclude = ("updated_at",)
     change_form_template = "admin/ai/aiappsettings_change_form.html"
@@ -944,6 +945,63 @@ class ExternalDLAccountAdmin(
         parts = [p for p in parts if p]
         return " · ".join(parts) if parts else "—"
     education_summary.short_description = "Учебные данные"
+
+
+class GuestAccessAccountAdmin(_StaffOnlyAdminMixin, admin.ModelAdmin):
+    """Гостевые учётки dl.ai (вход без dl.gsu.by).
+
+    Глобальный тумблер — в «Настройках ИИ-приложения»
+    (``AIAppSettings.guest_access_enabled``). Здесь — список и блокировка
+    конкретного гостя. Не путать с ``ai/admin/guest_mode.py``
+    («Посмотреть как…»).
+    """
+
+    # Тот же гейт, что у настроек приложения.
+    ACCESS_KEY = "page.app_settings"
+    list_display = ("guest_user", "created_at", "last_seen_at", "blocked", "last_ip")
+    list_display_links = ("guest_user",)
+    list_select_related = ("user",)
+    list_filter = ("created_at", "last_seen_at", "blocked_at")
+    show_facets = admin.ShowFacets.NEVER
+    search_fields = ("user__username", "last_ip")
+    actions = ("block_selected_guests", "unblock_selected_guests")
+    # blocked_at меняется только действиями (синхронно с user.is_active).
+    readonly_fields = ("user", "token_hash", "created_at", "last_seen_at", "blocked_at", "last_ip")
+
+    def has_add_permission(self, request):
+        # Гость создаётся только автоматически при входе.
+        return False
+
+    def guest_user(self, obj):
+        return format_html(
+            '<a href="{}">{}</a>',
+            reverse("admin:auth_user_change", args=[obj.user_id]),
+            obj.user.username,
+        )
+    guest_user.short_description = "Гость"
+    guest_user.admin_order_field = "user__username"
+
+    @admin.display(boolean=True, description="Заблокирован")
+    def blocked(self, obj):
+        return obj.is_blocked
+
+    @admin.action(description="Заблокировать выбранных гостей")
+    def block_selected_guests(self, request, queryset):
+        from ..services.guest_access import block_guest
+        blocked = 0
+        for profile in queryset.select_related("user"):
+            block_guest(profile)
+            blocked += 1
+        self.message_user(request, f"Заблокировано гостей: {blocked}")
+
+    @admin.action(description="Разблокировать выбранных гостей")
+    def unblock_selected_guests(self, request, queryset):
+        from ..services.guest_access import unblock_guest
+        unblocked = 0
+        for profile in queryset.select_related("user"):
+            unblock_guest(profile)
+            unblocked += 1
+        self.message_user(request, f"Разблокировано гостей: {unblocked}")
 
 
 class UpdateLogAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, admin.ModelAdmin):

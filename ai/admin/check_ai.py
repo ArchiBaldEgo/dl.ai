@@ -11,6 +11,7 @@ from django.template.response import TemplateResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
+from ..check_ai_results import is_suspicious_result
 from ..constants import CHECK_AI_TITLE
 from ..models import AICheckBatch, AICheckBatchFile
 from ..services.check_ai_archive import is_archive
