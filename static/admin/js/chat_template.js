@@ -206,16 +206,31 @@ function simulateSend() {
     notEnter = true;
     updateVoiceStatus(getVoiceStatusText('messageSent'));
     input.value = '';
+    autoGrowComposer();
     if (hasPdf) clearPendingPdf(true);
 }
 
-// Поле ввода растёт под текст (до max-height из chat.css), чтобы длинный
-// вопрос было видно целиком, а не в окошке на две строки.
+// Поле ввода растёт под текст, но остаётся компактным: пустое — одна-две
+// строки (COMPOSER_MIN_HEIGHT = height в chat.css), длинный вопрос — до
+// COMPOSER_MAX_HEIGHT. В классическом виде поле тянется по flex на всю
+// высоту панели, поэтому inline-height там снимаем. Пустому полю inline
+// height не ставим вообще: scrollHeight у скрытого/растянутого textarea
+// может оказаться большим, и композер раздувался до максимума.
+var COMPOSER_MIN_HEIGHT = 64;
+var COMPOSER_MAX_HEIGHT = 160;
+
 function autoGrowComposer() {
     var input = document.getElementById('messageText');
     if (!input) return;
+    if (currentAiLayout() === 'classic' || !input.value) {
+        input.style.height = '';
+        return;
+    }
     input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 200) + 'px';
+    input.style.height = Math.max(
+        COMPOSER_MIN_HEIGHT,
+        Math.min(input.scrollHeight, COMPOSER_MAX_HEIGHT)
+    ) + 'px';
 }
 
 var CHAT_COPY = {
@@ -254,6 +269,25 @@ function updateChatCopy() {
     empty.querySelectorAll('.chat-examples button').forEach(function(button, index) {
         button.textContent = copy.examples[index];
     });
+}
+
+// === Вид интерфейса: новый (одна колонка) / классический (две панели) ======
+//
+// Сам переключатель (кнопка #layoutToggleBtn, localStorage 'ai-ui-layout',
+// выключение chat.css, перенос селектора модели в шапку/композер) живёт в
+// ai-common.js — вид общий для чата и обоих задачных режимов. Здесь остаётся
+// только чат-специфика: подсказка в поле ввода, у которой в старом виде был
+// многострочный t.placeholder, а в новом — короткий chatPlaceholder.
+function applyChatPlaceholder() {
+    var input = document.getElementById('messageText');
+    var select = document.getElementById('selectLang');
+    if (!input || !select) return;
+    var lang = select.options[select.selectedIndex].getAttribute('language');
+    var dict = localization[lang] || {};
+    var text = (currentAiLayout() === 'classic')
+        ? (dict.placeholder || '')
+        : (dict.chatPlaceholder || '');
+    input.setAttribute('placeholder', text);
 }
 
 function sendMessage(event) {
@@ -302,13 +336,9 @@ document.getElementById("selectLang").addEventListener("change", function() {
     var clearBtn = document.querySelector("#clearContextBtn");
     if (clearBtn) clearBtn.textContent = localization[selectedLang].clear;
 
-    // В чате — короткая подсказка вместо многострочного placeholder
-    // (chatPlaceholder): текст должен переключаться вместе с языком, в том
-    // числе при восстановлении языка из cookie (оно диспатчит это же событие).
-    var messageText = document.getElementById("messageText");
-    if (messageText) {
-        messageText.setAttribute("placeholder", (localization[selectedLang] || {}).chatPlaceholder || "");
-    }
+    // Подсказка в поле ввода зависит от вида: новый чат — chatPlaceholder,
+    // старый — многострочный t.placeholder (как было в репозитории).
+    applyChatPlaceholder();
 
     var testPanelLink = document.getElementById("testPanelLink");
     if (testPanelLink) testPanelLink.textContent = localization[selectedLang].testPanel;
@@ -353,6 +383,7 @@ document.getElementById("selectLang").addEventListener("change", function() {
     saveInterfaceLanguage();
     updateAccordionLabels();
     updateLastUpdateLabel();
+    updateLayoutToggle();
     updateVoiceStatus(getVoiceStatusText('readyForVoice'));
     updateChatCopy();
 });
@@ -377,6 +408,9 @@ window.onload = function() {
     // PDF: после restoreSelections — видимость кнопки зависит от модели.
     initPdfAttach();
 
+    // Вид (новый/классический) применяет ai-common.js::initUiLayout на
+    // DOMContentLoaded — кнопка #layoutToggleBtn общая для всех трёх режимов.
+
     var speakThinkCheckbox = document.getElementById('speakThinkContent');
     if (speakThinkCheckbox) {
         speakThinkCheckbox.addEventListener('change', function() {
@@ -399,6 +433,6 @@ window.onload = function() {
 
     // Условие задачи подставляется при переходе из DL по ссылке с ?nid=….
     if (window.AI_TASK_NODE_ID) {
-        aiLoadTaskFromUrl(messageText, { force: true });
+        aiLoadTaskFromUrl(messageText, { force: true }).then(autoGrowComposer);
     }
 };

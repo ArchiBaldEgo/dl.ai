@@ -4,7 +4,12 @@
 
 {% block extra_css %}
     {% block problem_css %}{% endblock %}
-    <link rel="stylesheet" href="/ai/assets/admin/css/chat.css?v=5"/>
+    <link rel="stylesheet" href="/ai/assets/admin/css/chat.css?v=8"/>
+    {% comment %}Классический вид — это исходный каскад ai.css/decide_task.css:
+    chat.css при переключении отключается (ai-common.js::setChatStylesheet),
+    а chat_classic.css убирает то, чего в старом DOM не было (стартовый экран,
+    пустое поле «Модель», «Детали ответа»).{% endcomment %}
+    <link rel="stylesheet" href="/ai/assets/admin/css/chat_classic.css?v=3"/>
     {% comment %}Зимний снег: слой снежинок и кнопка-переключатель создаются
     snow.js, стили — в snow.css. На обоих задачных режимах, как и в чате.{% endcomment %}
     <link rel="stylesheet" href="/ai/assets/admin/css/snow.css?v=2"/>

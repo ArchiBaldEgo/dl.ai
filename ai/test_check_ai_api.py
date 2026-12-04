@@ -33,6 +33,14 @@ def _rar(files):
     return SimpleUploadedFile("solutions.rar", bytes(archive))
 
 
+def _zip(files):
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        for path, content in files:
+            archive.writestr(path, content)
+    return SimpleUploadedFile("solutions.zip", buffer.getvalue())
+
+
 @override_settings(DL_CHECK_AI_TOKEN="test-dl-check-ai")
 class CheckAiApiTests(TestCase):
     def setUp(self):
@@ -92,6 +100,56 @@ class CheckAiApiTests(TestCase):
                 self.assertEqual(response.status_code, 413)
                 self.assertIn("5 МиБ", response.json()["error"])
                 self.assertEqual(check.call_count, 1)
+
+    @patch("ai.admin.check_ai.check_text")
+    def test_single_archive_is_unpacked_and_checked_as_one_solution(self, check):
+        check.return_value = {"ai_percent": 42, "ai_assisted_percent": 0, "human_percent": 58}
+        archive = _zip([
+            ("src/main.py", b"print(1)\n"),
+            ("src/util.py", b"print(2)\n"),
+            ("notes.txt", b"skip me"),
+        ])
+        response = self.client.post(reverse("dl_check_ai_single"), {
+            "solution_id": "900", "file": archive,
+        }, **self.auth)
+        self.assertEqual(response.status_code, 200, response.content)
+        text = check.call_args.args[0]
+        self.assertIn("print(1)", text)
+        self.assertIn("print(2)", text)
+        self.assertNotIn("skip me", text)
+        payload = response.json()
+        self.assertEqual(payload["solution_id"], "900")
+        self.assertEqual(payload["ai_percent"], 42)
+        self.assertEqual(payload["archive"]["format"], "zip")
+        self.assertEqual(payload["archive"]["checked"], 2)
+        self.assertEqual(payload["archive"]["files"], 3)
+
+    def test_single_archive_without_program_sources_is_rejected(self):
+        response = self.client.post(reverse("dl_check_ai_single"), {
+            "solution_id": "901", "file": _zip([("notes.txt", b"hello")]),
+        }, **self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("нет исходников", response.json()["errors"]["__all__"][0]["message"])
+
+    def test_archive_with_unsafe_path_is_rejected(self):
+        response = self.client.post(reverse("dl_check_ai_batch"), {
+            "archive": _zip([("../evil.py", b"print(1)")]),
+        }, **self.auth)
+        self.assertEqual(response.status_code, 400)
+
+    @patch("ai.services.check_ai_queue.check_text")
+    def test_batch_accepts_zip_archive(self, check):
+        check.return_value = {"ai_percent": 10, "ai_assisted_percent": 0, "human_percent": 90}
+        response = self.client.post(reverse("dl_check_ai_batch"), {
+            "archive": _zip([("alice/main.cpp", b"int main() {}"), ("readme.txt", b"names")]),
+        }, **self.auth)
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(response.json()["total"], 1)
+        batch = AICheckBatch.objects.get(api_id=response.json()["batch_id"])
+        self.assertEqual(batch.skipped_count, 1)
+        self.assertEqual(batch.files.get().relative_path, "alice/main.cpp")
+        self.assertTrue(process_next_file())
+        self.assertEqual(check.call_args.args[0], "int main() {}")
 
     @patch("ai.services.check_ai_queue.check_text")
     def test_rar_is_queued_once_and_zip_matches_paths_including_repeated_filenames(self, check):

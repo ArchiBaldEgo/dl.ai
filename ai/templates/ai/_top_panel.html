@@ -96,6 +96,25 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
             </svg>
         </button>
 
+        {% if active_page %}
+        <!-- Вид интерфейса: новый (одна колонка) / классический (лента слева,
+             ввод/редактор справа). Кнопка есть на ВСЕХ трёх режимах (чат,
+             «Реши задачу», «В чём ошибка») — выбор общий, хранится в
+             localStorage ('ai-ui-layout'). Старый каркас возвращает выключение
+             chat.css (ai-common.js::applyUiLayout), подписи и перенос селектора
+             модели — там же. У «Моих AI-моделей» active_page пуст: переключать
+             там нечего. -->
+        <button type="button" class="theme-toggle layout-toggle" id="layoutToggleBtn">
+            <svg class="icon-layout" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+                fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2"/>
+                <line x1="14" y1="4" x2="14" y2="20"/>
+            </svg>
+            <span class="layout-toggle-text" id="layoutToggleText"></span>
+        </button>
+        {% endif %}
+
         <div class="voice-menu-wrapper">
             <button type="button" class="voice-mode-btn" id="voiceModeBtn" onclick="this.parentElement.classList.toggle('open')">
                 {{ t.voiceMode }}
@@ -132,4 +151,9 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
             aria-label="{{ t.userDocs }}" title="{{ t.userDocs }}">📓</button>
     </div>
     <div id="modelLimitsWidget"></div>
+    {% if active_page == 'chat' %}
+    <!-- Дата обновления под шапкой — была в старом интерфейсе чата, поэтому
+         показывается только в классическом виде (chat_classic.css). -->
+    <div class="panel-date ai-ui-classic-only"><span class="ai-last-update-label">{{ t.lastUpdate }}</span>: {{ last_update_date|date:"d.m.Y" }}</div>
+    {% endif %}
 </div>

@@ -28,6 +28,19 @@
         }
     })();
     </script>
+    <!-- Вид интерфейса: новый (одна колонка) или классический (две панели).
+         Как и тема, атрибут ставится СИНХРОННО до первой отрисовки, иначе
+         при загрузке мелькнёт чужой каркас. Значение пишет
+         ai-common.js::applyUiLayout (localStorage 'ai-ui-layout'). -->
+    <script>
+    (function () {
+        try {
+            if (localStorage.getItem('ai-ui-layout') === 'classic') {
+                document.documentElement.setAttribute('data-ui', 'classic');
+            }
+        } catch (e) {}
+    })();
+    </script>
     <!-- Предупреждение об устаревшем браузере. Отдельный ES5-файл и ДО
          ai-common.js: браузер без async/await не распарсит ai-common.js
          (SyntaxError) и не выполнит ни одного скрипта страницы — проверка
@@ -40,9 +53,9 @@
     {% endblock %}
     {% block extra_css %}{% endblock %}
     <!-- Тема подключается ПОСЛЕ страничных CSS, чтобы переменные перепобивали значения. -->
-    <link rel="stylesheet" href="/ai/assets/admin/css/ai_theme.css?v=3"/>
+    <link rel="stylesheet" href="/ai/assets/admin/css/ai_theme.css?v=4"/>
     {% block js %}
-    <script src="/ai/assets/admin/js/ai-common.js?v=27" defer></script>
+    <script src="/ai/assets/admin/js/ai-common.js?v=28" defer></script>
     {% endblock %}
     {% block extra_js %}
     <!-- Онбординг-wizard: решение «показывать ли» принимает сервер
@@ -72,6 +85,7 @@
             {% block empty_chat %}{% endblock %}
             {% block workspace_controls %}{% endblock %}
             <div class="dv">
+                {% block composer_controls %}{% endblock %}
                 <form action="" method="post" id="chatForm">
                     {% csrf_token %}
                     {% block form_content %}{% endblock %}

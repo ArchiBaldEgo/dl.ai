@@ -2257,6 +2257,182 @@ function initDialogueWorkspace() {
     updateDialogueCopy();
 }
 
+// === Вид интерфейса: новый / классический (chat + оба задачных режима) =====
+//
+// Выбор общий для всех трёх страниц: localStorage ('ai-ui-layout') плюс
+// атрибут data-ui на <html> (ставится инлайн-скриптом base_chat.html до первой
+// отрисовки, поэтому переключение не мигает). Классический вид — это исходный
+// каскад репозитория: chat.css (редизайн всех трёх режимов) ВЫКЛЮЧАЕТСЯ,
+// работают ai.css и страничные CSS. Поэтому логика живёт здесь, а не в
+// chat_template.js — вид нужен и в «Реши задачу», и в «В чём ошибка».
+var AI_LAYOUT_KEY = 'ai-ui-layout';
+
+var AI_LAYOUT_COPY = {
+    Russian: {
+        classic: 'Старый вид',
+        modern: 'Новый вид',
+        toClassic: 'Переключить на старый вид',
+        toModern: 'Переключить на новый вид'
+    },
+    English: {
+        classic: 'Classic view',
+        modern: 'New view',
+        toClassic: 'Switch to the classic view',
+        toModern: 'Switch to the new view'
+    },
+    French: {
+        classic: 'Vue classique',
+        modern: 'Nouvelle vue',
+        toClassic: 'Passer à la vue classique',
+        toModern: 'Passer à la nouvelle vue'
+    }
+};
+
+function aiLayoutCopy() {
+    var select = document.getElementById('selectLang');
+    var option = select && select.options[select.selectedIndex];
+    return AI_LAYOUT_COPY[option && option.getAttribute('language')] || AI_LAYOUT_COPY.Russian;
+}
+
+function currentAiLayout() {
+    return document.documentElement.getAttribute('data-ui') === 'classic' ? 'classic' : 'modern';
+}
+
+// Селектор модели: в новом виде он стоит у кнопок отправки (#composerModelSlot),
+// в старом — в шапке перед переключателем режима (как было в репозитории).
+function moveModelSelector(layout) {
+    var select = document.getElementById('select');
+    if (!select) return;
+    var think = document.getElementById('thinkToggleBtn');
+    if (layout === 'classic') {
+        var row = document.querySelector('.line-panel > div:first-child');
+        if (!row) return;
+        var anchor = document.getElementById('selectType');
+        if (anchor && anchor.parentNode === row) row.insertBefore(select, anchor);
+        else row.appendChild(select);
+        if (think) {
+            if (anchor && anchor.parentNode === row) row.insertBefore(think, anchor);
+            else row.appendChild(think);
+        }
+    } else {
+        var slot = document.getElementById('composerModelSlot');
+        if (!slot) return;
+        slot.appendChild(select);
+        if (think) slot.appendChild(think);
+    }
+}
+
+// Ручка ресайза: в старом каркасе она лежала ВНУТРИ .dv (position: relative) —
+// у левой кромки правой панели, как в ai.css/decide_task.css/find_error.css.
+// В новом виде её место задаёт chat.css, поэтому возвращаем на исходное место.
+var aiResizeHandleHome = null;
+
+function placeResizeHandle(layout) {
+    var handle = document.querySelector('.resize-button');
+    var dv = document.querySelector('.dv');
+    if (!handle || !dv) return;
+    if (!aiResizeHandleHome) {
+        aiResizeHandleHome = { parent: handle.parentNode, next: handle.nextSibling };
+    }
+    if (layout === 'classic') {
+        if (handle.parentNode !== dv) dv.insertBefore(handle, dv.firstChild);
+    } else if (aiResizeHandleHome.parent && handle.parentNode !== aiResizeHandleHome.parent) {
+        aiResizeHandleHome.parent.insertBefore(handle, aiResizeHandleHome.next);
+    }
+}
+
+function updateLayoutToggle() {
+    var button = document.getElementById('layoutToggleBtn');
+    if (!button) return;
+    var copy = aiLayoutCopy();
+    var layout = currentAiLayout();
+    var text = button.querySelector('.layout-toggle-text');
+    if (text) text.textContent = (layout === 'classic') ? copy.classic : copy.modern;
+    var next = (layout === 'classic') ? copy.toModern : copy.toClassic;
+    button.title = next;
+    button.setAttribute('aria-label', next);
+    button.setAttribute('aria-pressed', layout === 'classic' ? 'true' : 'false');
+}
+
+function aiChatStylesheet() {
+    var links = document.querySelectorAll('link[rel="stylesheet"]');
+    for (var i = 0; i < links.length; i++) {
+        var href = links[i].getAttribute('href') || '';
+        if (/\/chat\.css(\?|$)/.test(href)) return links[i];
+    }
+    return null;
+}
+
+function setChatStylesheet(enabled) {
+    var link = aiChatStylesheet();
+    if (!link) return;
+    link.disabled = !enabled;
+    if (link.sheet) link.sheet.disabled = !enabled;
+}
+
+// В старом интерфейсе сообщения приходили свёрнутыми — раскрывались кликом
+// по полосе роли (accordion).
+function collapseMessagesForClassic() {
+    var messages = document.getElementById('messages');
+    if (!messages) return;
+    var L = _accordionLabels();
+    var roles = window._accordionRoles || [];
+    messages.querySelectorAll(':scope > li').forEach(function (li, idx) {
+        var btn = li.querySelector('.accordion');
+        var panel = li.querySelector('.panel');
+        if (!btn || !panel) return;
+        panel.classList.remove('open');
+        btn.classList.remove('active');
+        btn.textContent = L.show(L.role(roles[idx] || 'other'));
+    });
+}
+
+// ai-common.js раскрывает всю ленту на странице диалога. В классическом виде
+// сохраняем прежнее поведение: новые сообщения приходят свёрнутыми.
+var aiExpandAllMessages = window.expandAllMessages;
+window.expandAllMessages = function () {
+    if (currentAiLayout() === 'classic') {
+        collapseMessagesForClassic();
+        return;
+    }
+    if (typeof aiExpandAllMessages === 'function') aiExpandAllMessages();
+};
+
+function applyUiLayout(layout) {
+    document.documentElement.setAttribute('data-ui', layout);
+    try { localStorage.setItem(AI_LAYOUT_KEY, layout); } catch (e) {}
+    setChatStylesheet(layout !== 'classic');
+    moveModelSelector(layout);
+    placeResizeHandle(layout);
+    updateLayoutToggle();
+    // Chat-специфика (подсказка ввода, авто-рост поля) — если скрипт страницы
+    // её определил: на задачных страницах этих функций нет.
+    if (typeof applyChatPlaceholder === 'function') applyChatPlaceholder();
+    if (typeof autoGrowComposer === 'function') autoGrowComposer();
+    if (layout === 'classic') {
+        collapseMessagesForClassic();
+    } else if (typeof window.expandAllMessages === 'function') {
+        // Назад в новый вид: лента снова раскрыта (в классическом она свёрнута).
+        window.expandAllMessages();
+    }
+    var messages = document.getElementById('messages');
+    if (messages) messages.scrollTop = messages.scrollHeight;
+}
+
+function toggleUiLayout() {
+    applyUiLayout(currentAiLayout() === 'classic' ? 'modern' : 'classic');
+}
+
+function initUiLayout() {
+    var button = document.getElementById('layoutToggleBtn');
+    if (!button) return;
+    button.addEventListener('click', toggleUiLayout);
+    // Подпись кнопки переводится вместе с языком интерфейса.
+    var selectLang = document.getElementById('selectLang');
+    if (selectLang) selectLang.addEventListener('change', updateLayoutToggle);
+    applyUiLayout(currentAiLayout());
+}
+
 // 3) initCommonPageActions — обработчики кнопок, которые раньше были
 //    инлайновыми атрибутами в разметке (onclick="…"/onsubmit="…").
 //    Правило проекта: в шаблонах — только разметка, весь JS — в файлах.
@@ -2884,6 +3060,7 @@ document.addEventListener('DOMContentLoaded', initUserDocs);
 document.addEventListener('DOMContentLoaded', initAiTaskNodeId);
 document.addEventListener('DOMContentLoaded', initTypeSwitcher);
 document.addEventListener('DOMContentLoaded', initDialogueWorkspace);
+document.addEventListener('DOMContentLoaded', initUiLayout);
 document.addEventListener('DOMContentLoaded', initCommonPageActions);
 document.addEventListener('DOMContentLoaded', initVoiceMenuDismiss);
 

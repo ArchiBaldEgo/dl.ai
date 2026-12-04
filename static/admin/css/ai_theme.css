@@ -239,6 +239,27 @@ option {
     pointer-events: none;
 }
 
+/* --- Переключатель вида чата (новый / классический), #layoutToggleBtn --- */
+/* Живёт здесь, а не в chat.css: в классическом виде chat.css отключается
+   (ai-common.js::setChatStylesheet), и кнопка схлопывалась в квадрат
+   36×36 из .theme-toggle выше — подпись «Старый вид» ломалась на две строки
+   и обрезалась. ai_theme.css подключён всегда, поэтому оформление кнопки
+   переживает переключение вида. Селектор html … специфичнее .theme-toggle. */
+html .layout-toggle.theme-toggle {
+    width: auto;
+    min-width: 36px;
+    padding: 0 10px;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.layout-toggle .layout-toggle-text {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+}
+
 /* Какую иконку показывать: луна — в светлой теме (переключить на тёмную),
    солнце — в тёмной (переключить на светлую). */
 .theme-toggle .icon-sun { display: none; }

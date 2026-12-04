@@ -18,20 +18,16 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from ..check_ai_results import BATCH_CHECK_TIMEOUT_SECONDS, SUSPICIOUS_AI_PERCENT
 from ..models import AICheckBatch, AICheckBatchFile
+from ..services.check_ai_archive import (
+    ARCHIVE_MAX_FILES, ARCHIVE_MAX_UNPACKED_BYTES, IGNORED_FOLDERS, PROGRAM_EXTENSIONS,
+    is_program as _is_program,
+)
 from .check_ai import CheckAiForm, SHORT_INPUT_WORDS, check_name_field
 from .permissions import can_access_check_ai, is_superuser_user
 from .site import ai_admin_site
 
-MAX_BATCH_FILES = 1000
-MAX_BATCH_MIB = 200
-PROGRAM_EXTENSIONS = frozenset("""
-    .asm .bas .c .cc .clj .cljc .cljs .cob .coffee .cpp .cs .cxx .d .dart .dpr .el .erl .ex
-    .exs .f .f90 .fs .fsx .go .h .hh .hpp .hs .hxx .java .jl .js .jsx .kts .kt
-    .lisp .lpr .lua .m .mjs .ml .mli .nim .ocaml .p .pas .php .pl .pp .pro .py .pyw .r .rb
-    .rs .scala .scm .sh .sql .swift .tcl .ts .tsx .vb .vbs .zig
-    .g131 .g131x64 .g142 .ppw26
-""".split())
-IGNORED_FOLDERS = frozenset({"__pycache__", "node_modules", "venv"})
+MAX_BATCH_FILES = ARCHIVE_MAX_FILES
+MAX_BATCH_MIB = ARCHIVE_MAX_UNPACKED_BYTES // (1024 * 1024)
 Status = AICheckBatchFile.Status
 
 
@@ -75,19 +71,6 @@ def _suspicious_files():
         Q(result__short_input=False) | Q(result__short_input__isnull=True),
         status=Status.DONE,
         human_percent__range=(0, 100 - SUSPICIOUS_AI_PERCENT),
-    )
-
-
-def _is_program(path):
-    parts = path.split("/")
-    return (
-        len(path) <= 1024
-        and len(parts) <= 32
-        and "\\" not in path
-        and not any(ord(char) < 32 for char in path)
-        and all(part and not part.startswith(".") for part in parts)
-        and not any(part.lower() in IGNORED_FOLDERS for part in parts[:-1])
-        and PurePosixPath(path).suffix.lower() in PROGRAM_EXTENSIONS
     )
 
 
@@ -311,7 +294,11 @@ def admin_check_ai_batch_detail_view(request, batch_id):
 def admin_check_ai_source_view(request, file_id):
     if not can_access_check_ai(request):
         return HttpResponseForbidden("У вас нет доступа к проверке на ИИ.")
-    item = _suspicious_files().filter(pk=file_id, batch__in=_checks_for(request.user)).exclude(source_text="").first()
+    # Открыть исходник можно у любой проверки (не только подозрительной):
+    # доступ ограничен своими проверками и наличием сохранённого текста.
+    item = AICheckBatchFile.objects.filter(
+        pk=file_id, batch__in=_checks_for(request.user),
+    ).exclude(source_text="").first()
     if item is None:
         return HttpResponseNotFound("Сохранённый исходный код не найден.")
     return TemplateResponse(request, "admin/ai/check_ai_source.html", {

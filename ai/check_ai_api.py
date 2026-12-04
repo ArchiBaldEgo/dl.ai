@@ -26,7 +26,7 @@ from .admin.batch_check import (
 )
 from .admin.check_ai import CheckAiForm, run_single_check
 from .models import AICheckBatch, AICheckBatchFile
-from .services.check_ai_archive import ArchiveReaderUnavailable, InvalidCheckArchive, read_rar
+from .services.check_ai_archive import ArchiveReaderUnavailable, InvalidCheckArchive, read_archive
 
 Status = AICheckBatchFile.Status
 
@@ -47,8 +47,8 @@ def api_index(request):
         "service": "Check AI",
         "authorization": "Authorization: Bearer <DL_CHECK_AI_TOKEN>",
         "commands": [
-            {"method": "POST", "path": reverse("dl_check_ai_single"), "description": "Проверить одно решение"},
-            {"method": "POST", "path": batch, "description": "Отправить RAR с решениями"},
+            {"method": "POST", "path": reverse("dl_check_ai_single"), "description": "Проверить одно решение или архив"},
+            {"method": "POST", "path": batch, "description": "Отправить архив (RAR, ZIP, 7z) с решениями"},
             {"method": "GET", "path": f"{batch}{{batch_id}}/", "description": "Узнать статус пакета"},
             {"method": "GET", "path": f"{batch}{{batch_id}}/results/?format=json", "description": "Получить результаты пакета в JSON"},
             {"method": "GET", "path": f"{batch}{{batch_id}}/results/", "description": "Скачать ZIP результатов"},
@@ -118,7 +118,11 @@ def single_check(request):
     check, result, error, status = run_single_check(None, form.cleaned_data)
     if error:
         return JsonResponse({"solution_id": solution_id, "check_id": check.pk, "error": error}, status=status)
-    return JsonResponse({"solution_id": solution_id, "check_id": check.pk, **result})
+    payload = {"solution_id": solution_id, "check_id": check.pk, **result}
+    archive = form.cleaned_data.get("archive")
+    if archive:
+        payload["archive"] = archive
+    return JsonResponse(payload)
 
 
 def _batch_state(batch):
@@ -144,7 +148,7 @@ def _accepted_batch(batch):
 @require_POST
 def submit_batch(request):
     if request.content_type != "multipart/form-data":
-        return JsonResponse({"error": "Передайте RAR в поле archive формы multipart/form-data."}, status=415)
+        return JsonResponse({"error": "Передайте архив в поле archive формы multipart/form-data."}, status=415)
 
     form = BatchCheckForm({"name": request.POST.get("name"), "submission_id": request.POST.get("request_id")})
     if not form.is_valid():
@@ -159,16 +163,16 @@ def submit_batch(request):
 
     archives = request.FILES.getlist("archive")
     if len(archives) != 1 or sum(len(uploads) for _, uploads in request.FILES.lists()) != 1:
-        return JsonResponse({"error": "Передайте ровно один RAR в поле archive."}, status=400)
+        return JsonResponse({"error": "Передайте ровно один архив в поле archive."}, status=400)
     archive, = archives
     max_total_bytes = MAX_BATCH_MIB * 1024 * 1024
     if archive.size > max_total_bytes:
-        return JsonResponse({"error": f"Размер RAR ограничен {MAX_BATCH_MIB} МиБ."}, status=413)
+        return JsonResponse({"error": f"Размер архива ограничен {MAX_BATCH_MIB} МиБ."}, status=413)
 
     items = []
     skipped = 0
     try:
-        for path, content in read_rar(
+        for path, content in read_archive(
             archive, max_files=MAX_BATCH_FILES, max_total_bytes=max_total_bytes,
             max_file_bytes=BatchCheckFileForm.max_input_mib * 1024 * 1024, is_program=_is_program,
         ):
