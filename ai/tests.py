@@ -41,6 +41,7 @@ from ai.external_account import get_or_create_user_from_external
 from ai.models import (
     AuthorAlias,
     AIAccessGroup,
+    AIAppSettings,
     AIDevTask,
     AIDevTaskDeveloperGrant,
     AIRequestLog,
@@ -49,6 +50,7 @@ from ai.models import (
     ArmPromptBinding,
     ExternalDLAccount,
     FindErrorCase,
+    GuestAccessAccount,
     FindErrorCaseGroup,
     FindErrorCaseLabel,
     ProgrammingLanguage,
@@ -524,6 +526,250 @@ class DevAuthBypassTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(request.user.is_authenticated)
         self.assertEqual(ExternalDLAccount.objects.count(), 0)
+
+
+class GuestAccessTests(TestCase):
+    """Гостевой вход без DLSID (AIAppSettings.guest_access_enabled).
+
+    Инварианты: автоматический вход по HTML-переходу, одна учётка на браузер
+    (cookie ai_guest_token), никакого DL-наследства в сессии, блокировка
+    отдельного гостя и глобальное выключение.
+    """
+
+    def setUp(self):
+        from ai.services.guest_access import GUEST_COOKIE_NAME, GUEST_SESSION_KEY
+
+        self.factory = RequestFactory()
+        self.middleware = ExternalAuthMiddleware(lambda req: HttpResponse("ok"))
+        self.user_model = get_user_model()
+        self.cookie_name = GUEST_COOKIE_NAME
+        self.session_key = GUEST_SESSION_KEY
+        env = patch.dict(os.environ, {"AI_DEV_AUTH_BYPASS": ""})
+        env.start()
+        self.addCleanup(env.stop)
+        self._set_enabled(False)
+
+    def _set_enabled(self, value):
+        AIAppSettings.objects.update_or_create(
+            pk=1, defaults={"guest_access_enabled": value}
+        )
+
+    def _add_session(self, request):
+        SessionMiddleware(lambda req: None).process_request(request)
+
+    def _guest_request(self, path="/ai/chat/", accept="text/html", **extra):
+        request = self.factory.get(path, HTTP_ACCEPT=accept, **extra)
+        self._add_session(request)
+        request.user = AnonymousUser()
+        return request
+
+    def test_disabled_by_default_redirects_without_creating_guest(self):
+        request = self._guest_request()
+        response = self.middleware(request)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "https://dl.gsu.by")
+        self.assertEqual(GuestAccessAccount.objects.count(), 0)
+
+    def test_enabled_creates_guest_and_logs_in(self):
+        self._set_enabled(True)
+        request = self._guest_request()
+        response = self.middleware(request)
+
+        self.assertEqual(response.status_code, 200)
+        profile = GuestAccessAccount.objects.select_related("user").get()
+        self.assertEqual(request.user.pk, profile.user_id)
+        self.assertEqual(request.session.get(self.session_key), profile.user_id)
+        self.assertEqual(response.cookies[self.cookie_name].value is not None, True)
+        # Гость не должен унаследовать DL-identity.
+        self.assertNotIn("external_session_id", request.session)
+        self.assertNotIn("external_user_info", request.session)
+        self.assertFalse(profile.user.is_staff)
+        self.assertFalse(profile.user.is_superuser)
+        self.assertFalse(profile.user.has_usable_password())
+
+    def test_cookie_restores_same_guest_without_duplicate(self):
+        self._set_enabled(True)
+        first = self._guest_request()
+        first_response = self.middleware(first)
+        token = first_response.cookies[self.cookie_name].value
+        profile = GuestAccessAccount.objects.get()
+
+        second = self._guest_request(HTTP_COOKIE=f"{self.cookie_name}={token}")
+        response = self.middleware(second)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(GuestAccessAccount.objects.count(), 1)
+        self.assertEqual(second.user.pk, profile.user_id)
+        self.assertEqual(response.cookies[self.cookie_name].value, token)
+
+    def test_stale_dl_session_keys_are_cleared_for_guest(self):
+        self._set_enabled(True)
+        request = self._guest_request()
+        request.session["external_session_id"] = "stale-dlsid"
+        request.session["external_user_info"] = {"userId": "42", "canUseAi": False}
+        request.session["ai_provisioned_external_id"] = "42"
+        request.session["ai_provisioned_user_pk"] = 999
+        request.session["admin_fresh_auth"] = True
+
+        self.middleware(request)
+
+        for key in (
+            "external_session_id",
+            "external_user_info",
+            "external_user_info_fetched_at",
+            "ai_provisioned_external_id",
+            "ai_provisioned_user_pk",
+            "admin_fresh_auth",
+        ):
+            self.assertNotIn(key, request.session)
+        self.assertEqual(request.session.get(self.session_key), request.user.pk)
+
+    def test_invalid_dlsid_falls_back_to_guest_when_enabled(self):
+        from ai.external_auth import ExternalAuthUnauthorized
+
+        self._set_enabled(True)
+        request = self._guest_request()
+        request.COOKIES["DLSID"] = "stale-dlsid"
+
+        with patch(
+            "ai.middleware.fetch_external_user_info",
+            side_effect=ExternalAuthUnauthorized("revoked"),
+        ):
+            response = self.middleware(request)
+
+        self.assertEqual(response.status_code, 200)
+        profile = GuestAccessAccount.objects.select_related("user").get()
+        self.assertEqual(request.user.pk, profile.user_id)
+        self.assertNotIn("external_session_id", request.session)
+        self.assertNotIn("external_user_info", request.session)
+
+    def test_invalid_dlsid_redirects_when_guest_disabled(self):
+        from ai.external_auth import ExternalAuthUnauthorized
+
+        request = self._guest_request()
+        request.COOKIES["DLSID"] = "stale-dlsid"
+
+        with patch(
+            "ai.middleware.fetch_external_user_info",
+            side_effect=ExternalAuthUnauthorized("revoked"),
+        ):
+            response = self.middleware(request)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(GuestAccessAccount.objects.count(), 0)
+
+    def test_empty_user_info_is_treated_as_unauthorized(self):
+        self._set_enabled(True)
+        request = self._guest_request()
+        request.COOKIES["DLSID"] = "anonymous-dlsid"
+
+        # DL отвечает 200, но без userId — это всё равно «не авторизован».
+        with patch(
+            "ai.middleware.fetch_external_user_info",
+            return_value={"login": "anonymous"},
+        ):
+            response = self.middleware(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(GuestAccessAccount.objects.count(), 1)
+
+    def test_ignored_dlsid_skips_external_api(self):
+        from ai.services.guest_access import remember_ignored_dlsid
+
+        self._set_enabled(True)
+        request = self._guest_request()
+        request.COOKIES["DLSID"] = "stale-dlsid"
+        remember_ignored_dlsid(request, "stale-dlsid")
+
+        with patch("ai.middleware.fetch_external_user_info") as mocked:
+            response = self.middleware(request)
+
+        self.assertEqual(response.status_code, 200)
+        mocked.assert_not_called()
+        self.assertEqual(GuestAccessAccount.objects.count(), 1)
+
+    def test_non_html_request_does_not_create_guest(self):
+        self._set_enabled(True)
+        request = self._guest_request(accept="application/json")
+        response = self.middleware(request)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(GuestAccessAccount.objects.count(), 0)
+
+    def test_admin_path_does_not_create_guest(self):
+        self._set_enabled(True)
+        request = self._guest_request(path="/ai/admin/")
+        response = self.middleware(request)
+
+        # Optional-путь админки пропускается до собственной проверки права.
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(GuestAccessAccount.objects.count(), 0)
+
+    def test_blocked_guest_is_rejected_and_not_recreated(self):
+        from ai.services.guest_access import block_guest
+
+        self._set_enabled(True)
+        first = self._guest_request()
+        first_response = self.middleware(first)
+        token = first_response.cookies[self.cookie_name].value
+        profile = GuestAccessAccount.objects.select_related("user").get()
+
+        block_guest(profile)
+        second = self._guest_request(HTTP_COOKIE=f"{self.cookie_name}={token}")
+        response = self.middleware(second)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(GuestAccessAccount.objects.count(), 1)
+        self.assertFalse(second.user.is_authenticated)
+        self.assertNotIn(self.session_key, second.session)
+
+    def test_disabling_access_logs_out_existing_guest(self):
+        self._set_enabled(True)
+        first = self._guest_request()
+        self.middleware(first)
+        profile = GuestAccessAccount.objects.select_related("user").get()
+
+        self._set_enabled(False)
+        second = self._guest_request()
+        second.user = profile.user
+        second.session[self.session_key] = profile.user_id
+        second.session[SESSION_KEY] = profile.user_id
+
+        response = self.middleware(second)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn(SESSION_KEY, second.session)
+        self.assertNotIn(self.session_key, second.session)
+
+    def test_page_access_allows_active_guest_only(self):
+        from ai.views import _has_page_access
+
+        self._set_enabled(True)
+        request = self._guest_request()
+        self.middleware(request)
+
+        self.assertTrue(_has_page_access(request))
+        request.user.is_active = False
+        self.assertFalse(_has_page_access(request))
+
+    def test_guest_denied_in_admin(self):
+        from ai.admin.site import ai_admin_site
+
+        self._set_enabled(True)
+        request = self._guest_request(path="/ai/admin/")
+        self.middleware(request)
+
+        self.assertFalse(ai_admin_site.has_permission(request))
+
+    def test_ws_auth_rejects_inactive_user(self):
+        from ai.services.auth import WebSocketAuthService
+
+        service = WebSocketAuthService()
+        user = self.user_model.objects.create_user(username="guest_ws")
+        self.assertIs(service._get_scope_user({"user": user}), user)
+        user.is_active = False
+        self.assertIsNone(service._get_scope_user({"user": user}))
 
 
 class AdminExternalAuthTests(TestCase):
