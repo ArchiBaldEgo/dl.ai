@@ -4,9 +4,10 @@ Layer взаимодействия с почтой
 """
 import os
 import smtplib
-from email.mime.text import MIMEText
-
 import logging
+import socks
+
+from email.mime.text import MIMEText
 
 from ai.models import UserToEmailDictionary
 
@@ -15,6 +16,12 @@ logger = logging.getLogger(__name__)
 DL_EMAIL = os.getenv("DL_EMAIL_BOT_USERNAME")
 DL_EMAIL_PASSWORD = os.getenv("DL_EMAIL_BOT_PASSWORD")
 
+
+PROXY_USER=os.getenv("PROXY_USER")
+PROXY_PASS=os.getenv("PROXY_PASS")
+PROXY_ADDR=os.getenv("PROXY_USER")
+PROXY_PORT=os.getenv("PROXY_PORT")
+PROXY_TYPE=socks.SOCKS5
 #  EMAIL
 
 def send_email_message_dl(to_emails: list[str], msg_subject: str, msg_body: str):
@@ -25,7 +32,21 @@ def send_email_message(auth_email: str, auth_email_password: str, to_emails: lis
     msg['Subject'] = msg_subject
     msg['From'] = auth_email
     msg['To'] = ", ".join(to_emails)
+    
     try:
+      sock = socks.socksocket()
+      sock.set_proxy(
+        proxy_type=PROXY_TYPE,
+        addr=PROXY_ADDR,
+        port=PROXY_PORT,
+        username=PROXY_USER,
+        password=PROXY_PASS,  
+        rdns=True  # Разрешать DNS на стороне прокси (рекомендуется)
+      )
+      
+      # Подключаемся к SMTP-серверу через ПРОКСИ!!!
+
+      sock.connect(('smtp.gmail.com', 465))
       with smtplib.SMTP_SSL('smtp.gmail.com', 465) as server:
         server.login(auth_email, auth_email_password)
         server.sendmail(auth_email, to_emails, msg.as_string())
