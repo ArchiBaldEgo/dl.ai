@@ -69,3 +69,4 @@ logs/
 
 bot/worker/logs/
 bot/worker/logs/*backup.env
+ai/model_clients/freepay.py
