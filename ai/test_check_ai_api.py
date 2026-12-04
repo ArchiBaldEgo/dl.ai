@@ -101,35 +101,17 @@ class CheckAiApiTests(TestCase):
                 self.assertIn("5 МиБ", response.json()["error"])
                 self.assertEqual(check.call_count, 1)
 
-    @patch("ai.admin.check_ai.check_text")
-    def test_single_archive_is_unpacked_and_checked_as_one_solution(self, check):
-        check.return_value = {"ai_percent": 42, "ai_assisted_percent": 0, "human_percent": 58}
-        archive = _zip([
-            ("src/main.py", b"print(1)\n"),
-            ("src/util.py", b"print(2)\n"),
-            ("notes.txt", b"skip me"),
-        ])
+    def test_single_rejects_archive_and_points_to_batch_check(self):
         response = self.client.post(reverse("dl_check_ai_single"), {
-            "solution_id": "900", "file": archive,
-        }, **self.auth)
-        self.assertEqual(response.status_code, 200, response.content)
-        text = check.call_args.args[0]
-        self.assertIn("print(1)", text)
-        self.assertIn("print(2)", text)
-        self.assertNotIn("skip me", text)
-        payload = response.json()
-        self.assertEqual(payload["solution_id"], "900")
-        self.assertEqual(payload["ai_percent"], 42)
-        self.assertEqual(payload["archive"]["format"], "zip")
-        self.assertEqual(payload["archive"]["checked"], 2)
-        self.assertEqual(payload["archive"]["files"], 3)
-
-    def test_single_archive_without_program_sources_is_rejected(self):
-        response = self.client.post(reverse("dl_check_ai_single"), {
-            "solution_id": "901", "file": _zip([("notes.txt", b"hello")]),
+            "solution_id": "900", "file": _zip([
+                ("src/main.py", b"print(1)\n"),
+                ("src/util.py", b"print(2)\n"),
+            ]),
         }, **self.auth)
         self.assertEqual(response.status_code, 400)
-        self.assertIn("нет исходников", response.json()["errors"]["__all__"][0]["message"])
+        message = response.json()["errors"]["__all__"][0]["message"]
+        self.assertIn("один файл", message)
+        self.assertIn("пакетной проверкой", message)
 
     def test_archive_with_unsafe_path_is_rejected(self):
         response = self.client.post(reverse("dl_check_ai_batch"), {

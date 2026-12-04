@@ -13,18 +13,14 @@ from django.views.decorators.http import require_http_methods
 
 from ..constants import CHECK_AI_TITLE
 from ..models import AICheckBatch, AICheckBatchFile
-from ..services.check_ai_archive import (
-    ARCHIVE_MAX_FILES, ARCHIVE_MAX_UNPACKED_BYTES, ARCHIVE_MAX_UPLOAD_BYTES,
-    ArchiveReaderUnavailable, InvalidCheckArchive, is_archive, is_program, read_archive,
-    sniff_archive_format,
-)
+from ..services.check_ai_archive import is_archive
 from ..services.pangram_client import PangramError, check_text
 from .permissions import can_access_check_ai
 from .site import ai_admin_site
 
 MAX_INPUT_MIB = 1
+MAX_INPUT_LABEL = f"{MAX_INPUT_MIB} МиБ"
 SHORT_INPUT_WORDS = 50
-ARCHIVE_MAX_UPLOAD_LABEL = f"{ARCHIVE_MAX_UPLOAD_BYTES // (1024 * 1024)} МиБ"
 
 
 def _decode_uploaded_text(content: bytes) -> str:
@@ -54,17 +50,6 @@ def check_name_field():
     )
 
 
-def _archive_source_text(content: bytes):
-    """Текст исходника из архива; None — файл двоичный и проверять его нельзя."""
-    try:
-        text = _decode_uploaded_text(content)
-    except UnicodeDecodeError:
-        return None
-    if "\x00" in text or re.search(r"[\x01-\x08\x0e-\x1f\x7f-\x9f]", text):
-        return None
-    return text
-
-
 class CheckAiForm(forms.Form):
     max_input_mib = MAX_INPUT_MIB
 
@@ -82,8 +67,8 @@ class CheckAiForm(forms.Form):
         label="Файл решения",
         required=False,
         help_text=(
-            f"Текстовый файл, исходный код или архив RAR, ZIP, 7z до {ARCHIVE_MAX_UPLOAD_LABEL}. "
-            "Исходники программ из архива проверяются вместе. Поддерживаются UTF-8, "
+            f"Один текстовый файл или исходный код до {MAX_INPUT_LABEL}. "
+            "Архивы и папки проверяются пакетной проверкой. Поддерживаются UTF-8, "
             "Windows-1251, а также UTF-16 и UTF-32 с меткой кодировки."
         ),
         error_messages={
@@ -106,13 +91,12 @@ class CheckAiForm(forms.Form):
             raise forms.ValidationError("Выберите один способ: вставьте текст или загрузите файл.")
         max_bytes = self.max_input_mib * 1024 * 1024
         if upload and is_archive(upload):
-            # Студент мог сдать решение одним архивом — распаковываем сами.
-            if upload.size > ARCHIVE_MAX_UPLOAD_BYTES:
-                raise forms.ValidationError(
-                    f"Архив больше {ARCHIVE_MAX_UPLOAD_LABEL}.", code="input_too_large",
-                )
-            text, data["archive"] = self._read_archive(upload, max_bytes)
-        elif upload:
+            # Одиночная проверка — всегда один файл; папки и архивы идут пакетом.
+            raise forms.ValidationError(
+                "Одиночная проверка принимает один файл, а не архив. "
+                "Архивы и папки проверяются пакетной проверкой."
+            )
+        if upload:
             if upload.size > max_bytes:
                 raise forms.ValidationError(
                     f"Максимальный размер файла — {self.max_input_mib} МиБ.", code="input_too_large",
@@ -140,53 +124,6 @@ class CheckAiForm(forms.Form):
             )
         data["text"] = text
         return data
-
-    def _read_archive(self, upload, max_bytes):
-        """Распаковывает архив и склеивает исходники программ в один текст."""
-        upload.seek(0)
-        archive_format = sniff_archive_format(upload.read(12))
-        upload.seek(0)
-        parts = []
-        skipped = []
-        files = 0
-        total = 0
-        truncated = False
-        try:
-            for path, content in read_archive(
-                upload,
-                max_files=ARCHIVE_MAX_FILES,
-                max_total_bytes=ARCHIVE_MAX_UNPACKED_BYTES,
-                max_file_bytes=max_bytes,
-                is_program=is_program,
-            ):
-                files += 1
-                if content is None:
-                    skipped.append(path)
-                    continue
-                source = _archive_source_text(content)
-                if source is None:
-                    skipped.append(path)
-                    continue
-                block = f"--- {path} ---\n{source.strip()}\n"
-                encoded = block.encode("utf-8")
-                if total + len(encoded) > max_bytes:
-                    truncated = True
-                    break
-                parts.append(block)
-                total += len(encoded)
-        except InvalidCheckArchive as exc:
-            raise forms.ValidationError(str(exc)) from exc
-        except ArchiveReaderUnavailable as exc:
-            raise forms.ValidationError(str(exc)) from exc
-        if not parts:
-            raise forms.ValidationError("В архиве нет исходников для проверки.")
-        return "\n".join(parts), {
-            "format": archive_format or "archive",
-            "files": files,
-            "checked": len(parts),
-            "skipped": skipped[:50],
-            "truncated": truncated,
-        }
 
 
 def _record_single_check(user, data, started_at, duration_seconds, result, error):

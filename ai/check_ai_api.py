@@ -47,7 +47,7 @@ def api_index(request):
         "service": "Check AI",
         "authorization": "Authorization: Bearer <DL_CHECK_AI_TOKEN>",
         "commands": [
-            {"method": "POST", "path": reverse("dl_check_ai_single"), "description": "Проверить одно решение или архив"},
+            {"method": "POST", "path": reverse("dl_check_ai_single"), "description": "Проверить одно решение"},
             {"method": "POST", "path": batch, "description": "Отправить архив (RAR, ZIP, 7z) с решениями"},
             {"method": "GET", "path": f"{batch}{{batch_id}}/", "description": "Узнать статус пакета"},
             {"method": "GET", "path": f"{batch}{{batch_id}}/results/?format=json", "description": "Получить результаты пакета в JSON"},
@@ -118,11 +118,7 @@ def single_check(request):
     check, result, error, status = run_single_check(None, form.cleaned_data)
     if error:
         return JsonResponse({"solution_id": solution_id, "check_id": check.pk, "error": error}, status=status)
-    payload = {"solution_id": solution_id, "check_id": check.pk, **result}
-    archive = form.cleaned_data.get("archive")
-    if archive:
-        payload["archive"] = archive
-    return JsonResponse(payload)
+    return JsonResponse({"solution_id": solution_id, "check_id": check.pk, **result})
 
 
 def _batch_state(batch):
