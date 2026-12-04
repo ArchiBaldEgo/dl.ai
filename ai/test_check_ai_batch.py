@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -9,7 +11,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 
 from .admin.batch_check import (
-    _result_tree, _submit_batch, admin_check_ai_batch_detail_view, admin_check_ai_protocol_view,
+    _result_tree, _submit_archive, _submit_batch, admin_check_ai_batch_detail_view, admin_check_ai_protocol_view,
     admin_check_ai_source_view,
 )
 from .admin.check_ai import admin_check_ai_view
@@ -17,6 +19,14 @@ from .models import AICheckBatch, AICheckBatchFile
 from .services.check_ai_queue import process_next_file
 from .services.pangram_client import PangramError
 from .templatetags.check_ai import check_ai_score_class
+
+
+def zip_archive(files):
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        for path, content in files:
+            archive.writestr(path, content)
+    return buffer.getvalue()
 
 
 class CheckAiScoreTests(SimpleTestCase):
@@ -57,6 +67,27 @@ class CheckAiBatchTests(TestCase):
         })
         request.user = self.user
         return _submit_batch(request)
+
+    def test_archive_upload_unpacks_folder_and_creates_batch(self):
+        request = self.requests.post("/ai/admin/check-ai/batch/", {
+            "name": "Архив из протокола",
+            "archive": SimpleUploadedFile("47_files_packed.zip", zip_archive([
+                ("46/main.py", b"print(1)"),
+                ("46/util.py", b"print(2)"),
+                ("readme.txt", b"names"),
+            ])),
+        })
+        request.user = self.user
+        response = _submit_archive(request)
+        self.assertEqual(response.status_code, 302)
+        batch = AICheckBatch.objects.get()
+        self.assertEqual(batch.kind, AICheckBatch.Kind.BATCH)
+        self.assertEqual(batch.name, "Архив из протокола")
+        self.assertEqual(batch.skipped_count, 1)
+        self.assertEqual(
+            set(batch.files.values_list("relative_path", flat=True)),
+            {"46/main.py", "46/util.py"},
+        )
 
     def test_filters_paths_and_records_invalid_program(self):
         response = self.post_batch([

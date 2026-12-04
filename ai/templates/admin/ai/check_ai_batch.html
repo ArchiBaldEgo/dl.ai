@@ -49,6 +49,30 @@
     <button type="submit" class="button default" disabled>Поставить в очередь</button>
   </div>
 </form>
+
+<section class="module">
+  <h2>Загрузить архивом</h2>
+  <p>Папка из протокола, собранная в RAR, ZIP или 7z. DL.AI распакует её сам и проверит каждый исходник внутри.</p>
+  <form action="{% url 'ai_check_ai_batch' %}" method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <fieldset class="aligned">
+      <div class="form-row">
+        <label for="check-ai-archive">Архив (RAR, ZIP, 7z)</label>
+        <input type="file" id="check-ai-archive" name="archive" accept=".rar,.zip,.7z" required>
+      </div>
+      <div class="form-row">
+        <label for="check-ai-archive-name">Название проверки</label>
+        <input type="text" id="check-ai-archive-name" name="name" placeholder="Необязательно">
+      </div>
+      {% if archive_error %}
+        <p class="errornote" role="alert">{{ archive_error }}</p>
+      {% endif %}
+    </fieldset>
+    <div class="submit-row">
+      <button type="submit" class="button default">Загрузить архив</button>
+    </div>
+  </form>
+</section>
 {% endif %}
 
 {% if recent_batches %}

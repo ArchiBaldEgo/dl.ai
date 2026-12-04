@@ -10,7 +10,6 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from django.conf import settings
 from django.core.exceptions import RequestDataTooBig, TooManyFieldsSent, TooManyFilesSent
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models import Count, Q
 from django.http import FileResponse, JsonResponse
 from django.http.multipartparser import MultiPartParserError
@@ -20,13 +19,10 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST, require_safe
 
-from .admin.batch_check import (
-    MAX_BATCH_FILES, MAX_BATCH_MIB, BatchCheckFileForm, BatchCheckForm,
-    _is_program, invalid_batch_file, prepare_batch_file, save_batch,
-)
+from .admin.batch_check import MAX_BATCH_MIB, BatchCheckForm, batch_items_from_archive, save_batch
 from .admin.check_ai import CheckAiForm, run_single_check
 from .models import AICheckBatch, AICheckBatchFile
-from .services.check_ai_archive import ArchiveReaderUnavailable, InvalidCheckArchive, read_archive
+from .services.check_ai_archive import ArchiveReaderUnavailable, InvalidCheckArchive
 
 Status = AICheckBatchFile.Status
 
@@ -165,27 +161,8 @@ def submit_batch(request):
     if archive.size > max_total_bytes:
         return JsonResponse({"error": f"Размер архива ограничен {MAX_BATCH_MIB} МиБ."}, status=413)
 
-    items = []
-    skipped = 0
     try:
-        for path, content in read_archive(
-            archive, max_files=MAX_BATCH_FILES, max_total_bytes=max_total_bytes,
-            max_file_bytes=BatchCheckFileForm.max_input_mib * 1024 * 1024, is_program=_is_program,
-        ):
-            if path.casefold() == "readme.txt":
-                skipped += 1
-                continue
-            if content is None:
-                if path.lower().endswith(".prd"):
-                    message = "Файл проекта HLCCAD (.prd) двоичный. Для Pangram нужен текстовый исходник."
-                elif not _is_program(path):
-                    message = "Формат файла не поддерживается."
-                else:
-                    message = f"Максимальный размер программы — {BatchCheckFileForm.max_input_mib} МиБ."
-                item = invalid_batch_file(path, message)
-            else:
-                item = prepare_batch_file(path, SimpleUploadedFile(path.rsplit("/", 1)[-1], content))
-            items.append(item)
+        items, skipped = batch_items_from_archive(archive)
     except InvalidCheckArchive as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     except ArchiveReaderUnavailable as exc:

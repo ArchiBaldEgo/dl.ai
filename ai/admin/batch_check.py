@@ -5,12 +5,14 @@ from pathlib import PurePosixPath
 from uuid import uuid4
 
 from django import forms
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Avg, Count, FloatField, Prefetch, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast
 from django.http import HttpResponseForbidden, HttpResponseNotFound, JsonResponse
+from django.shortcuts import redirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils import timezone
@@ -20,7 +22,7 @@ from ..check_ai_results import BATCH_CHECK_TIMEOUT_SECONDS, SUSPICIOUS_AI_PERCEN
 from ..models import AICheckBatch, AICheckBatchFile
 from ..services.check_ai_archive import (
     ARCHIVE_MAX_FILES, ARCHIVE_MAX_UNPACKED_BYTES, IGNORED_FOLDERS, PROGRAM_EXTENSIONS,
-    is_program as _is_program,
+    ArchiveReaderUnavailable, InvalidCheckArchive, read_archive, is_program as _is_program,
 )
 from .check_ai import CheckAiForm, SHORT_INPUT_WORDS, check_name_field
 from .permissions import can_access_check_ai, is_superuser_user
@@ -153,7 +155,54 @@ def _submit_batch(request):
     return _batch_created_response(batch)
 
 
-def _batch_page(request, **context):
+def batch_items_from_archive(archive):
+    """Распаковывает присланную папку-архив и превращает исходники в файлы пакета."""
+    items = []
+    skipped = 0
+    for path, content in read_archive(
+        archive, max_files=MAX_BATCH_FILES, max_total_bytes=MAX_BATCH_MIB * 1024 * 1024,
+        max_file_bytes=BatchCheckFileForm.max_input_mib * 1024 * 1024, is_program=_is_program,
+    ):
+        if path.casefold() == "readme.txt":
+            skipped += 1
+            continue
+        if content is None:
+            if path.lower().endswith(".prd"):
+                message = "Файл проекта HLCCAD (.prd) двоичный. Для Pangram нужен текстовый исходник."
+            elif not _is_program(path):
+                message = "Формат файла не поддерживается."
+            else:
+                message = f"Максимальный размер программы — {BatchCheckFileForm.max_input_mib} МиБ."
+            item = invalid_batch_file(path, message)
+        else:
+            item = prepare_batch_file(path, SimpleUploadedFile(path.rsplit("/", 1)[-1], content))
+        items.append(item)
+    return items, skipped
+
+
+def _submit_archive(request):
+    """Пакетная проверка из одного архива, загруженного через админку."""
+    form = BatchCheckForm({"name": request.POST.get("name")})
+    if not form.is_valid():
+        return _batch_page(request, status=400, archive_error=next(iter(form.errors.values()))[0])
+    upload = request.FILES.get("archive")
+    if upload is None:
+        return _batch_page(request, status=400, archive_error="Выберите архив RAR, ZIP или 7z.")
+    if upload.size > MAX_BATCH_MIB * 1024 * 1024:
+        return _batch_page(
+            request, status=400, archive_error=f"Размер архива ограничен {MAX_BATCH_MIB} МиБ.",
+        )
+    try:
+        items, skipped = batch_items_from_archive(upload)
+    except (InvalidCheckArchive, ArchiveReaderUnavailable) as exc:
+        return _batch_page(request, status=400, archive_error=str(exc))
+    if not items:
+        return _batch_page(request, status=400, archive_error="В архиве нет файлов решений.")
+    batch = save_batch(items, user=request.user, name=form.cleaned_data["name"], skipped=skipped)
+    return redirect(reverse("ai_check_ai_batch_detail", args=[batch.pk]))
+
+
+def _batch_page(request, status=200, **context):
     return TemplateResponse(request, "admin/ai/check_ai_batch.html", {
         **ai_admin_site.each_context(request),
         "title": "Пакетная проверка на ИИ",
@@ -166,7 +215,7 @@ def _batch_page(request, **context):
         "max_batch_mib": MAX_BATCH_MIB,
         "max_file_mib": BatchCheckFileForm.max_input_mib,
         **context,
-    })
+    }, status=status)
 
 
 @require_http_methods(["GET", "POST"])
@@ -174,6 +223,8 @@ def admin_check_ai_batch_view(request):
     if not can_access_check_ai(request):
         return HttpResponseForbidden("У вас нет доступа к проверке на ИИ.")
     if request.method == "POST":
+        if "archive" in request.FILES:
+            return _submit_archive(request)
         return _submit_batch(request)
     return _batch_page(request)
 
