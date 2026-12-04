@@ -384,6 +384,28 @@ def admin_check_ai_protocol_view(request, suspicious_only=False):
         queryset=_display_files(AICheckBatchFile.objects.filter(batch__kind=AICheckBatch.Kind.SINGLE)),
         to_attr="single_files",
     )).order_by("-created_at", "-id")
+    # Поиск в протоколе по номеру задания (task_id/qid) и общему тексту.
+    task_query = (
+        request.GET.get("task_id") or request.GET.get("task")
+        or request.GET.get("qid") or request.GET.get("number")
+    )
+    text_query = request.GET.get("q") or request.GET.get("search") or request.GET.get("query")
+    if task_query:
+        task_query = str(task_query).strip()
+        if task_query:
+            checks = checks.filter(
+                Q(name__icontains=task_query)
+                | Q(files__relative_path__contains=f"qid={task_query}")
+                | Q(files__relative_path__icontains=task_query)
+            ).distinct()
+    if text_query:
+        text_query = str(text_query).strip()
+        if text_query:
+            checks = checks.filter(
+                Q(name__icontains=text_query)
+                | Q(checker_name__icontains=text_query)
+                | Q(files__relative_path__icontains=text_query)
+            ).distinct()
     if suspicious_only:
         checks = checks.annotate(suspicious_count=Count("files", filter=score_filter)).filter(suspicious_count__gt=0)
     page = Paginator(checks, 50).get_page(request.GET.get("page"))

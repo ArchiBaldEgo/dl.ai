@@ -195,8 +195,18 @@ def _result_archive(batch, state):
                       "error": item.error or None, "duration_seconds": item.duration_seconds}
             archive.writestr(result_file, json.dumps(result, ensure_ascii=False))
         archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+    # Если в пакете только одно задание (qid), включаем его номер в имя архива.
+    qids = set()
+    for item in batch.files.only("relative_path").iterator():
+        match = re.search(r"qid=(\d+)", item.relative_path or "")
+        if match:
+            qids.add(match.group(1))
+    if len(qids) == 1:
+        filename = f"check-ai-task-{next(iter(qids))}.zip"
+    else:
+        filename = f"check-ai-{batch.api_id}.zip"
     buffer.seek(0)
-    return FileResponse(buffer, as_attachment=True, filename=f"check-ai-{batch.api_id}.zip", content_type="application/zip")
+    return FileResponse(buffer, as_attachment=True, filename=filename, content_type="application/zip")
 
 
 def _results_json(batch):
