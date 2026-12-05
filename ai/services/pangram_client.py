@@ -7,6 +7,7 @@ from urllib.parse import quote
 import requests
 
 _TASK_URL = "https://text.external-api.pangram.com/task"
+_BALANCE_URL = "https://text.external-api.pangram.com/balance"
 _WAIT_SECONDS = 60
 _SUBMIT_TIMEOUT_SECONDS = 30
 _POLL_TIMEOUT_SECONDS = 10
@@ -75,6 +76,48 @@ def _percent(result, field):
     return round(value * 100, 1)
 
 
+def get_balance(*, timeout=_POLL_TIMEOUT_SECONDS):
+    """Текущий доступный баланс API-ключа Pangram в USD."""
+    api_key = os.getenv("PANGRAM_API_KEY", "").strip()
+    if not api_key:
+        raise PangramError(503, "На сервере не задан PANGRAM_API_KEY.")
+    try:
+        response = requests.get(
+            _BALANCE_URL, headers={"x-api-key": api_key},
+            timeout=timeout, allow_redirects=False,
+        )
+    except requests.RequestException as exc:
+        raise PangramError(502, "Не удалось получить баланс Pangram.") from exc
+    if response.status_code == 401:
+        raise PangramError(503, "Pangram отклонил API-ключ.")
+    if response.status_code == 429:
+        raise PangramError(429, "Достигнут лимит запросов Pangram. Попробуйте позже.")
+    if response.status_code == 503:
+        raise PangramError(503, "Баланс Pangram временно недоступен.")
+    if not 200 <= response.status_code < 300:
+        raise PangramError(502, "Pangram вернул ошибку при запросе баланса.")
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise PangramError(502, "Pangram вернул некорректный ответ.") from exc
+    if not isinstance(payload, dict):
+        raise PangramError(502, "Pangram вернул некорректный ответ.")
+    return payload.get("available_balance_usd")
+
+
+def _tokens(result):
+    """Сумма токенов по окнам ответа Pangram (сколько текста ушло на проверку)."""
+    windows = result.get("windows")
+    if not isinstance(windows, list):
+        return None
+    total = 0
+    for window in windows:
+        length = window.get("token_length") if isinstance(window, dict) else None
+        if type(length) is int and length > 0:
+            total += length
+    return total or None
+
+
 def check_text(text, *, wait_seconds=_WAIT_SECONDS):
     api_key = os.getenv("PANGRAM_API_KEY", "").strip()
     if not api_key:
@@ -105,6 +148,7 @@ def check_text(text, *, wait_seconds=_WAIT_SECONDS):
                 "ai_percent": _percent(result, "fraction_ai"),
                 "ai_assisted_percent": _percent(result, "fraction_ai_assisted"),
                 "human_percent": _percent(result, "fraction_human"),
+                "tokens": _tokens(result),
             }
         if stage == "STAGE_FAILED":
             raise PangramError(422, "Pangram не смог проанализировать этот текст.")

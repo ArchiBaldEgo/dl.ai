@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 from uuid import uuid4
 
 from django import forms
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.paginator import Paginator
 from django.db import transaction
@@ -20,6 +21,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from ..check_ai_results import BATCH_CHECK_TIMEOUT_SECONDS, SUSPICIOUS_AI_PERCENT
 from ..models import AICheckBatch, AICheckBatchFile
+from ..services.pangram_client import PangramError, get_balance
 from ..services.check_ai_archive import (
     ARCHIVE_MAX_FILES, ARCHIVE_MAX_UNPACKED_BYTES, IGNORED_FOLDERS, PROGRAM_EXTENSIONS,
     ArchiveReaderUnavailable, InvalidCheckArchive, read_archive, is_program as _is_program,
@@ -27,6 +29,19 @@ from ..services.check_ai_archive import (
 from .check_ai import CheckAiForm, SHORT_INPUT_WORDS, check_name_field
 from .permissions import can_access_check_ai, is_superuser_user
 from .site import ai_admin_site
+
+def _pangram_balance():
+    """Баланс ключа Pangram с коротким кэшем: точный, но без лишних запросов."""
+    cached = cache.get("check-ai-pangram-balance")
+    if cached is not None:
+        return cached
+    try:
+        value = {"available": get_balance()}
+    except PangramError as exc:
+        value = {"error": str(exc)}
+    cache.set("check-ai-pangram-balance", value, 60)
+    return value
+
 
 MAX_BATCH_FILES = ARCHIVE_MAX_FILES
 MAX_BATCH_MIB = ARCHIVE_MAX_UNPACKED_BYTES // (1024 * 1024)
@@ -234,6 +249,7 @@ def _empty_folder(name="", path=""):
         "name": name, "path": path, "folders": {}, "files": [], "visible_count": 0,
         "count": 0, "sum": 0,
         "duration_count": 0, "duration_sum": 0, "duration_estimated": False,
+        "tokens_count": 0, "tokens_sum": 0,
     }
 
 
@@ -262,6 +278,8 @@ def _result_tree(items, *, suspicious_only=False):
         folder = root
         visible = not suspicious_only or item.is_suspicious
         ai_percent = item.result.get("ai_percent") if item.status == Status.DONE else None
+        tokens = item.result.get("tokens") if item.status == Status.DONE else None
+        item.tokens = tokens
         item.estimated_duration = estimates.get(item.pk)
         duration = item.duration_seconds if item.duration_seconds is not None else item.estimated_duration
         parts = item.relative_path.split("/")
@@ -277,6 +295,9 @@ def _result_tree(items, *, suspicious_only=False):
                 folder["duration_count"] += 1
                 folder["duration_sum"] += duration
                 folder["duration_estimated"] |= item.estimated_duration is not None
+            if tokens is not None:
+                folder["tokens_count"] += 1
+                folder["tokens_sum"] += tokens
         if visible:
             folder["files"].append(item)
     # В шаблон отдаём списки: папка с именем «values» не должна затенить метод dict.values.
@@ -379,6 +400,10 @@ def admin_check_ai_protocol_view(request, suspicious_only=False):
             Cast(KeyTextTransform("human_percent", "files__result"), FloatField()),
             filter=Q(files__status=Status.DONE),
         ),
+        total_tokens=Sum(
+            Cast(KeyTextTransform("tokens", "files__result"), FloatField()),
+            filter=Q(files__status=Status.DONE),
+        ),
     ).prefetch_related(Prefetch(
         "files",
         queryset=_display_files(AICheckBatchFile.objects.filter(batch__kind=AICheckBatch.Kind.SINGLE)),
@@ -416,4 +441,5 @@ def admin_check_ai_protocol_view(request, suspicious_only=False):
         "check_ai_tab": "suspicious" if suspicious_only else "protocol",
         "suspicious_only": suspicious_only,
         "page_obj": page,
+        "pangram_balance": _pangram_balance(),
     })
