@@ -1393,7 +1393,20 @@ class AIPinnedBatchRun(models.Model):
     def __str__(self):
         return f"{self.user_id} → log {self.log_id}"
 
-
+class Direction(models.TextChoices):
+    AI_CHECK = "ai_check", "Проверка на ИИ"
+    FRONT_DESIGN = "front_design", "Фронт: дизайн"
+    FRONT_LOGIC = "front_logic", "Фронт: логика"
+    BACKEND = "backend", "Бэкенд"
+    DATA = "data", "Данные и аналитика"
+    DOCS = "docs", "Документация"
+    TESTING = "testing", "Тестирование"
+    INFRA = "infra", "Инфраструктура и деплой"
+    SECURITY = "security", "Безопасность"
+    CONTENT = "content", "Контент и тексты"
+    LEARNING = "learning", "Обучение и методика"
+    SUPPORT = "support", "Поддержка пользователей"
+    OTHER = "other", "Прочее"
 class AIDevTask(models.Model):
     """Таск на доске задач для разработчиков (страница /ai/admin/tasks/).
 
@@ -1425,6 +1438,14 @@ class AIDevTask(models.Model):
     estimate = models.CharField(
         max_length=100, blank=True, default="", verbose_name="Срок",
         help_text="Текстом: «До 2 недель», «До 4 дней»",
+    )
+    direction = models.CharField(
+        "Направление работы",
+        max_length=50,
+        choices=Direction.choices,
+        blank=True,
+        default="",
+        db_index=True,
     )
     kind = models.CharField(
         max_length=10, choices=Kind.choices, default=Kind.FRONT,
