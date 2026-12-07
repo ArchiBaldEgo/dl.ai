@@ -101,6 +101,11 @@ services:
         NPM_HTTPS_PROXY: "${RUNTIME_HTTPS_PROXY:-${HTTPS_PROXY:-}}"
     container_name: "dl_ai_web_scheduler${PROJ_PREFIX:-}"
     command: python manage.py scheduler
+    # Код монтируется с хоста, как у web: без этого scheduler крутит код
+    # ИЗ ОБРАЗА, правки в репозитории до него не доходят, а после prune
+    # старого образа контейнер нечем пересоздать. Раньше секции не было.
+    volumes:
+      - .:/app
     env_file: [.env]
     depends_on: [db, redis]
     restart: unless-stopped

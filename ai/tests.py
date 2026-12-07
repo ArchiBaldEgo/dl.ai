@@ -34,12 +34,14 @@ import os
 # DevAuthBypassTests включает флаг точечно через patch.dict.
 os.environ["AI_DEV_AUTH_BYPASS"] = "0"
 
+from ai.models import canonical_author, invalidate_canonical_author_cache
 from ai.admin import PromptAdmin, PromptForm
 from ai.middleware import ExternalAuthMiddleware
 from ai.i18n import get_localized_name, get_ui_language_suffix
 from ai.external_account import get_or_create_user_from_external
 from ai.models import (
     AuthorAlias,
+    AuthorNickCanonical,
     AIAccessGroup,
     AIAppSettings,
     AIDevTask,
@@ -6719,6 +6721,83 @@ class AuthorAliasTests(UpdateLogAdminViewMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'value="whmi1"')
         self.assertContains(response, "Иванов Иван (11А)")
+
+
+class AuthorNickCanonicalTests(UpdateLogAdminViewMixin, TestCase):
+    """Один человек в git — одно написание ника («kuzyatmd» == «KuzyaTMD»)."""
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        # В тестах DEBUG не задан; ai/debug по умолчанию считает среду не
+        # debug'ом — письмо об обновлении реально пошло бы в сеть. Глушим.
+        patcher = patch("ai.admin.emails.funcs.send_update_log_email")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        UpdateLog.objects.all().delete()
+        AuthorAlias.objects.all().delete()
+        AuthorNickCanonical.objects.all().delete()
+        invalidate_canonical_author_cache()
+        self.superuser = get_user_model().objects.create_superuser(
+            username="canon_admin", password="***", email="canon@test.com",
+        )
+        AuthorAlias.objects.create(nick="KuzyaTMD", full_name="Беспалов Егор", group="ИТП-11")
+
+    def tearDown(self):
+        invalidate_canonical_author_cache()
+
+    def test_alias_variant_is_canonical(self):
+        """Вариант без алиаса сводится к нику, у которого алиас есть."""
+        self.assertEqual(canonical_author("kuzyatmd"), "KuzyaTMD")
+        self.assertEqual(canonical_author("KUZYATMD"), "KuzyaTMD")
+        # Ник без вариантов — как есть.
+        self.assertEqual(canonical_author("someone"), "someone")
+
+    def test_explicit_canonical_wins(self):
+        AuthorNickCanonical.objects.create(nick="kuzyatmd")
+        invalidate_canonical_author_cache()
+        self.assertEqual(canonical_author("KuzyaTMD"), "kuzyatmd")
+
+    def test_updates_view_resolves_lowercase_row(self):
+        """Старая строка с «kuzyatmd» видна как «Беспалов Егор» без переимпорта."""
+        UpdateLog.objects.create(
+            commit_date="2026-12-04", description="Фикс: email",
+            author="kuzyatmd", commit_hash="aaa111",
+        )
+        invalidate_canonical_author_cache()
+        response = self._call_view(self._make_request(self.superuser))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Беспалов Егор (ИТП-11)")
+
+    def test_authors_list_merges_case_variants(self):
+        UpdateLog.objects.create(
+            commit_date="2026-12-04", description="A", author="KuzyaTMD", commit_hash="b1",
+        )
+        UpdateLog.objects.create(
+            commit_date="2026-12-04", description="B", author="kuzyatmd", commit_hash="b2",
+        )
+        from django.core.cache import cache
+
+        from ai.services.catalog import UPDATE_AUTHORS_CACHE_KEY, update_authors
+        cache.delete(UPDATE_AUTHORS_CACHE_KEY)
+        nicks = [nick for nick, _label in update_authors()]
+        self.assertEqual(nicks.count("KuzyaTMD"), 1)
+        self.assertNotIn("kuzyatmd", nicks)
+
+    def test_fix_authors_command_normalizes_rows(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        UpdateLog.objects.create(
+            commit_date="2026-12-04", description="A", author="KuzyaTMD", commit_hash="c1",
+        )
+        UpdateLog.objects.create(
+            commit_date="2026-12-04", description="B", author="kuzyatmd", commit_hash="c2",
+        )
+        call_command("sync_update_log", "--fix-authors", stdout=StringIO())
+        self.assertEqual(
+            set(UpdateLog.objects.values_list("author", flat=True)), {"KuzyaTMD"}
+        )
 
 
 class SyncUpdateLogNoMergesTests(TestCase):
@@ -28362,3 +28441,59 @@ class FindErrorPromptDocsTests(SimpleTestCase):
         document = read_chapter_markdown("find-error-prompt")
         self.assertIn("КОДЫ", document["text"])
         self.assertIn("Лаборатория промптов", document["text"])
+
+
+class DebugFlagTests(SimpleTestCase):
+    """ai/debug.py: DEBUG=0 — это False, а не непустая строка "0"."""
+
+    def test_falsy_values(self):
+        from ai.debug import is_debug
+
+        for value in ("0", "false", "FALSE", "no", "off", "", " 0 "):
+            with self.subTest(value=value), override_settings():
+                with patch.dict("os.environ", {"DEBUG": value}):
+                    self.assertFalse(is_debug(), f"DEBUG={value!r} должен быть False")
+
+    def test_truthy_values(self):
+        from ai.debug import is_debug
+
+        for value in ("1", "true", "TRUE", "yes", "on", " True "):
+            with self.subTest(value=value):
+                with patch.dict("os.environ", {"DEBUG": value}):
+                    self.assertTrue(is_debug(), f"DEBUG={value!r} должен быть True")
+
+    def test_not_debug_only_runs_in_prod(self):
+        from ai.debug import debug_only, not_debug_only
+
+        calls = []
+
+        @not_debug_only
+        def prod_fn():
+            calls.append("prod")
+
+        @debug_only
+        def dev_fn():
+            calls.append("dev")
+
+        with patch.dict("os.environ", {"DEBUG": "0"}):
+            prod_fn()
+            dev_fn()
+        self.assertEqual(calls, ["prod"])
+
+    def test_decorators_skip_in_debug(self):
+        from ai.debug import debug_only, not_debug_only
+
+        calls = []
+
+        @not_debug_only
+        def prod_fn():
+            calls.append("prod")
+
+        @debug_only
+        def dev_fn():
+            calls.append("dev")
+
+        with patch.dict("os.environ", {"DEBUG": "1"}):
+            prod_fn()
+            dev_fn()
+        self.assertEqual(calls, ["dev"])

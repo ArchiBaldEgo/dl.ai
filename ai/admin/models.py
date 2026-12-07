@@ -29,6 +29,7 @@ from django.utils import timezone
 from ..models import (
     AIAppSettings,
     AIAccessGroup,
+    AuthorNickCanonical,
     DLEducationName,
     # ExternalDLAccount,
     GuestAccessAccount,
@@ -1073,6 +1074,22 @@ class AuthorAliasAdmin(_StaffOnlyAdminMixin, admin.ModelAdmin):
     ACCESS_KEY = "page.mgmt_author_alias"
     list_display = ("nick", "full_name", "group")
     search_fields = ("nick", "full_name", "group")
+
+
+class AuthorNickCanonicalAdmin(_StaffOnlyAdminMixin, admin.ModelAdmin):
+    """Каноническое написание ников: одно и то же лицо в git — один ник.
+
+    Нужен из-за того, что git берёт `%an` из git config коммиттера: кто-то
+    может закоммитить как «KuzyaTMD», а потом как «kuzyatmd» (другая машина,
+    переустановка). Запись здесь закрепляет правильное написание; правила
+    в `canonical_author_map` применяются и при импорте, и при рендере, а
+    `manage.py sync_update_log --fix-authors` чинит уже записанные строки.
+
+    Если явной записи нет, ник сворачивается с вариант из AuthorAlias
+    (регистр не важен); без алиаса — первый по алфавиту.
+    """
+    list_display = ("nick",)
+    search_fields = ("nick",)
 
 
 class DLEducationNameAdminForm(forms.ModelForm):

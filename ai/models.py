@@ -1963,6 +1963,33 @@ class AIModelStats(models.Model):
         return self.model_key
 
 
+class AuthorNickCanonical(models.Model):
+    """Канонический ник автора git-коммита: ник → официальное написание.
+
+    Git хранит «%an» ровно так, как его задал коммиттер. Один человек может
+    закоммитить и «KuzyaTMD», и «kuzyatmd» (сменил git user.name), и тогда
+    справочник AuthorAlias перестаёт совпадать: алиас заведён на «KuzyaTMD»,
+    а строка пришла с «kuzyatmd» и на странице виден сырой ник.
+
+    Поэтому: если ник есть в ``canonical`` — используем его; если нет, но
+    существует ровно один ник, совпадающий без учёта регистра (включая
+    ``canonical``) — берём его. Иначе ник остаётся как есть (два разных
+    человека не схлопнутся случайно). Правило применяется ДВАЖДЫ:
+    при записи в UpdateLog и при рендере страницы «Обновления» — старые
+    строки правятся ретроактивно, без переимпорта.
+    """
+    nick = models.CharField(max_length=255, unique=True, verbose_name="Ник в git")
+
+    class Meta:
+        db_table = "ai_author_nick_canonical"
+        verbose_name = "Канонический ник автора"
+        verbose_name_plural = "Канонические ники авторов"
+        ordering = ("nick",)
+
+    def __str__(self):
+        return self.nick
+
+
 class AuthorAlias(models.Model):
     """Справочник авторов git-коммитов: ник → ФИО + группа.
 
@@ -1991,6 +2018,63 @@ class AuthorAlias(models.Model):
     def display_map(cls):
         """{nick: display_label} — один запрос, единственный источник для рендера."""
         return {alias.nick: alias.display_label for alias in cls.objects.all()}
+
+
+_CANONICAL_RULES_CACHE = {"at": 0.0, "data": None}
+
+
+def canonical_author_map():
+    """{lower(nick): canonical_nick} — как писать ник одного человека.
+
+    Источники каноничности (по возрастанию приоритета):
+    * ники из AuthorAlias (справочник уже говорит, как зовут человека);
+    * ники из UpdateLog (сырые, могут быть в другом регистре);
+    * явная таблица AuthorNickCanonical (ручное закрепление написания).
+
+    Если вариантов в одном регистре-независимом ключе несколько и явного
+    канона нет — берём вариант из AuthorAlias, иначе первый по алфавиту
+    (детерминированно, без случайностей).
+
+    Кэш в памяти процесса на 60 с: вызов идёт на странице «Обновления»
+    и в sync_update_log; сигналы при сохранении сбрасывают кэш целиком.
+    """
+    import time
+    now = time.monotonic()
+    cached = _CANONICAL_RULES_CACHE
+    if cached["data"] is not None and now - cached["at"] < 60:
+        return cached["data"]
+
+    variants = {}
+    for nick in UpdateLog.objects.values_list("author", flat=True).distinct():
+        variants.setdefault(nick.lower(), set()).add(nick)
+    alias_nicks = set(AuthorAlias.objects.values_list("nick", flat=True))
+    for nick in alias_nicks:
+        variants.setdefault(nick.lower(), set()).add(nick)
+
+    result = {}
+    for key, nicks in variants.items():
+        preferred = sorted(n for n in nicks if n in alias_nicks)
+        result[key] = preferred[0] if preferred else sorted(nicks)[0]
+
+    for explicit in AuthorNickCanonical.objects.values_list("nick", flat=True):
+        result[explicit.lower()] = explicit
+
+    _CANONICAL_RULES_CACHE["at"] = now
+    _CANONICAL_RULES_CACHE["data"] = result
+    return result
+
+
+def canonical_author(nick):
+    """Официальное написание ника (см. canonical_author_map)."""
+    if not nick:
+        return nick
+    return canonical_author_map().get(nick.lower(), nick)
+
+
+def invalidate_canonical_author_cache():
+    """Сброс in-process кэша канонических ников (сигналы/команды)."""
+    _CANONICAL_RULES_CACHE["data"] = None
+    _CANONICAL_RULES_CACHE["at"] = 0.0
 
 
 class DLEducationName(models.Model):

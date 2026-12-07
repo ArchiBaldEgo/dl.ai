@@ -27,10 +27,24 @@ def send_email_message_dl(to_emails: list[str], msg_subject: str, msg_body: str)
 
 def send_email_message(auth_email: str, auth_email_password: str,
                        to_emails: list[str], msg_subject: str, msg_body: str):
+    # Пустые адреса (нет TEST_EMAIL / нет записи в справочнике) отбрасываем:
+    # иначе SMTP падает на NoneType/пустой строке и письмо не уходит вообще.
+    # Кортежи/списки в адресах (случайная запятая после вызова get_email_of_user)
+    # разворачиваем — иначе ", ".join падает на «expected str instance».
+    recipients = []
+    for addr in to_emails:
+        if isinstance(addr, (list, tuple)):
+            recipients.extend(a for a in addr if isinstance(a, str) and a)
+        elif isinstance(addr, str) and addr:
+            recipients.append(addr)
+    if not recipients:
+        logger.warning("---> Email skipped: empty recipient list")
+        return
+
     msg = MIMEText(msg_body, 'plain', 'utf-8')
     msg['Subject'] = msg_subject
     msg['From'] = auth_email
-    msg['To'] = ", ".join(to_emails)
+    msg['To'] = ", ".join(recipients)
 
     # FOR TESTS UNCOMMENT
     # TESTMSG = f"""\n# <--- EMAIL --->
@@ -51,7 +65,7 @@ def send_email_message(auth_email: str, auth_email_password: str,
             # Exchange принимает AUTH по UPN (dlaibot@gsu.by), а не по
             # DOMAIN\user — важно для ящика-бота.
             server.login(auth_email, auth_email_password)
-            server.sendmail(auth_email, to_emails, msg.as_string())
+            server.sendmail(auth_email, recipients, msg.as_string())
 
     except Exception as e:
         logger.exception(f"Сбой при отправке почты: {e}")

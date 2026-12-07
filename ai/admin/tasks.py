@@ -269,6 +269,9 @@ def admin_tasks_view(request):
             "can_close": (
                 can_close_globally or task.taken_by_id == request.user.pk
             ),
+            "closed_by_display": (
+              _claimant_display(task.closed_by, edu_maps) if task.closed_by_id else ""
+            ),
             # Правка — только автору (ТЗ владельца) и только на рабочих
             # видах (фронт/хотелки); в архиве кнопки правки нет.
             "can_edit": _can_edit_task(request, task) and task.closed_at is None,
