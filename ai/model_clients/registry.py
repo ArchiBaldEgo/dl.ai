@@ -14,7 +14,7 @@ from typing import Callable, Coroutine, Dict
 
 from django.conf import settings
 
-from . import openrouter, web_deepseek, web_kimi, ollama, freepay
+from . import openrouter, web_deepseek, web_kimi, ollama
 
 Handler = Callable[..., Coroutine]
 
@@ -44,7 +44,6 @@ _PROVIDER_BILLING: Dict[str, str] = {
     "groq": "free",
     "ollama": "paid",
     "sambanova": "paid",
-    "freepay": "paid",
 }
 
 
@@ -242,32 +241,6 @@ def _groq_models() -> Dict[str, Dict[str, object]]:
     }
 
 
-def _freepay_models() -> Dict[str, Dict[str, object]]:
-    """Записи реестра для FreePay (включается через AI_ENABLE_FREEPAY)."""
-    return {
-        "FreePay_Auto": {
-            "title": "FreePay Auto",
-            "handler": freepay.ask_FreePay_Auto_async,
-            "capabilities": _TEXT_ONLY,
-        },
-        "FreePay_Free": {
-            "title": "FreePay Free",
-            "handler": freepay.ask_FreePay_Free_async,
-            "capabilities": _TEXT_ONLY,
-        },
-        "FreePay_Claude_Fable_5_2": {
-            "title": "FreePay Claude Fable 5.2",
-            "handler": freepay.ask_FreePay_Claude_Fable_5_2_async,
-            "capabilities": _TEXT_ONLY,
-        },
-        "FreePay_GPT_5_4_Mini": {
-            "title": "FreePay GPT-5.4 Mini",
-            "handler": freepay.ask_FreePay_GPT_5_4_Mini_async,
-            "capabilities": _TEXT_ONLY,
-        },
-    }
-
-
 def _sambanova_models() -> Dict[str, Dict[str, object]]:
     """Записи реестра для SambaNova-провайдера (включается через AI_ENABLE_SAMBANOVA)."""
     from . import sambanova
@@ -333,8 +306,6 @@ if getattr(settings, "AI_ENABLE_GROQ", False):
 if getattr(settings, "AI_ENABLE_SAMBANOVA", False):
     _MODELS.update(_sambanova_models())
 
-if getattr(settings, "AI_ENABLE_FREEPAY", False):
-    _MODELS.update(_freepay_models())
 
 _DEFAULT_CAPABILITIES = _TEXT_ONLY
 
@@ -470,7 +441,6 @@ _PROVIDER_ABBRS = {
     "openrouter": "OR",
     "groq": "GQ",
     "sambanova": "SN",
-    "freepay": "FP",
 }
 
 _TITLE_TOKEN_RE = re.compile(r"[A-Za-z]+|\d+(?:\.\d+)?")
