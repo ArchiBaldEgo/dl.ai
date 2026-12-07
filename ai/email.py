@@ -12,10 +12,13 @@ from email.mime.text import MIMEText
 
 logger = logging.getLogger(__name__)
 
+# Корпоративный Exchange (ex13.gsu.by:587, STARTTLS). Внешние SMTP-порты
+# (465/587 на Internet) в сети закрыты, поэтому Gmail/SOCKS недоступен.
+SMTP_HOST = os.getenv("DL_EMAIL_SMTP_HOST", "ex13.gsu.by")
+SMTP_PORT = int(os.getenv("DL_EMAIL_SMTP_PORT", "587"))
+
 DL_EMAIL = os.getenv("DL_EMAIL_BOT_USERNAME")
 DL_EMAIL_PASSWORD = os.getenv("DL_EMAIL_BOT_PASSWORD")
-
-PROXY_USER = os.getenv("PROXY_USER")
 
 
 def send_email_message_dl(to_emails: list[str], msg_subject: str, msg_body: str):
@@ -34,19 +37,19 @@ def send_email_message(auth_email: str, auth_email_password: str,
     # ({auth_email}->{", ".join(to_emails)})
     # \t{msg_subject}
     # {msg_body}
-
+    #
     # # <--- EMAIL --->
     # """
     # logger.info(TESTMSG)
     logger.info("---> Email send")
 
-    # Примечание: отправка идёт прямым TLS-соединением с smtp.gmail.com:465.
-    # SOCKS через corp-прокси (10.1.1.57:800) невозможен: там публичный HTTP-прокси,
-    # который отвергает SOCKS-handshake и CONNECT на :465. Прямое соединение
-    # требует, чтобы контейнер мог резолвить smtp.gmail.com — см. DNS-настройку
-    # в docker-compose.yml (dns:) и прокси для apt/pip (build-args).
     try:
-        with smtplib.SMTP_SSL('smtp.gmail.com', 465) as server:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            # Exchange принимает AUTH по UPN (dlaibot@gsu.by), а не по
+            # DOMAIN\user — важно для ящика-бота.
             server.login(auth_email, auth_email_password)
             server.sendmail(auth_email, to_emails, msg.as_string())
 
