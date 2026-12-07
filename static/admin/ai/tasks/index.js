@@ -436,4 +436,8 @@
             scroll: true,
         });
     }
+
+    if (window.Modal) {
+      Modal.init({ modalId: "ai-task-modal" });
+    }
 })();

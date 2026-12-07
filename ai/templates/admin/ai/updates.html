@@ -47,18 +47,23 @@
     </thead>
     <tbody>
       {% for row in rows %}
-      <tr>
+      <tr class="ai-update-row"
+        data-modal-row
+        tabindex="0"
+        role="button"
+        data-modal-title="{% trans 'Обновление' %} от {{ row.entry.commit_date|date:'d.m.Y' }}"
+        data-modal-field-date="{{ row.entry.commit_date|date:'d.m.Y' }}"
+        data-modal-field-author="{{ row.display_author }}"
+        data-modal-field-hash="{{ row.entry.commit_hash|default:'' }}"
+        data-modal-field-created="{{ row.entry.created_at|date:'d.m.Y H:i' }}">
         <td style="padding: 8px; border-bottom: 1px solid #eee;">
-          {# Дата только У ПЕРВОЙ записи дня: ordering (-commit_date, …) держит #}
-          {# same-day строки соседними; перенос дня на новую страницу — корректен. #}
           {% ifchanged row.entry.commit_date %}{{ row.entry.commit_date|date:"d.m.Y" }}{% endifchanged %}
         </td>
-        <td style="padding: 8px; border-bottom: 1px solid #eee;">{{ row.entry.description }}</td>
+        <td class="ai-update-desc-cell" style="padding: 8px; border-bottom: 1px solid #eee;">
+          {{ row.entry.description }}
+          <span data-modal-text="description" hidden>{{ row.entry.description }}</span>
+        </td>
         <td style="padding: 8px; border-bottom: 1px solid #eee;">{{ row.display_author }}</td>
-      </tr>
-      {% empty %}
-      <tr>
-        <td colspan="3" style="padding: 16px; text-align: center; color: #999;">{% trans "Нет записей" %}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -81,9 +86,15 @@
   </div>
 </div>
 
+{# Отедельная модалка под обновления тут #}
+{% include "admin/ai/updates_modal.html" %}
+
 {# Динамические фильтры (сам применяет, без кнопки) — общий AJAX-хелпер. #}
 {# Хелпер грузится ПЕРВЫМ, потом index.js инициализирует его на форме. #}
 <script src="{% static 'admin/js/ai_ajax_filters.js' %}"></script>
+<script src="{% static 'admin/js/modal.js' %}"></script>
 <script src="{% static 'admin/ai/updates/index.js' %}"></script>
+
+
 
 {% endblock %}
