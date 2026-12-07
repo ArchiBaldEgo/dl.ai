@@ -16,7 +16,27 @@
 
 {% block content %}
 <div class="ai-tasks-wrap">
-  <p class="help"><!-- прежний help без изменений --></p>
+  <p class="help">
+    Доска задач для разработчиков. Создают таски суперюзеры; взять таск
+    может любой с доступом, а поручить его конкретному человеку — только
+    суперюзер кнопкой «Поручено»: введите фамилию/имя (в любом порядке) или
+    ID (12345, id_12345) и выберите человека из найденных.
+    Если его нет в группе «Разработчик», он будет добавлен туда
+    автоматически, а после закрытия всех его тасков — исключён (членство,
+    выданное вручную на «Группах доступа», не снимается). «Фронт работы» и
+    «Хотелки» — свои нумерации с №1, чем меньше — тем важнее; порядок
+    {% if can_reorder %}меняется перетаскиванием строк{% else %}задан суперюзерами{% endif %}.
+    «Не взятые» — весь свободный фронт, взять можно прямо отсюда; «Поиск» —
+    все активные таски (фронт, затем хотелки) с фильтром «Кто взял»;
+    «Мои таски» — таски, которые вы взяли. У взятого/порученного таска
+    показываются ФИО и группа исполнителя и дата назначения; взять уже
+    взятый таск нельзя. Закрыть таск может суперюзер или назначенный
+    исполнитель. Закрытый таск уходит с доски в архив «Закрытые» (кто дал,
+    кто выполнил, даты, фильтры по датам закрытия, типу и исполнителю);
+    случайно закрытый или сделанный не так, как нужно, таск суперюзер может
+    вернуть на доску кнопкой «Вернуть» — таск сразу возвращается тому же
+    исполнителю.
+  </p>
 
   <div class="ai-task-tabs">
     {% for tab in tabs %}
@@ -28,19 +48,69 @@
   {% if can_create and active_kind != 'search' and active_kind != 'closed' %}
   <form class="ai-tasks-create" data-create-url="/ai/admin/tasks/create/">
     {% csrf_token %}
-    <!-- ...прежняя форма создания... -->
+    <h3>Новый таск</h3>
+    <div class="ai-tasks-create-row ai-tasks-create-row-top">
+      <input type="text" name="title" maxlength="200" placeholder="Название *" required>
+      <select name="kind">
+        {% for tab in create_kinds %}
+          <option value="{{ tab.kind }}"{% if tab.selected %} selected{% endif %}>{{ tab.label }}</option>
+        {% endfor %}
+      </select>
+      <input type="text" name="estimate" maxlength="100" placeholder="Срок (до 2 недель, до 4 дней…)">
+    </div>
+    <textarea name="description" rows="3" placeholder="Описание"></textarea>
+    <span class="ai-tasks-hint">Номер приоритета присвоится автоматически: новый таск встанет первым (№1), остальные сдвинутся вниз.</span>
+    <button type="submit" class="button default">Создать таск</button>
   </form>
   {% endif %}
 
   {% if active_kind == 'search' %}
   <form class="ai-tasks-filter" method="get" action="">
-    <!-- ...прежний фильтр поиска... -->
+    <input type="hidden" name="kind" value="search">
+    <label>
+      Кто взял:
+      <select name="taken" data-autosubmit="1">
+        <option value="">— все —</option>
+        {% for t in taken_options %}
+          <option value="{{ t.id }}"{% if t.id|stringformat:"s" == active_taken %} selected{% endif %}>{{ t.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <noscript><button type="submit" class="button">Показать</button></noscript>
   </form>
   {% endif %}
 
   {% if active_kind == 'closed' %}
   <form class="ai-tasks-filter" method="get" action="">
-    <!-- ...прежний фильтр архива... -->
+    <input type="hidden" name="kind" value="closed">
+    <label>
+      Тип:
+      <select name="task_kind" data-autosubmit="1">
+        <option value="">— все —</option>
+        {% for k in create_kinds %}
+          <option value="{{ k.kind }}"{% if k.kind == closed_kind %} selected{% endif %}>{{ k.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      Кто выполнил:
+      <select name="done_by" data-autosubmit="1">
+        <option value="">— все —</option>
+        {% for t in closed_done_options %}
+          <option value="{{ t.id }}"{% if t.id|stringformat:"s" == closed_done_by %} selected{% endif %}>{{ t.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      Закрыт с:
+      <input type="date" name="closed_from" value="{{ closed_from }}">
+    </label>
+    <label>
+      по:
+      <input type="date" name="closed_to" value="{{ closed_to }}">
+    </label>
+    <button type="submit" class="button">Показать</button>
+    <a href="?kind=closed">Сбросить</a>
   </form>
   {% endif %}
 
