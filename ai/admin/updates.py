@@ -12,7 +12,7 @@ from django.shortcuts import render
 from django.http import HttpResponseForbidden
 from django.db.models import Q
 
-from ..models import AuthorAlias, UpdateLog
+from ..models import AuthorAlias, UpdateLog, canonical_author_map
 from ..services.user_search import flat_text_q
 from .permissions import can_access_updates
 from .site import ai_admin_site
@@ -54,10 +54,14 @@ def admin_updates_view(request):
     if date_to:
         queryset = queryset.filter(commit_date__lte=date_to)
 
-    # Filter by author — value is the raw git nick, label goes via AuthorAlias
+    # Filter by author — каноническое написание ника: «kuzyatmd» и «KuzyaTMD»
+    # в выпадающем списке — один автор, поэтому фильтр должен поймать оба.
     selected_author = request.GET.get('author', '').strip()
     if selected_author:
-        queryset = queryset.filter(author=selected_author)
+        canon_all = canonical_author_map()
+        canonical = canon_all.get(selected_author.lower(), selected_author)
+        author_variants = [n for n in canon_all if canon_all[n] == canonical] or [canonical]
+        queryset = queryset.filter(author__in=author_variants)
 
     # Distinct authors for filter dropdown: pairs (raw nick, display label)
     # sorted by the displayed label; nicks without an alias keep the nick.
@@ -75,11 +79,17 @@ def admin_updates_view(request):
     page_obj = paginator.get_page(page_number)
 
     # Rows prepared for display: author resolved through the alias directory
-    # (unknown nick falls back to the raw nick).
+    # (unknown nick falls back to the raw nick). Ник сначала приводится к
+    # каноническому написанию: старые строки «kuzyatmd» видят алиас «KuzyaTMD»
+    # без переимпорта.
+    canon = canonical_author_map()
     rows = [
         {
             "entry": entry,
-            "display_author": author_map.get(entry.author, entry.author),
+            "display_author": author_map.get(
+                canon.get(entry.author.lower(), entry.author) if entry.author else entry.author,
+                entry.author,
+            ),
         }
         for entry in page_obj.object_list
     ]

@@ -1,21 +1,26 @@
 # docker-compose.yml
-name: "dlai${PROJ_PREFIX:-}"
+
+name: "dlai${PROJ_PREFIX}"
 services:
   # Основной сервис 
   web:
     container_name: "dl_ai_web${PROJ_PREFIX:-}"
+
     
     build:
       context: .
       dockerfile: Dockerfile
       args:
-        # Keep apt/pip on direct connection (HTTP_PROXY/HTTPS_PROXY are empty in .env).
-        HTTP_PROXY: "${HTTP_PROXY:-}"
-        HTTPS_PROXY: "${HTTPS_PROXY:-}"
-        NO_PROXY: "${NO_PROXY:-localhost,127.0.0.1,db,nginx,.local}"
+        # apt/pip ВСЕГДА через прокси: без него в corp-сети падает резолв
+        # ('Temporary failure resolving deb.debian.org') — DNS 10.1.1.3/10.1.1.13
+        # ненадёжен, а HTTP-прокси резолвит имена сам. Fallback на RUNTIME_* —
+        # чтобы `docker compose --env-file .env build` работал без ручного export.
+        HTTP_PROXY: "${HTTP_PROXY:-${RUNTIME_HTTP_PROXY:-}}"
+        HTTPS_PROXY: "${HTTPS_PROXY:-${RUNTIME_HTTPS_PROXY:-}}"
+        NO_PROXY: "${NO_PROXY:-${RUNTIME_NO_PROXY:-localhost,127.0.0.1,db,nginx,.local}}"
         # Puppeteer Chromium download needs the real corporate proxy.
-        NPM_HTTP_PROXY: "${RUNTIME_HTTP_PROXY:-}"
-        NPM_HTTPS_PROXY: "${RUNTIME_HTTPS_PROXY:-}"
+        NPM_HTTP_PROXY: "${RUNTIME_HTTP_PROXY:-${HTTP_PROXY:-}}"
+        NPM_HTTPS_PROXY: "${RUNTIME_HTTPS_PROXY:-${HTTPS_PROXY:-}}"
     restart: unless-stopped
     # Chrome-боты Kimi k3-эры: idle-рендерер kimi.com ~0.7-1.0ГБ, на генерации +0.4-0.6ГБ
     # (жёсткое доказательство: 2g-LIMit ронял рендерер cgroup-OOM'ом на КАЖДОЙ отправке —
@@ -23,7 +28,6 @@ services:
     # генерации web Kimi + web DeepSeek; хост имеет 6.4ГБ (4.4ГБ доступно).
     shm_size: 512m
     mem_limit: 3.5g
-    memswap_limit: 3.5g
     oom_kill_disable: false
     volumes:
       - .:/app
@@ -72,20 +76,46 @@ services:
     depends_on:
       - db
       - redis
+    # DNS для контейнера: daemon.json уже задаёт 10.1.1.3/10.1.1.13, но корп-DNS
+    # периодически не отвечает — fallback на публичные, чтобы smtp.gmail.com /
+    # dl.gsu.by резолвились даже при сбое корп-резолвера.
+    dns:
+      - 10.1.1.3
+      - 10.1.1.13
+      - 1.1.1.1
+      - 8.8.8.8
     networks:
       - shared-network
 
-  # Планировщик отключён (2026-11-30, повелитель): сборка scheduler падала на
-  # apt-get из-за DNS к deb.debian.org. Сервис закомментирован, чтобы `up -d`
-  # не тянул его сборку. Включить обратно — раскомментировать блок.
-  # scheduler:
-  #   build: .
-  #   container_name: "dl_ai_web_scheduler${PROJ_PREFIX:-}"
-  #   command: python manage.py scheduler
-  #   env_file: [.env]
-  #   depends_on: [db, redis]
-  #   restart: unless-stopped
-  #   networks: [shared-network]
+  # Планировщик под самим основным сервисом
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Те же build-args, что у web: без них apt-base в scheduler-стадии не соберётся.
+        HTTP_PROXY: "${HTTP_PROXY:-${RUNTIME_HTTP_PROXY:-}}"
+        HTTPS_PROXY: "${HTTPS_PROXY:-${RUNTIME_HTTPS_PROXY:-}}"
+        NO_PROXY: "${NO_PROXY:-${RUNTIME_NO_PROXY:-localhost,127.0.0.1,db,nginx,.local}}"
+        NPM_HTTP_PROXY: "${RUNTIME_HTTP_PROXY:-${HTTP_PROXY:-}}"
+        NPM_HTTPS_PROXY: "${RUNTIME_HTTPS_PROXY:-${HTTPS_PROXY:-}}"
+    container_name: "dl_ai_web_scheduler${PROJ_PREFIX:-}"
+    command: python manage.py scheduler
+    # Код монтируется с хоста, как у web: без этого scheduler крутит код
+    # ИЗ ОБРАЗА, правки в репозитории до него не доходят, а после prune
+    # старого образа контейнер нечем пересоздать. Раньше секции не было.
+    volumes:
+      - .:/app
+    env_file: [.env]
+    depends_on: [db, redis]
+    restart: unless-stopped
+    # Тот же DNS-набор, что у web (scheduler импортирует ai.email).
+    dns:
+      - 10.1.1.3
+      - 10.1.1.13
+      - 1.1.1.1
+      - 8.8.8.8
+    networks: [shared-network]
 
   db:
     image: postgres:14

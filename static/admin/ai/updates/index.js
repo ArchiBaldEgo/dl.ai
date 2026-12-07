@@ -7,3 +7,8 @@ initAiAjaxFilters(document.querySelector('.ai-updates-filter'), {
     targets: ['#ai-updates-results'],
     textTargets: ['#ai-updates-count'],
 });
+
+/* ---- Update details modal (общий хелпер modal.js) ---- */
+if (window.Modal) {
+  Modal.init({ modalId: "ai-update-modal" });
+}

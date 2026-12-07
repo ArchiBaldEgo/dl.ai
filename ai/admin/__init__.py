@@ -9,6 +9,7 @@ from .site import ai_admin_site
 from ..models import (
     AIAppSettings,
     AuthorAlias,
+    AuthorNickCanonical,
     DLEducationName,
     ExternalDLAccount,
     GuestAccessAccount,
@@ -26,6 +27,7 @@ from ..models import (
 from .models import (
     AIAppSettingsAdmin,
     AuthorAliasAdmin,
+    AuthorNickCanonicalAdmin,
     DLEducationNameAdmin,
     ExternalDLAccountAdmin,
     GuestAccessAccountAdmin,
@@ -63,6 +65,7 @@ __all__ = [
     "ai_admin_site",
     "AIAppSettingsAdmin",
     "AuthorAliasAdmin",
+    "AuthorNickCanonicalAdmin",
     "GuestAccessAccountAdmin",
     "ProgrammingLanguageAdmin",
     "TopicAdmin",
@@ -94,6 +97,7 @@ __all__ = [
 # Register AI models on the custom admin site so they appear in /ai/admin/.
 ai_admin_site.register(AIAppSettings, AIAppSettingsAdmin)
 ai_admin_site.register(AuthorAlias, AuthorAliasAdmin)
+ai_admin_site.register(AuthorNickCanonical, AuthorNickCanonicalAdmin)
 ai_admin_site.register(DLEducationName, DLEducationNameAdmin)
 ai_admin_site.register(ProgrammingLanguage, ProgrammingLanguageAdmin)
 ai_admin_site.register(Task, TaskAdmin)

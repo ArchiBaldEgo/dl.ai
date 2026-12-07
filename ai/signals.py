@@ -27,6 +27,7 @@ from ai.models import (
     AIUserModel,
     AIWizardSeen,
     AuthorAlias,
+    AuthorNickCanonical,
     DLEducationName,
     ProgrammingLanguage,
     Prompt,
@@ -114,6 +115,18 @@ def _invalidate_update_authors_cache(sender, **kwargs):
     from .services.catalog import UPDATE_AUTHORS_CACHE_KEY
     from django.core.cache import cache
 
+    cache.delete(UPDATE_AUTHORS_CACHE_KEY)
+
+
+@receiver(post_save, sender=AuthorNickCanonical)
+@receiver(post_delete, sender=AuthorNickCanonical)
+def _invalidate_canonical_authors(sender, **kwargs):
+    """Правка канонического написания ников видна сразу (и в списке авторов)."""
+    from .models import invalidate_canonical_author_cache
+    from .services.catalog import UPDATE_AUTHORS_CACHE_KEY
+    from django.core.cache import cache
+
+    invalidate_canonical_author_cache()
     cache.delete(UPDATE_AUTHORS_CACHE_KEY)
 
 

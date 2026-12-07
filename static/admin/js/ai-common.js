@@ -14,6 +14,7 @@ var ws = null;
 var client_id = resolveClientId();
 var notEnter = false;
 var requestInFlight = false;
+var isDialoguePage = document.body.classList.contains('ai-page--dialogue');
 
 // Голосовые переменные для MediaRecorder
 var mediaRecorder = null;
@@ -886,7 +887,7 @@ function initProblemSelectors(mode) {
         // Пустой список + причина отказа (403/5xx) — показываем ПРИЧИНУ в
         // первой опции: иначе «выбор языка не работает» без объяснений.
         // textContent (не innerHTML): причина может прийти с сервера.
-        var placeholder = getUiString('select_prog_lang', 'Выберите язык программирования');
+        var placeholder = getUiString('chooseLanguage', 'Выберите язык');
         if ((!languages || languages.length === 0) && problemData && problemData.error) {
             placeholder = problemData.error;
         }
@@ -1274,6 +1275,47 @@ function toggleVoiceControls() {
     }
 }
 
+// Меню «Голосовой режим» — закрытие кликом мимо и Escape. Без этого панель
+// оставалась открытой, пока не нажмёшь её кнопку ещё раз, и перекрывала поле
+// ввода. Закрываем через toggleVoiceControls: он же останавливает запись и
+// синтез речи, иначе микрофон остался бы включённым.
+function initVoiceMenuDismiss() {
+    var wrapper = document.querySelector('.voice-menu-wrapper');
+    if (!wrapper) return;
+
+    // Открытость считаем по двум признакам: класс .open (клик по кнопке) и
+    // inline display:flex (панель восстановлена из cookie при загрузке, класс
+    // тогда никто не ставит) — иначе закрытие не сработало бы для
+    // восстановленного меню.
+    function voiceMenuOpen() {
+        if (wrapper.classList.contains('open')) return true;
+        var controls = document.getElementById('voiceControls');
+        return !!(controls && controls.style.display === 'flex');
+    }
+
+    function closeVoiceMenu() {
+        if (!voiceMenuOpen()) return;
+        wrapper.classList.remove('open');
+        var controls = document.getElementById('voiceControls');
+        if (controls && controls.style.display === 'flex') {
+            toggleVoiceControls();
+        }
+        if (typeof saveSelections === 'function') saveSelections();
+    }
+
+    document.addEventListener('click', function (event) {
+        if (!voiceMenuOpen()) return;
+        var target = event.target;
+        if (target && target.closest && target.closest('.voice-menu-wrapper')) return;
+        closeVoiceMenu();
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape') return;
+        closeVoiceMenu();
+    });
+}
+
 async function initMediaRecorder() {
     try {
         audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1423,12 +1465,13 @@ function speakLastResponse() {
     if (isListening) stopMediaRecording();
 
     var lastMsg = assistantMessages[assistantMessages.length - 1];
-    var panel = lastMsg.querySelector('.panel');
-    var text = '';
-    if (panel) {
-        text = panel.innerText || panel.textContent || '';
-    } else {
-        text = lastMsg.innerText || lastMsg.textContent || '';
+    var reply = lastMsg.querySelector('.chat-reply');
+    var panel = reply || lastMsg.querySelector('.panel') || lastMsg;
+    var text = panel.innerText || panel.textContent || '';
+    if (reply && speakThinkEnabled) {
+        lastMsg.querySelectorAll('.chat-detail-content').forEach(function(detail) {
+            text += '\n' + detail.textContent;
+        });
     }
     if (!text.trim()) {
         updateVoiceStatus(getVoiceStatusText('textEmpty'));
@@ -1613,6 +1656,16 @@ var localization = {
         placeholder: "Задайте вопрос (желательно на английском во избежание ошибок), для красивого форматирования оберните код в ```(буква Ё на клавиатуре)\nПример форматирования кода:\n```\nprint('Hello, world!')\n```",
         adminPanel: "Админ-Панель",
         myModels: "Мои AI-модели",
+        chatPlaceholder: "Введите ваш запрос",
+        responseDetails: "Детали ответа",
+        solveStarterHint: "Вставьте условие задачи и выберите язык программирования.",
+        solveStarterAction: "Ввести условие",
+        findErrorStarterHint: "Вставьте код и добавьте условие задачи, если оно есть.",
+        findErrorStarterAction: "Перейти к коду",
+        problemCodePlaceholder: "Вставьте код программы",
+        modelLabel: "Модель",
+        programmingLanguageLabel: "Язык программирования",
+        topicLabel: "Тема",
         testPanel: "Тест-панель",
         chat: "Чат с DLAI",
         decideTask: "Реши задачу",
@@ -1749,6 +1802,16 @@ var localization = {
         placeholder: "Ask a question (preferably in English to avoid errors), for nice formatting wrap the code in ```\nExample of code formatting:\n```\nprint('Hello, world!')\n```",
         adminPanel: "Admin Panel",
         myModels: "My AI models",
+        chatPlaceholder: "Type your request",
+        responseDetails: "Response details",
+        solveStarterHint: "Enter the problem statement and choose a programming language.",
+        solveStarterAction: "Enter the problem",
+        findErrorStarterHint: "Paste your code and add the problem statement if you have it.",
+        findErrorStarterAction: "Go to the code field",
+        problemCodePlaceholder: "Paste your code here",
+        modelLabel: "Model",
+        programmingLanguageLabel: "Programming language",
+        topicLabel: "Topic",
         testPanel: "Test Panel",
         chat: "Chat with DLAI",
         decideTask: "Solve the task",
@@ -1883,6 +1946,16 @@ var localization = {
         placeholder: "Posez une question (de préférence en anglais pour éviter les erreurs), pour un bon formatage, encadrez le code dans ```\nExemple de formatage du code:\n```\nprint('Hello, world!')\n```",
         adminPanel: "Panneau Admin",
         myModels: "Mes modèles IA",
+        chatPlaceholder: "Saisissez votre requête",
+        responseDetails: "Détails de la réponse",
+        solveStarterHint: "Saisissez l’énoncé et choisissez un langage de programmation.",
+        solveStarterAction: "Saisir l’énoncé",
+        findErrorStarterHint: "Collez votre code et ajoutez l’énoncé si vous l’avez.",
+        findErrorStarterAction: "Aller au champ de code",
+        problemCodePlaceholder: "Collez votre code ici",
+        modelLabel: "Modèle",
+        programmingLanguageLabel: "Langage de programmation",
+        topicLabel: "Sujet",
         testPanel: "Panneau Test",
         chat: "Chat avec DLAI",
         decideTask: "Résoudre la tâche",
@@ -2155,6 +2228,211 @@ function initTypeSwitcher() {
     });
 }
 
+function updateDialogueCopy() {
+    document.querySelectorAll('[data-dialogue-text]').forEach(function(element) {
+        element.textContent = getUiString(element.dataset.dialogueText, element.textContent);
+    });
+    document.querySelectorAll('.chat-message-details > summary').forEach(function(summary) {
+        summary.textContent = getUiString('responseDetails', 'Детали ответа');
+    });
+}
+
+function initDialogueWorkspace() {
+    if (!isDialoguePage) return;
+    var slot = document.getElementById('composerModelSlot');
+    var select = document.getElementById('select');
+    if (slot && select) {
+        slot.appendChild(select);
+        var think = document.getElementById('thinkToggleBtn');
+        if (think) slot.appendChild(think);
+    }
+
+    var start = document.querySelector('.problem-starter-action');
+    if (start) {
+        start.addEventListener('click', function() {
+            document.getElementById(start.dataset.focusInput).focus();
+        });
+    }
+    document.getElementById('selectLang').addEventListener('change', updateDialogueCopy);
+    updateDialogueCopy();
+}
+
+// === Вид интерфейса: новый / классический (chat + оба задачных режима) =====
+//
+// Выбор общий для всех трёх страниц: localStorage ('ai-ui-layout') плюс
+// атрибут data-ui на <html> (ставится инлайн-скриптом base_chat.html до первой
+// отрисовки, поэтому переключение не мигает). Классический вид — это исходный
+// каскад репозитория: chat.css (редизайн всех трёх режимов) ВЫКЛЮЧАЕТСЯ,
+// работают ai.css и страничные CSS. Поэтому логика живёт здесь, а не в
+// chat_template.js — вид нужен и в «Реши задачу», и в «В чём ошибка».
+var AI_LAYOUT_KEY = 'ai-ui-layout';
+
+var AI_LAYOUT_COPY = {
+    Russian: {
+        classic: 'Старый вид',
+        modern: 'Новый вид',
+        toClassic: 'Переключить на старый вид',
+        toModern: 'Переключить на новый вид'
+    },
+    English: {
+        classic: 'Classic view',
+        modern: 'New view',
+        toClassic: 'Switch to the classic view',
+        toModern: 'Switch to the new view'
+    },
+    French: {
+        classic: 'Vue classique',
+        modern: 'Nouvelle vue',
+        toClassic: 'Passer à la vue classique',
+        toModern: 'Passer à la nouvelle vue'
+    }
+};
+
+function aiLayoutCopy() {
+    var select = document.getElementById('selectLang');
+    var option = select && select.options[select.selectedIndex];
+    return AI_LAYOUT_COPY[option && option.getAttribute('language')] || AI_LAYOUT_COPY.Russian;
+}
+
+function currentAiLayout() {
+    return document.documentElement.getAttribute('data-ui') === 'classic' ? 'classic' : 'modern';
+}
+
+// Селектор модели: в новом виде он стоит у кнопок отправки (#composerModelSlot),
+// в старом — в шапке перед переключателем режима (как было в репозитории).
+function moveModelSelector(layout) {
+    var select = document.getElementById('select');
+    if (!select) return;
+    var think = document.getElementById('thinkToggleBtn');
+    if (layout === 'classic') {
+        var row = document.querySelector('.line-panel > div:first-child');
+        if (!row) return;
+        var anchor = document.getElementById('selectType');
+        if (anchor && anchor.parentNode === row) row.insertBefore(select, anchor);
+        else row.appendChild(select);
+        if (think) {
+            if (anchor && anchor.parentNode === row) row.insertBefore(think, anchor);
+            else row.appendChild(think);
+        }
+    } else {
+        var slot = document.getElementById('composerModelSlot');
+        if (!slot) return;
+        slot.appendChild(select);
+        if (think) slot.appendChild(think);
+    }
+}
+
+// Ручка ресайза: в старом каркасе она лежала ВНУТРИ .dv (position: relative) —
+// у левой кромки правой панели, как в ai.css/decide_task.css/find_error.css.
+// В новом виде её место задаёт chat.css, поэтому возвращаем на исходное место.
+var aiResizeHandleHome = null;
+
+function placeResizeHandle(layout) {
+    var handle = document.querySelector('.resize-button');
+    var dv = document.querySelector('.dv');
+    if (!handle || !dv) return;
+    if (!aiResizeHandleHome) {
+        aiResizeHandleHome = { parent: handle.parentNode, next: handle.nextSibling };
+    }
+    if (layout === 'classic') {
+        if (handle.parentNode !== dv) dv.insertBefore(handle, dv.firstChild);
+    } else if (aiResizeHandleHome.parent && handle.parentNode !== aiResizeHandleHome.parent) {
+        aiResizeHandleHome.parent.insertBefore(handle, aiResizeHandleHome.next);
+    }
+}
+
+function updateLayoutToggle() {
+    var button = document.getElementById('layoutToggleBtn');
+    if (!button) return;
+    var copy = aiLayoutCopy();
+    var layout = currentAiLayout();
+    var text = button.querySelector('.layout-toggle-text');
+    if (text) text.textContent = (layout === 'classic') ? copy.classic : copy.modern;
+    var next = (layout === 'classic') ? copy.toModern : copy.toClassic;
+    button.title = next;
+    button.setAttribute('aria-label', next);
+    button.setAttribute('aria-pressed', layout === 'classic' ? 'true' : 'false');
+}
+
+function aiChatStylesheet() {
+    var links = document.querySelectorAll('link[rel="stylesheet"]');
+    for (var i = 0; i < links.length; i++) {
+        var href = links[i].getAttribute('href') || '';
+        if (/\/chat\.css(\?|$)/.test(href)) return links[i];
+    }
+    return null;
+}
+
+function setChatStylesheet(enabled) {
+    var link = aiChatStylesheet();
+    if (!link) return;
+    link.disabled = !enabled;
+    if (link.sheet) link.sheet.disabled = !enabled;
+}
+
+// В старом интерфейсе сообщения приходили свёрнутыми — раскрывались кликом
+// по полосе роли (accordion).
+function collapseMessagesForClassic() {
+    var messages = document.getElementById('messages');
+    if (!messages) return;
+    var L = _accordionLabels();
+    var roles = window._accordionRoles || [];
+    messages.querySelectorAll(':scope > li').forEach(function (li, idx) {
+        var btn = li.querySelector('.accordion');
+        var panel = li.querySelector('.panel');
+        if (!btn || !panel) return;
+        panel.classList.remove('open');
+        btn.classList.remove('active');
+        btn.textContent = L.show(L.role(roles[idx] || 'other'));
+    });
+}
+
+// ai-common.js раскрывает всю ленту на странице диалога. В классическом виде
+// сохраняем прежнее поведение: новые сообщения приходят свёрнутыми.
+var aiExpandAllMessages = window.expandAllMessages;
+window.expandAllMessages = function () {
+    if (currentAiLayout() === 'classic') {
+        collapseMessagesForClassic();
+        return;
+    }
+    if (typeof aiExpandAllMessages === 'function') aiExpandAllMessages();
+};
+
+function applyUiLayout(layout) {
+    document.documentElement.setAttribute('data-ui', layout);
+    try { localStorage.setItem(AI_LAYOUT_KEY, layout); } catch (e) {}
+    setChatStylesheet(layout !== 'classic');
+    moveModelSelector(layout);
+    placeResizeHandle(layout);
+    updateLayoutToggle();
+    // Chat-специфика (подсказка ввода, авто-рост поля) — если скрипт страницы
+    // её определил: на задачных страницах этих функций нет.
+    if (typeof applyChatPlaceholder === 'function') applyChatPlaceholder();
+    if (typeof autoGrowComposer === 'function') autoGrowComposer();
+    if (layout === 'classic') {
+        collapseMessagesForClassic();
+    } else if (typeof window.expandAllMessages === 'function') {
+        // Назад в новый вид: лента снова раскрыта (в классическом она свёрнута).
+        window.expandAllMessages();
+    }
+    var messages = document.getElementById('messages');
+    if (messages) messages.scrollTop = messages.scrollHeight;
+}
+
+function toggleUiLayout() {
+    applyUiLayout(currentAiLayout() === 'classic' ? 'modern' : 'classic');
+}
+
+function initUiLayout() {
+    var button = document.getElementById('layoutToggleBtn');
+    if (!button) return;
+    button.addEventListener('click', toggleUiLayout);
+    // Подпись кнопки переводится вместе с языком интерфейса.
+    var selectLang = document.getElementById('selectLang');
+    if (selectLang) selectLang.addEventListener('change', updateLayoutToggle);
+    applyUiLayout(currentAiLayout());
+}
+
 // 3) initCommonPageActions — обработчики кнопок, которые раньше были
 //    инлайновыми атрибутами в разметке (onclick="…"/onsubmit="…").
 //    Правило проекта: в шаблонах — только разметка, весь JS — в файлах.
@@ -2309,7 +2587,13 @@ function initAccordionForMessages() {
         }
     });
 
+    window._accordionRoles = roles;
+
     if (allMessages.length > 0) {
+        if (isDialoguePage) {
+            expandAllMessages();
+            return;
+        }
         var lastLi = allMessages[allMessages.length - 1];
         var lastBtn = lastLi.querySelector('.accordion');
         var lastPanel = lastLi.querySelector('.panel');
@@ -2321,7 +2605,34 @@ function initAccordionForMessages() {
             lastBtn.textContent = L.show(L.role(lastRole));
         }
     }
-    window._accordionRoles = roles;
+}
+
+// Чат: раскрыть все сообщения ленты (роль-чип остаётся переключателем —
+// клик по нему по-прежнему сворачивает отдельное сообщение).
+function expandAllMessages() {
+    var messages = document.getElementById('messages');
+    if (!messages) return;
+    // Только прямые потомки #messages — вложенные li из markdown-списков
+    // внутри панелей не трогаем (как в initAccordionForMessages).
+    var allMessages = messages.querySelectorAll(':scope > li');
+    var L = _accordionLabels();
+    var roles = window._accordionRoles || [];
+    // Автоскролл вниз — только если пользователь и так читал конец ленты.
+    var wasAtBottom = (messages.scrollHeight - messages.scrollTop - messages.clientHeight) < 240;
+
+    allMessages.forEach(function(li, idx) {
+        var btn = li.querySelector('.accordion');
+        var panel = li.querySelector('.panel');
+        if (!btn || !panel) return;
+        var role = roles[idx] || 'other';
+        panel.classList.add('open');
+        btn.classList.add('active');
+        btn.textContent = L.hide(L.role(role));
+    });
+
+    if (wasAtBottom) {
+        messages.scrollTo({ top: messages.scrollHeight, behavior: 'auto' });
+    }
 }
 
 // Подпись «Последнее обновление» в сайдбаре (base_chat.html) — переводится
@@ -2349,6 +2660,10 @@ function updateAccordionLabels() {
 }
 
 function collapseAllMessages() {
+    if (isDialoguePage) {
+        expandAllMessages();
+        return;
+    }
     // Только прямые потомки #messages (как в initAccordionForMessages):
     // querySelectorAll('li') зацепил бы вложенные li из markdown-списков
     // внутри панелей — индексы ролей съезжали бы и кнопки получали «Други».
@@ -2382,25 +2697,11 @@ function startResize(event) {
 }
 
 function resize(event) {
-    if (isResizing) {
-        var container = document.querySelector('.blo');
-        var dv = document.querySelector('.dv');
-        if (!container || !dv) return;
-
-        var containerRect = container.getBoundingClientRect();
-        
-        // Считаем ширину от правого края контейнера .blo до курсора
-        var newWidth = containerRect.right - event.clientX - 10; // -10 это padding контейнера
-
-        var minWidth = 300; // Минимальная ширина
-        var maxWidth = containerRect.width - 300; // Оставляем минимум 300px для левого окна
-
-        if (newWidth < minWidth) newWidth = minWidth;
-        if (newWidth > maxWidth) newWidth = maxWidth;
-
-        // Применяем ширину к контейнеру .dv
-        dv.style.flex = '0 0 ' + newWidth + 'px';
-    }
+    if (!isResizing) return;
+    var container = document.querySelector('.blo');
+    if (!container) return;
+    var newWidth = container.getBoundingClientRect().right - event.clientX;
+    container.style.setProperty('--editor-width', newWidth + 'px');
 }
 
 function stopResize() {
@@ -2411,10 +2712,88 @@ function stopResize() {
     window.removeEventListener('mouseup', stopResize);
 }
 
-// === Common WebSocket init (pages can override) ===
-// Default implementation — chat page. decide_task/find_error override initWebSocket.
+// Протокол сохраняется в исходном виде. Разбираем только служебные строки
+// в начале сообщения, включая старые записи без маркера статуса.
+var CHAT_ECHO = /^<think>\d{2}:\d{2}:\d{2} (?:Обрабатываю запрос пользователя\. Вы:|Processing your request\. You:|Traitement de votre requête\. Vous :) ([\s\S]*)<\/think>\s*$/;
+var CHAT_RESPONSE_HEADER = /^<think>\d{2}:\d{2}:\d{2} (?:Запрос успешно обработан|Request processed successfully|Requête traitée avec succès)<\/think>(?:\r?\n)?/;
+var CHAT_RESPONSE_META = /^(?:Модель|Model|Modèle)[ \t]*:[^\r\n]*\r?\n(?:Время обработки запроса|Request processing time|Durée du traitement de la requête)[ \t]*:[^\r\n]*\r?\n(?:Потрачено токенов|Tokens spent|Jetons dépensés)[ \t]*:[^\r\n]*(?:\r?\n|$)/;
+var CHAT_THINK = /^<think>([\s\S]*?)<\/think>/;
 
-function initWebSocket() {
+function renderChatMessage(raw) {
+    var status = getAiWsStatus(raw);
+    var text = stripAiStatus(raw).trim();
+    var echo = CHAT_ECHO.exec(text);
+    var header = CHAT_RESPONSE_HEADER.exec(text);
+    var role = 'other';
+    var metadata = '';
+    var reasoning = '';
+
+    if (echo) {
+        role = 'user';
+        text = echo[1];
+    } else {
+        if (status === 'processing') role = 'user';
+        if (status === 'success' || (!status && header)) role = 'assistant';
+        if (header) text = text.slice(header[0].length);
+        var fields = role === 'assistant' && CHAT_RESPONSE_META.exec(text);
+        if (fields) {
+            metadata = fields[0].trim();
+            text = text.slice(fields[0].length);
+        }
+        var think = CHAT_THINK.exec(text.trim());
+        if (think) {
+            reasoning = think[1];
+            text = text.trim().slice(think[0].length);
+        }
+    }
+
+    var messages = document.getElementById('messages');
+    var atBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 120;
+    var message = document.createElement('li');
+    message.dataset.role = role;
+    var body = document.createElement('div');
+    if (role === 'assistant') {
+        body.className = 'chat-reply';
+        body.innerHTML = convertMarkdownToHTML(escapeHtml(text.trim()));
+        body.querySelectorAll('a[href]').forEach(function(link) {
+            if (!/^(?:https?:|mailto:)$/.test(link.protocol)) link.removeAttribute('href');
+        });
+    } else {
+        body.className = role === 'user' ? 'chat-request' : 'chat-notice';
+        body.textContent = text || reasoning;
+        if (status === 'error' || status === 'limit') body.classList.add('is-error');
+    }
+    message.appendChild(body);
+
+    if (role === 'assistant' && (metadata || reasoning)) {
+        var details = document.createElement('details');
+        details.className = 'chat-message-details';
+        var summary = document.createElement('summary');
+        summary.textContent = getUiString('responseDetails', 'Детали ответа');
+        details.appendChild(summary);
+        if (metadata) {
+            var info = document.createElement('div');
+            info.className = 'chat-detail-content';
+            info.textContent = metadata;
+            details.appendChild(info);
+        }
+        if (reasoning) {
+            var thought = document.createElement('div');
+            thought.className = 'chat-detail-content think';
+            thought.textContent = reasoning;
+            details.appendChild(thought);
+        }
+        message.appendChild(details);
+    }
+
+    messages.appendChild(message);
+    initAccordionForMessages();
+    if (atBottom) messages.scrollTop = messages.scrollHeight;
+}
+
+// === WebSocket рабочих режимов ===
+
+function initWebSocket(renderExtra) {
     try {
         var wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         var wsUrl = wsProtocol + '//' + window.location.host + '/ai/chat/ws/' + client_id + window.location.search;
@@ -2425,33 +2804,14 @@ function initWebSocket() {
         };
 
         ws.onmessage = function(event) {
+            if (renderExtra && renderExtra(event.data)) return;
             appendPersistedMessage(event.data);
-            var wsData = stripAiStatus(event.data);
-            var messages = document.getElementById('messages');
-            var message = document.createElement('li');
-            var parsed = parseThinkTag(wsData);
-            var inThinkTag = document.createElement('div');
-            inThinkTag.classList.add('think');
-            inThinkTag.innerHTML = parsed.thinkContent;
-
-            var mainMess = document.createElement('div');
-            mainMess.innerHTML = parsed.remainingText;
-            var mainMessText = mainMess.innerText || "";
-            var parsedHTML = convertMarkdownToHTML(mainMessText);
-            var messageContent = document.createElement('div');
-            messageContent.innerHTML = parsedHTML;
-
-            if (parsed.thinkContent) message.appendChild(inThinkTag);
-            message.appendChild(messageContent);
-            messages.appendChild(message);
-            messages.scrollTo({ top: messages.scrollHeight, behavior: 'smooth' });
+            renderChatMessage(event.data);
 
             if (isTerminalAiMessage(event.data)) {
                 setRequestLock(false);
                 notEnter = false;
             }
-            initAccordionForMessages();
-            collapseAllMessages();
         };
 
         ws.onerror = function(error) {
@@ -2477,6 +2837,8 @@ function initWebSocket() {
 // === Common: Enter key handler ===
 
 document.addEventListener("keydown", function(event) {
+    if (isDialoguePage && (event.target.tagName !== 'TEXTAREA' ||
+        !event.target.form || event.target.form.id !== 'chatForm' || event.isComposing)) return;
     var checkbox = document.querySelector(".inp");
     if (event.key === "Enter" && (!checkbox || checkbox.checked) && !event.shiftKey && !notEnter) {
         sendMessage(event);
@@ -2485,7 +2847,8 @@ document.addEventListener("keydown", function(event) {
 
 // === Common: theme toggle (light/dark), persisted in localStorage('ai-theme') ===
 // Атрибут data-theme на <html> выставляется инлайн-скриптом в <head> до отрисовки
-// (без FOUC) — по умолчанию 'light'. Здесь только переключаем по клику и храним выбор.
+// (без FOUC): сохранённый выбор, а если его нет — тема системы
+// (prefers-color-scheme). Здесь только переключаем по клику и храним выбор.
 
 var AI_THEME_KEY = 'ai-theme';
 
@@ -2696,7 +3059,10 @@ document.addEventListener('DOMContentLoaded', initThemeToggle);
 document.addEventListener('DOMContentLoaded', initUserDocs);
 document.addEventListener('DOMContentLoaded', initAiTaskNodeId);
 document.addEventListener('DOMContentLoaded', initTypeSwitcher);
+document.addEventListener('DOMContentLoaded', initDialogueWorkspace);
+document.addEventListener('DOMContentLoaded', initUiLayout);
 document.addEventListener('DOMContentLoaded', initCommonPageActions);
+document.addEventListener('DOMContentLoaded', initVoiceMenuDismiss);
 
 // === Conversation persistence across reloads (until «Clear Context») ===
 // Каждое пришедшее по WS сообщение диалога (эхо пользователя «Обрабатываю
