@@ -6,7 +6,8 @@
 import os
 from functools import wraps
 
-DEBUG = os.getenv("DEBUG")
+# !!! prod: DEBUG=0, local: DEBUG=1 !!!
+DEBUG = bool(int(os.getenv("DEBUG")))
 
 def is_debug() -> bool:
     return DEBUG
