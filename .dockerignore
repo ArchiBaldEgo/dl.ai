@@ -61,6 +61,7 @@ docs/
 backups/
 scripts/
 test_db.sqlite3
+.tmp_*/
 *.md
 Dockerfile
 docker-compose.yml

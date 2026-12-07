@@ -54,6 +54,7 @@ class AICheckBatch(models.Model):
     skipped_count = models.PositiveIntegerField(default=0)
     name = models.CharField(max_length=NAME_MAX_LENGTH, blank=True, default="")
     submission_id = models.UUIDField(null=True, blank=True)
+    api_id = models.UUIDField(null=True, blank=True, unique=True, editable=False)
     kind = models.CharField(max_length=6, choices=Kind.choices, default=Kind.BATCH)
 
     class Meta:

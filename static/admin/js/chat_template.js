@@ -206,8 +206,88 @@ function simulateSend() {
     notEnter = true;
     updateVoiceStatus(getVoiceStatusText('messageSent'));
     input.value = '';
+    autoGrowComposer();
     if (hasPdf) clearPendingPdf(true);
-    saveSharedText();
+}
+
+// Поле ввода растёт под текст, но остаётся компактным: пустое — одна-две
+// строки (COMPOSER_MIN_HEIGHT = height в chat.css), длинный вопрос — до
+// COMPOSER_MAX_HEIGHT. В классическом виде поле тянется по flex на всю
+// высоту панели, поэтому inline-height там снимаем. Пустому полю inline
+// height не ставим вообще: scrollHeight у скрытого/растянутого textarea
+// может оказаться большим, и композер раздувался до максимума.
+var COMPOSER_MIN_HEIGHT = 64;
+var COMPOSER_MAX_HEIGHT = 160;
+
+function autoGrowComposer() {
+    var input = document.getElementById('messageText');
+    if (!input) return;
+    if (currentAiLayout() === 'classic' || !input.value) {
+        input.style.height = '';
+        return;
+    }
+    input.style.height = 'auto';
+    input.style.height = Math.max(
+        COMPOSER_MIN_HEIGHT,
+        Math.min(input.scrollHeight, COMPOSER_MAX_HEIGHT)
+    ) + 'px';
+}
+
+var CHAT_COPY = {
+    Russian: {
+        emptyTitle: 'Чем помочь?',
+        emptyHint: 'Выберите пример или напишите свой запрос.',
+
+        examples: ['Объясни рекурсию на примере', 'Покажи пример кода на Python', 'Помоги разобраться в ошибке в коде']
+    },
+    English: {
+        emptyTitle: 'How can I help?',
+        emptyHint: 'Choose an example or type your own request.',
+
+        examples: ['Explain recursion with an example', 'Show me a Python code example', 'Help me understand an error in my code']
+    },
+    French: {
+        emptyTitle: 'Comment puis-je aider ?',
+        emptyHint: 'Choisissez un exemple ou écrivez votre demande.',
+
+        examples: ['Explique la récursivité avec un exemple', 'Montre-moi un exemple de code en Python', 'Aide-moi à comprendre une erreur dans mon code']
+    }
+};
+
+function chatCopy() {
+    var select = document.getElementById('selectLang');
+    var option = select.options[select.selectedIndex];
+    return CHAT_COPY[option && option.getAttribute('language')] || CHAT_COPY.Russian;
+}
+
+function updateChatCopy() {
+    var empty = document.getElementById('chatEmpty');
+    if (!empty) return;
+    var copy = chatCopy();
+    document.getElementById('chatEmptyTitle').textContent = copy.emptyTitle;
+    document.getElementById('chatEmptyHint').textContent = copy.emptyHint;
+    empty.querySelectorAll('.chat-examples button').forEach(function(button, index) {
+        button.textContent = copy.examples[index];
+    });
+}
+
+// === Вид интерфейса: новый (одна колонка) / классический (две панели) ======
+//
+// Сам переключатель (кнопка #layoutToggleBtn, localStorage 'ai-ui-layout',
+// выключение chat.css, перенос селектора модели в шапку/композер) живёт в
+// ai-common.js — вид общий для чата и обоих задачных режимов. Здесь остаётся
+// только чат-специфика: подсказка в поле ввода, у которой в старом виде был
+// многострочный t.placeholder, а в новом — короткий chatPlaceholder.
+function applyChatPlaceholder() {
+    var input = document.getElementById('messageText');
+    var select = document.getElementById('selectLang');
+    if (!input || !select) return;
+    var lang = select.options[select.selectedIndex].getAttribute('language');
+    var dict = localization[lang] || {};
+    var text = (currentAiLayout() === 'classic')
+        ? (dict.placeholder || '')
+        : (dict.chatPlaceholder || '');
+    input.setAttribute('placeholder', text);
 }
 
 function sendMessage(event) {
@@ -242,8 +322,8 @@ function sendMessage(event) {
     setRequestLock(true);
     notEnter = true;
     input.value = '';
+    autoGrowComposer();
     if (hasPdf) clearPendingPdf(true);
-    saveSharedText();
 }
 
 // === selectLang change handler — обновляет UI на странице чата ===
@@ -256,8 +336,9 @@ document.getElementById("selectLang").addEventListener("change", function() {
     var clearBtn = document.querySelector("#clearContextBtn");
     if (clearBtn) clearBtn.textContent = localization[selectedLang].clear;
 
-    var messageText = document.getElementById("messageText");
-    if (messageText) messageText.setAttribute("placeholder", localization[selectedLang].placeholder);
+    // Подсказка в поле ввода зависит от вида: новый чат — chatPlaceholder,
+    // старый — многострочный t.placeholder (как было в репозитории).
+    applyChatPlaceholder();
 
     var testPanelLink = document.getElementById("testPanelLink");
     if (testPanelLink) testPanelLink.textContent = localization[selectedLang].testPanel;
@@ -302,11 +383,15 @@ document.getElementById("selectLang").addEventListener("change", function() {
     saveInterfaceLanguage();
     updateAccordionLabels();
     updateLastUpdateLabel();
+    updateLayoutToggle();
     updateVoiceStatus(getVoiceStatusText('readyForVoice'));
+    updateChatCopy();
 });
 
 // === window.onload — инициализация страницы чата ===
 window.onload = function() {
+    var messageText = document.getElementById('messageText');
+    if (!messageText) return;
     console.log('Initializing WebSocket with client_id:', client_id);
     restoreInterfaceLanguage();
     restoreSelections();
@@ -314,12 +399,17 @@ window.onload = function() {
     restorePersistedMessages();
     document.getElementById("selectLang").dispatchEvent(new Event("change"));
     initAccordionForMessages();
-    restoreSharedText();
+    // Лента раскрыта — открываем её на последнем сообщении, а не на первом.
+    var messagesList = document.getElementById('messages');
+    if (messagesList) messagesList.scrollTop = messagesList.scrollHeight;
     updateVoiceStatus(getVoiceStatusText('ready'));
     initSelectionPersistence();
     initModelLimitsWidget();
     // PDF: после restoreSelections — видимость кнопки зависит от модели.
     initPdfAttach();
+
+    // Вид (новый/классический) применяет ai-common.js::initUiLayout на
+    // DOMContentLoaded — кнопка #layoutToggleBtn общая для всех трёх режимов.
 
     var speakThinkCheckbox = document.getElementById('speakThinkContent');
     if (speakThinkCheckbox) {
@@ -328,15 +418,21 @@ window.onload = function() {
         });
     }
 
-    var messageText = document.getElementById('messageText');
-    if (messageText) messageText.addEventListener('input', saveSharedText);
+    messageText.addEventListener('input', autoGrowComposer);
+    autoGrowComposer();
 
-    // Автозагрузка условия задачи из DL-ссылки (?nid=…): кнопка «Чат с DLAI»
-    // на странице задачи ведёт сюда. Раньше nid игнорировался; теперь, если
-    // со стороны dl.gsu.by он передан — подставляем условие в поле сообщения
-    // (после restoreSharedText и только при пустом/восстановленном поле,
-    // см. ai-common.js::aiLoadTaskFromUrl).
+    var empty = document.getElementById('chatEmpty');
+    empty.querySelectorAll('.chat-examples button').forEach(function(button) {
+        button.addEventListener('click', function() {
+            messageText.value = button.textContent;
+            autoGrowComposer();
+            messageText.focus();
+        });
+    });
+    empty.hidden = false;
+
+    // Условие задачи подставляется при переходе из DL по ссылке с ?nid=….
     if (window.AI_TASK_NODE_ID) {
-        aiLoadTaskFromUrl(document.getElementById('messageText'), { force: true });
+        aiLoadTaskFromUrl(messageText, { force: true }).then(autoGrowComposer);
     }
 };

@@ -1,15 +1,51 @@
 {% extends "ai/base_chat.html" %}
 
+{% block body_class %} class="ai-page--dialogue ai-page--chat"{% endblock %}
+
+{% block js %}
+{{ block.super }}
+<script src="/ai/assets/admin/js/chat_template.js?v=17" defer></script>
+{% endblock %}
+
 {% block extra_meta %}
     {% if external_session_id %}
     <meta name="external-session-id" content="{{ external_session_id }}">
     {% endif %}
 {% endblock %}
 
+{% block extra_css %}
+    <link rel="stylesheet" href="/ai/assets/admin/css/chat.css?v=8"/>
+    {% comment %}Классический вид — это исходный каскад ai.css: chat.css при
+    переключении отключается (ai-common.js::setChatStylesheet), а здесь
+    только то, чего в старом DOM не было (стартовый экран, дата).{% endcomment %}
+    <link rel="stylesheet" href="/ai/assets/admin/css/chat_classic.css?v=3"/>
+    {% comment %}Зимний снег: слой снежинок и кнопка-переключатель создаются
+    snow.js, стили — в snow.css. На всех трёх режимах (чат + обе задачные).{% endcomment %}
+    <link rel="stylesheet" href="/ai/assets/admin/css/snow.css?v=2"/>
+{% endblock %}
+
+{% block empty_chat %}
+<section class="chat-empty" id="chatEmpty" aria-labelledby="chatEmptyTitle" hidden>
+    <div class="chat-empty-content">
+        <div class="chat-empty-icon" aria-hidden="true"><span></span></div>
+        <h1 id="chatEmptyTitle"></h1>
+        <p id="chatEmptyHint"></p>
+        <div class="chat-examples">
+            <button type="button"></button>
+            <button type="button"></button>
+            <button type="button"></button>
+        </div>
+    </div>
+</section>
+{% endblock %}
+
 {% block form_content %}
+    {% comment %}Короткая подсказка вместо многострочного t.placeholder (тот
+    остался для страницы «Реши задачу»). Текст переключается вместе с языком в
+    chat_template.js (chatPlaceholder из localization).{% endcomment %}
     <textarea type="text" id="messageText"
         data-node-id="{{ node_id }}"
-        placeholder="{{ t.placeholder }}"
+        placeholder="{{ t.chatPlaceholder }}"
         autocomplete="off"></textarea>
 {% endblock %}
 
@@ -28,4 +64,15 @@
 </div>
 {% endblock %}
 
-{% block extra_body_script %}{% endblock %}
+{% block extra_buttons %}
+<div class="composer-model" id="composerModelSlot"></div>
+{% endblock %}
+
+{% comment %}Ручка ресайза ширины панели ввода — нужна только классическому виду
+(в новом она скрыта chat.css); поведение — ai-common.js::initCommonPageActions.{% endcomment %}
+{% block composer_controls %}<div class="resize-button" aria-hidden="true">🠔</div>{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script src="/ai/assets/admin/js/snow.js?v=3" defer></script>
+{% endblock %}

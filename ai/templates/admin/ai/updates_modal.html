@@ -1,0 +1,23 @@
+{% load i18n %}
+{% include "admin/ai/_row_modal_styles.html" %}
+
+<div id="ai-update-modal" class="ai-row-modal" hidden>
+  <div class="ai-row-modal-backdrop" data-modal-close></div>
+  <div class="ai-row-modal-dialog" role="dialog" aria-modal="true"
+       aria-labelledby="ai-update-modal-title">
+    <div class="ai-row-modal-header">
+      <h2 id="ai-update-modal-title" data-modal-title>{% trans "Обновление" %}</h2>
+      <button type="button" class="ai-row-modal-close"
+              data-modal-close aria-label="{% trans 'Закрыть' %}">&times;</button>
+    </div>
+    <div class="ai-row-modal-body">
+      <dl class="ai-row-modal-meta">
+        <dt>{% trans "Дата" %}</dt><dd data-field="date"></dd>
+        <dt>{% trans "Автор" %}</dt><dd data-field="author"></dd>
+        <dt>{% trans "Хэш коммита" %}</dt><dd data-field="hash" data-code></dd>
+        <dt>{% trans "Запись создана" %}</dt><dd data-field="created"></dd>
+      </dl>
+      <div class="ai-row-modal-desc" data-field="description"></div>
+    </div>
+  </div>
+</div>

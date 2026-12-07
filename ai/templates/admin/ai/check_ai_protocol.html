@@ -3,7 +3,7 @@
 
 {% block extrastyle %}
   {{ block.super }}
-  <link rel="stylesheet" href="{% static 'admin/ai/check_ai/index.css' %}?v=15">
+  <link rel="stylesheet" href="{% static 'admin/ai/check_ai/index.css' %}?v=17">
 {% endblock %}
 
 {% block extrahead %}
@@ -13,6 +13,17 @@
 
 {% block content %}
 {% include "admin/ai/_check_ai_tabs.html" %}
+<div class="check-ai-protocol-toolbar">
+  <form method="get" class="module" style="margin-bottom:0;">
+    <input type="text" name="task_id" value="{{ request.GET.task_id }}" placeholder="Номер задания (task_id/qid)">
+    <input type="text" name="q" value="{{ request.GET.q }}" placeholder="Поиск по названию/пути">
+    <button type="submit" class="button">Найти</button>
+  </form>
+  <div class="check-ai-pangram-balance" title="Доступный баланс API-ключа Pangram">
+    Баланс Pangram:
+    {% if pangram_balance.available %}<strong>{{ pangram_balance.available }} $</strong>{% elif pangram_balance.error %}<span class="check-ai-score--medium">{{ pangram_balance.error }}</span>{% else %}—{% endif %}
+  </div>
+</div>
 <div id="check-ai-protocol" class="module">
   <table>
     <colgroup>
@@ -21,9 +32,10 @@
       <col class="check-ai-protocol-title">
       <col class="check-ai-protocol-result">
       <col class="check-ai-protocol-duration">
+      <col class="check-ai-protocol-tokens">
     </colgroup>
     <thead>
-      <tr><th title="Дата и время запуска">Дата и время</th><th>Кто проверил</th><th>Название проверки</th><th>Результат проверки</th><th>Время проверки</th></tr>
+      <tr><th title="Дата и время запуска">Дата и время</th><th>Кто проверил</th><th>Название проверки</th><th>Результат проверки</th><th>Время проверки</th><th title="Сколько токенов потрачено на проверку">Токены</th></tr>
     </thead>
     <tbody>
       {% for check in page_obj %}
@@ -61,6 +73,7 @@
           {% else %}
             <td>нет замера</td>
           {% endif %}
+          <td>{% if check.total_tokens != None %}{{ check.total_tokens|floatformat:0 }}{% else %}—{% endif %}</td>
           {% else %}
             {% with item=check.single_files.0 %}
               <td title="{{ check.display_name }} · {{ item.relative_path }}">
@@ -79,16 +92,17 @@
               {% else %}
                 <td>{{ item.duration_seconds|check_ai_duration }}</td>
               {% endif %}
+              <td>{% if item.result.tokens != None %}{{ item.result.tokens }}{% else %}—{% endif %}</td>
             {% endwith %}
           {% endif %}
         </tr>
         {% if check.kind == "batch" %}
           <tr id="check-ai-programs-{{ check.pk }}" class="check-ai-protocol-detail" hidden>
-            <td colspan="5" data-programs-content></td>
+            <td colspan="6" data-programs-content></td>
           </tr>
         {% endif %}
       {% empty %}
-        <tr><td colspan="5">{% if suspicious_only %}Подозрительных программ пока нет.{% else %}Проверок пока нет.{% endif %}</td></tr>
+        <tr><td colspan="6">{% if suspicious_only %}Подозрительных программ пока нет.{% else %}Проверок пока нет.{% endif %}</td></tr>
       {% endfor %}
     </tbody>
   </table>

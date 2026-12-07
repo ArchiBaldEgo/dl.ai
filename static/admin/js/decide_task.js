@@ -6,7 +6,7 @@
  * который подключается ПЕРЕД этим файлом.
  *
  * Здесь только специфичная для «Реши задачу» логика:
- * - override initWebSocket() — type=2 и accordion logic в onmessage.
+ * - renderSavedDlMessage() — восстановление результатов тестирования DL.
  * - override sendMessage() / simulateSend() — nodeId + progLng/topic/preprompt
  *   (выбор языка/темы/препромта теперь есть на этой странице; условие задачи
  *   подставляется из DL-ссылки через loadTaskFromUrl). Селекторы опциональны.
@@ -72,80 +72,12 @@ function restoreTaskTextForNode() {
     } catch (e) { return false; }
 }
 
-// === override initWebSocket — type=2, accordion в onmessage ===
-function initWebSocket() {
-    try {
-        var wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        var wsUrl = wsProtocol + '//' + window.location.host + '/ai/chat/ws/' + client_id + window.location.search;
-
-        console.log('Connecting to WebSocket:', wsUrl);
-        ws = new WebSocket(wsUrl);
-
-        ws.onopen = function(event) {
-            console.log('WebSocket connection established');
-            updateVoiceStatus(getVoiceStatusText('connectionEstablished'));
-        };
-
-        ws.onmessage = function(event) {
-            // Восстановленный [[DL]]-статус (см. persistDlMessage в ai-common.js) —
-            // не реплика диалога: рендерим жёлтым DL-сообщением и выходим.
-            // Конверт {"v":1,...} несёт ещё и данные проваленного теста.
-            var dlPayload = parsePersistedDlPayload(event.data);
-            if (dlPayload !== null) {
-                var dlNode = _appendDlMessage(dlPayload.text);
-                if (dlPayload.tests.length) _renderDlTestData(dlNode, dlPayload.tests);
-                return;
-            }
-            appendPersistedMessage(event.data);
-            var wsData = stripAiStatus(event.data);
-            var messages = document.getElementById('messages');
-            var message = document.createElement('li');
-            var parsed = parseThinkTag(wsData);
-            var inThinkTag = document.createElement('div');
-            inThinkTag.classList.add('think');
-            inThinkTag.innerHTML = parsed.thinkContent;
-
-            var mainMess = document.createElement('div');
-            mainMess.innerHTML = parsed.remainingText;
-            var mainMessText = mainMess.innerText || "";
-            var parsedHTML = convertMarkdownToHTML(mainMessText);
-            var messageContent = document.createElement('div');
-            messageContent.innerHTML = parsedHTML;
-
-            if (parsed.thinkContent) message.appendChild(inThinkTag);
-            message.appendChild(messageContent);
-            messages.appendChild(message);
-            messages.scrollTo({ top: messages.scrollHeight, behavior: 'smooth' });
-
-            if (isTerminalAiMessage(event.data)) {
-                setRequestLock(false);
-                notEnter = false;
-            }
-
-            initAccordionForMessages();
-            collapseAllMessages();
-        };
-
-        ws.onerror = function(error) {
-            console.error('WebSocket error:', error);
-            updateVoiceStatus(getVoiceStatusText('wsError'));
-            setRequestLock(false);
-            notEnter = false;
-        };
-
-        ws.onclose = function(event) {
-            console.log('WebSocket connection closed');
-            if (isAiDisabledClose(event)) {
-                showAiDisabledMessage(event);
-            } else {
-                updateVoiceStatus(getVoiceStatusText('connectionClosed'));
-            }
-            setRequestLock(false);
-            notEnter = false;
-        };
-    } catch (error) {
-        console.error('Error initializing WebSocket:', error);
-    }
+function renderSavedDlMessage(raw) {
+    var payload = parsePersistedDlPayload(raw);
+    if (payload === null) return false;
+    var node = _appendDlMessage(payload.text);
+    if (payload.tests.length) _renderDlTestData(node, payload.tests);
+    return true;
 }
 
 // === override sendMessage — с nodeId (язык/тема/препромт убраны: на этой
@@ -268,7 +200,7 @@ document.addEventListener("DOMContentLoaded", function() {
             if (testOnDlBtn) testOnDlBtn.textContent = localization[selectedLang].dlTestButton;
 
             var messageTextEl = document.getElementById("messageText");
-            if (messageTextEl) messageTextEl.setAttribute("placeholder", localization[selectedLang].placeholder);
+            if (messageTextEl) messageTextEl.setAttribute("placeholder", getUiString('taskplace', 'Вставьте сюда условие задачи'));
 
             var testPanelLink = document.getElementById("testPanelLink");
             if (testPanelLink) testPanelLink.textContent = localization[selectedLang].testPanel;
@@ -849,7 +781,7 @@ window.onload = function () {
     console.log('Initializing WebSocket with client_id:', client_id);
     restoreInterfaceLanguage();
     restoreSelections();
-    initWebSocket();
+    initWebSocket(renderSavedDlMessage);
     restorePersistedMessages();
     _resumePendingDlPoll();
     document.getElementById("selectLang").dispatchEvent(new Event("change"));

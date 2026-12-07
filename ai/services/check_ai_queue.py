@@ -40,8 +40,8 @@ def _process_file():
         logger.exception("Ошибка проверки файла %s", item.pk)
         item.status, item.error = Status.ERROR, "Не удалось проверить файл."
     item.duration_seconds = monotonic() - started
-    if not item.is_suspicious:
-        item.source_text = ""
+    # Исходник остаётся у любого файла: протокол даёт ссылку на любую
+    # проверенную программу, а не только на подозрительную.
     item.checked_at = timezone.now()
     item.save(update_fields=["source_text", "checked_at", "duration_seconds", "status", "result", "error"])
     return True
