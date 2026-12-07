@@ -99,58 +99,6 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
 		</div>
             </div>
 	</div>
-        <select id="select">
-            {% if available_models or user_models_options or shared_user_models or public_user_models %}
-                <!-- Каталог — ОДИН плоский список по убыванию качества (см.
-                     ai/views.py::_build_model_selector). Групп «Часто
-                     используемые»/«Все модели»/«Экспериментальные» больше нет. -->
-                {% for model in available_models %}
-                    <option value="{{ model.key }}"
-                            data-vision="{% if model.capabilities.vision %}1{% else %}0{% endif %}"
-                            data-avg-seconds="{{ model.avg_seconds|default_if_none:'' }}"
-                            data-percent-solved="{{ model.percent_solved|default_if_none:'' }}"{% if model.key == default_model_key %} selected{% endif %}>
-                        {{ model.title }}
-                    </option>
-                {% endfor %}
-                <!-- Личные модели — три группы в самом низу селектора:
-                     свои («Мои модели»), адресно выданные («Доступные мне»)
-                     и публичные. Приватные чужие сюда не попадают; резолв
-                     ключа — ai/services/user_models.py::find_user_model.
-                     data-vision — для гейта загрузки PDF в чате. -->
-                {% if user_models_options %}
-                    <optgroup data-ai-group="mine" label="{{ t.myModelsGroup }}">
-                        {% for model in user_models_options %}
-                            <option value="{{ model.key }}"
-                                    data-vision="{% if model.supports_vision %}1{% else %}0{% endif %}"
-                                    data-avg-seconds=""
-                                    data-percent-solved="">{{ model.title }}</option>
-                        {% endfor %}
-                    </optgroup>
-                {% endif %}
-                {% if shared_user_models %}
-                    <optgroup data-ai-group="shared" label="{{ t.sharedModelsGroup }}">
-                        {% for model in shared_user_models %}
-                            <option value="{{ model.key }}"
-                                    data-vision="{% if model.supports_vision %}1{% else %}0{% endif %}"
-                                    data-avg-seconds=""
-                                    data-percent-solved="">{{ model.title }}</option>
-                        {% endfor %}
-                    </optgroup>
-                {% endif %}
-                {% if public_user_models %}
-                    <optgroup data-ai-group="public" label="{{ t.publicModelsGroup }}">
-                        {% for model in public_user_models %}
-                            <option value="{{ model.key }}"
-                                    data-vision="{% if model.supports_vision %}1{% else %}0{% endif %}"
-                                    data-avg-seconds=""
-                                    data-percent-solved="">{{ model.title }}</option>
-                        {% endfor %}
-                    </optgroup>
-                {% endif %}
-            {% else %}
-                <option value="" selected disabled>{{ t.noModels }}</option>
-            {% endif %}
-        </select>
         <!-- Переключатель рассуждений think (ai-common.js: initThinkToggle):
              виден ТОЛЬКО при выбранной модели Ollama_* (там есть API-переключатель
              think — docs.ollama.com/capabilities/thinking). Выкл по умолчанию:
