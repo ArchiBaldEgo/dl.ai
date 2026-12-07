@@ -16,8 +16,13 @@ logger = logging.getLogger(__name__)
 # Email разработчика для тестирования
 TEST_EMAIL = os.getenv("TEST_EMAIL")
 
-# Email Долинского
-DOLINSKY_EMAIL = get_email_of_user("Михаил Долинский")
+def _dolinsky_email() -> str:
+  """Email Долинского из справочника.
+
+  Раньше вызывалось на импорте модуля, где БД ещё не готова (импорт в
+  urls/signals до `django.setup`) — падало; вызов теперь ленивый, на отправке.
+  """
+  return get_email_of_user("Михаил Долинский")
 
 
 @not_debug_only
@@ -39,7 +44,7 @@ def send_update_log_email(log: UpdateLog) -> None:
   send_email_message_dl(
     [
       TEST_EMAIL,
-      DOLINSKY_EMAIL, 
+      _dolinsky_email(),
     ],
     title,
     text

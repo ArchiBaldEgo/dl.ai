@@ -23,7 +23,7 @@ import sys
 from datetime import datetime
 
 from django.core.management.base import BaseCommand
-from ai.models import UpdateLog
+from ai.models import AuthorNickCanonical, UpdateLog, canonical_author, invalidate_canonical_author_cache
 
 
 def _git_log():
@@ -157,7 +157,8 @@ def _create_rows(new_commits, selected_numbers):
         UpdateLog.objects.create(
             commit_date=commit_date,
             description=description,
-            author=author,
+            # «kuzyatmd» и «KuzyaTMD» — один автор: пишем официальное написание.
+            author=canonical_author(author),
             commit_hash=commit_hash,
             hidden=is_hidden,
         )
@@ -178,8 +179,17 @@ class Command(BaseCommand):
             action="store_true",
             help="Выбрать новые коммиты в консоли; невыбранные сохраняются скрытыми",
         )
+        parser.add_argument(
+            "--fix-authors",
+            action="store_true",
+            help="Найти ники авторов, отличающиеся только регистром, и привести к канону",
+        )
 
     def handle(self, *args, **options):
+        if options.get("fix_authors"):
+            self._fix_authors()
+            return
+
         if options["rebuild"]:
             deleted, _ = UpdateLog.objects.all().delete()
             self.stdout.write(f"Удалено {deleted} старых записей")
@@ -199,6 +209,59 @@ class Command(BaseCommand):
         added, _hidden = _create_rows(new_commits, set(range(1, len(new_commits) + 1)))
         self.stdout.write(
             self.style.SUCCESS(f"Синхронизировано {added} новых коммитов (всего в git: {len(commits)})")
+        )
+
+    def _fix_authors(self):
+        """Приводит авторов в UpdateLog к каноническому написанию.
+
+        Два прохода:
+        1. явные AuthorNickCanonical — точное написание задано вручную;
+        2. остальные ники — если в БД есть варианты, отличающиеся только
+           регистром, все сворачиваются в один (приоритет: ник из AuthorAlias,
+           иначе первый по алфавиту). Если для варианта есть алиас —
+           вариант становится каноном (так «kuzyatmd» → «KuzyaTMD»).
+        Две группы с одинаковым именем без учёта регистра, но разными алиасами,
+        не сливаются — сообщаем о них отдельно.
+        """
+        from django.db.models.functions import Lower
+        from django.db.models import Count
+
+        explicit = list(AuthorNickCanonical.objects.values_list("nick", flat=True))
+        fixed = 0
+        for nick in explicit:
+            n = UpdateLog.objects.filter(author__iexact=nick).exclude(author=nick).update(author=nick)
+            if n:
+                self.stdout.write(f"  точный канон «{nick}»: исправлено {n}")
+                fixed += n
+
+        rows = (
+            UpdateLog.objects.values("author")
+            .annotate(n=Count("id"))
+            .values_list("author", flat=True)
+        )
+        groups = {}
+        for nick in rows:
+            if nick:
+                groups.setdefault(nick.lower(), set()).add(nick)
+
+        for key, nicks in groups.items():
+            if len(nicks) < 2:
+                continue
+            target = canonical_author(sorted(nicks)[0])
+            # Если канон не определился однозначно (двусмысленность), не трогаем.
+            if not target or target.lower() != key:
+                self.stdout.write(
+                    self.style.WARNING(f"  пропущено (двусмысленно): {sorted(nicks)}")
+                )
+                continue
+            n = UpdateLog.objects.filter(author__in=nicks).exclude(author=target).update(author=target)
+            if n:
+                self.stdout.write(f"  «{' / '.join(sorted(nicks))}» -> «{target}»: {n}")
+                fixed += n
+
+        invalidate_canonical_author_cache()
+        self.stdout.write(
+            self.style.SUCCESS(f"Исправлено записей: {fixed}")
         )
 
     def _handle_interactive(self, new_commits, total_commits):
