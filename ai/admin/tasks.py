@@ -517,7 +517,13 @@ def admin_task_edit_view(request, task_id):
     task.title = title[:200]
     task.description = (payload.get("description") or "").strip()
     task.estimate = (payload.get("estimate") or "").strip()[:100]
-    task.save(update_fields=["title", "description", "estimate"])
+    direction = (payload.get("direction") or "").strip()
+    if direction and direction not in Direction.values:
+        return JsonResponse(
+            {"ok": False, "message": "Неизвестное направление работы"}, status=400
+        )
+    task.direction = direction
+    task.save(update_fields=["title", "description", "estimate", "direction"])
     # Сохранённые значения — клиент обновляет карточку НА МЕСТЕ (без
     # перезагрузки страницы: перезагрузка выбрасывала оператора наверх).
     return JsonResponse({

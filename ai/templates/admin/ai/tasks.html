@@ -243,6 +243,12 @@
                          value="{{ row.title }}" placeholder="Название *">
                   <input type="text" name="estimate" maxlength="100"
                          value="{{ row.estimate }}" placeholder="Срок (до 2 недель, до 4 дней…)">
+                         <select name="direction">
+                            <option value=""> Направление </option>
+                            {% for value, label in directions %}
+                              <option value="{{ value }}" {% if value == row.direction %}selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                          </select>
                 </div>
                 <textarea name="description" rows="3"
                           placeholder="Описание">{{ row.description }}</textarea>
