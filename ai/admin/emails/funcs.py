@@ -104,9 +104,9 @@ def send_tasks_notifications() -> None:
           task_counter+=1
           email_text += f"\n{task_counter}. {task.title} ({format_date(str(task.taken_at))}). \n\t{task.description}\n"
       
-        developer_email = get_email_of_user(developer),
-
-        
+        # Запятая после вызова превращала адрес в кортеж — ", ".join
+        # падал с TypeError, и напоминание не уходило никому.
+        developer_email = get_email_of_user(developer)
 
         send_email_message_dl(
           [

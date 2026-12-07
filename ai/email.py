@@ -29,7 +29,14 @@ def send_email_message(auth_email: str, auth_email_password: str,
                        to_emails: list[str], msg_subject: str, msg_body: str):
     # Пустые адреса (нет TEST_EMAIL / нет записи в справочнике) отбрасываем:
     # иначе SMTP падает на NoneType/пустой строке и письмо не уходит вообще.
-    recipients = [addr for addr in to_emails if addr]
+    # Кортежи/списки в адресах (случайная запятая после вызова get_email_of_user)
+    # разворачиваем — иначе ", ".join падает на «expected str instance».
+    recipients = []
+    for addr in to_emails:
+        if isinstance(addr, (list, tuple)):
+            recipients.extend(a for a in addr if isinstance(a, str) and a)
+        elif isinstance(addr, str) and addr:
+            recipients.append(addr)
     if not recipients:
         logger.warning("---> Email skipped: empty recipient list")
         return
