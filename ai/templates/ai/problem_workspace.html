@@ -1,0 +1,66 @@
+{% extends "ai/base_chat.html" %}
+
+{% block body_class %} class="ai-page--dialogue ai-page--problem"{% endblock %}
+
+{% block extra_css %}
+    {% block problem_css %}{% endblock %}
+    <link rel="stylesheet" href="/ai/assets/admin/css/chat.css?v=8"/>
+    {% comment %}Классический вид — это исходный каскад ai.css/decide_task.css:
+    chat.css при переключении отключается (ai-common.js::setChatStylesheet),
+    а chat_classic.css убирает то, чего в старом DOM не было (стартовый экран,
+    пустое поле «Модель», «Детали ответа»).{% endcomment %}
+    <link rel="stylesheet" href="/ai/assets/admin/css/chat_classic.css?v=3"/>
+    {% comment %}Зимний снег: слой снежинок и кнопка-переключатель создаются
+    snow.js, стили — в snow.css. На обоих задачных режимах, как и в чате.{% endcomment %}
+    <link rel="stylesheet" href="/ai/assets/admin/css/snow.css?v=2"/>
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    <script src="/ai/assets/admin/js/snow.js?v=3" defer></script>
+{% endblock %}
+
+{% block empty_chat %}
+<section class="chat-empty" aria-labelledby="problemStarterTitle">
+    <div class="chat-empty-content">
+        {% if active_page == 'solve' %}
+            <div class="chat-empty-icon problem-empty-icon" aria-hidden="true">∑</div>
+            <h1 id="problemStarterTitle" data-dialogue-text="decideTask">{{ t.decideTask }}</h1>
+            <p data-dialogue-text="solveStarterHint"></p>
+            <button type="button" class="problem-starter-action" data-focus-input="messageText"
+                data-dialogue-text="solveStarterAction"></button>
+        {% else %}
+            <div class="chat-empty-icon problem-empty-icon" aria-hidden="true">&lt;/&gt;</div>
+            <h1 id="problemStarterTitle" data-dialogue-text="findError">{{ t.findError }}</h1>
+            <p data-dialogue-text="findErrorStarterHint"></p>
+            <button type="button" class="problem-starter-action" data-focus-input="codeText"
+                data-dialogue-text="findErrorStarterAction"></button>
+        {% endif %}
+    </div>
+</section>
+{% endblock %}
+
+{% block workspace_controls %}
+    <div class="resize-button" aria-hidden="true"></div>
+{% endblock %}
+
+{% block top_dv %}
+    <div class="problem-field">
+        <label for="select" data-dialogue-text="modelLabel"></label>
+        <div class="composer-model" id="composerModelSlot"></div>
+    </div>
+    <div class="problem-selector-row">
+        <div class="problem-field">
+            <label for="selectProgLng" data-dialogue-text="programmingLanguageLabel"></label>
+            <select id="selectProgLng"></select>
+        </div>
+        <div class="problem-field">
+            <label for="selectTheme" data-dialogue-text="topicLabel"></label>
+            <select id="selectTheme"></select>
+        </div>
+    </div>
+    <div class="problem-field">
+        <label class="preprompt" for="selectPrompt">{{ t.preprompt }}</label>
+        <select id="selectPrompt"></select>
+    </div>
+{% endblock %}

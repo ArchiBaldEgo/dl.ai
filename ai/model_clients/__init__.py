@@ -51,6 +51,11 @@ def _output_ceiling(model_key: str) -> int:
             cfg = _openrouter.OPENROUTER_FREE_MODELS.get(key)
             if isinstance(cfg, dict):
                 return int(cfg.get("max_tokens") or 0)
+        if provider == "freepay":
+            from . import freepay as _freepay
+            cfg = _freepay.FREEPAY_MODELS.get(key)
+            if isinstance(cfg, dict):
+                return int(cfg.get("max_tokens") or 0)
         if provider == "groq":
             from . import groq as _groq
             cfg = _groq.GROQ_MODELS.get(key)

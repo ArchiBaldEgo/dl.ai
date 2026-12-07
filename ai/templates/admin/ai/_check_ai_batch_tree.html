@@ -16,6 +16,7 @@
           · общее время {% if child.duration_estimated %}≈ {% endif %}{{ child.duration_sum|check_ai_duration }}
         </span>
       {% else %}замеров времени нет{% endif %}
+      · {% if child.tokens_count %}токенов {{ child.tokens_sum }}{% else %}токенов нет{% endif %}
     </summary>
     {% include "admin/ai/_check_ai_batch_tree.html" with node=child suspicious_only=suspicious_only protocol_view=protocol_view only %}
   </details>
@@ -37,5 +38,6 @@
     {% else %}
       <span title="Длительность проверки">{{ item.duration_seconds|check_ai_duration }}</span>
     {% endif %}
+    <span title="Токенов потрачено на проверку">{% if item.tokens != None %}{{ item.tokens }}{% else %}—{% endif %}</span>
   </div>
 {% endfor %}

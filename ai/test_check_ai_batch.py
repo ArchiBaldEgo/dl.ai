@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -9,7 +11,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 
 from .admin.batch_check import (
-    _result_tree, _submit_batch, admin_check_ai_batch_detail_view, admin_check_ai_protocol_view,
+    _result_tree, _submit_archive, _submit_batch, admin_check_ai_batch_detail_view, admin_check_ai_protocol_view,
     admin_check_ai_source_view,
 )
 from .admin.check_ai import admin_check_ai_view
@@ -17,6 +19,14 @@ from .models import AICheckBatch, AICheckBatchFile
 from .services.check_ai_queue import process_next_file
 from .services.pangram_client import PangramError
 from .templatetags.check_ai import check_ai_score_class
+
+
+def zip_archive(files):
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        for path, content in files:
+            archive.writestr(path, content)
+    return buffer.getvalue()
 
 
 class CheckAiScoreTests(SimpleTestCase):
@@ -58,6 +68,27 @@ class CheckAiBatchTests(TestCase):
         request.user = self.user
         return _submit_batch(request)
 
+    def test_archive_upload_unpacks_folder_and_creates_batch(self):
+        request = self.requests.post("/ai/admin/check-ai/batch/", {
+            "name": "Архив из протокола",
+            "archive": SimpleUploadedFile("47_files_packed.zip", zip_archive([
+                ("46/main.py", b"print(1)"),
+                ("46/util.py", b"print(2)"),
+                ("readme.txt", b"names"),
+            ])),
+        })
+        request.user = self.user
+        response = _submit_archive(request)
+        self.assertEqual(response.status_code, 302)
+        batch = AICheckBatch.objects.get()
+        self.assertEqual(batch.kind, AICheckBatch.Kind.BATCH)
+        self.assertEqual(batch.name, "Архив из протокола")
+        self.assertEqual(batch.skipped_count, 1)
+        self.assertEqual(
+            set(batch.files.values_list("relative_path", flat=True)),
+            {"46/main.py", "46/util.py"},
+        )
+
     def test_filters_paths_and_records_invalid_program(self):
         response = self.post_batch([
             ("Group/a.py", b"x = 1\n"),
@@ -92,7 +123,7 @@ class CheckAiBatchTests(TestCase):
         self.assertEqual(AICheckBatchFile.objects.count(), 2)
 
     @patch("ai.services.check_ai_queue.check_text")
-    def test_sequential_queue_preserves_results_and_only_retains_suspicious_source(self, check):
+    def test_sequential_queue_preserves_results_and_keeps_every_source(self, check):
         suspicious_source = b"third = 3\n" * 20
         self.post_batch([
             ("Group/a.py", b"first"),
@@ -112,7 +143,8 @@ class CheckAiBatchTests(TestCase):
         self.assertEqual([call.args[0] for call in check.call_args_list], ["first", "second", suspicious_source.decode()])
         items = list(AICheckBatchFile.objects.order_by("id"))
         self.assertTrue(all(item.checked_at and item.duration_seconds >= 0 for item in items))
-        self.assertEqual([item.source_text for item in items], ["", "", suspicious_source.decode()])
+        # Исходник хранится у любой проверки — не только подозрительной.
+        self.assertEqual([item.source_text for item in items], ["first", "second", suspicious_source.decode()])
         self.assertEqual(items[1].error, "Временная ошибка Pangram.")
         tree = _result_tree(items)
         folder = tree["folders"][0]
@@ -184,7 +216,8 @@ class CheckAiBatchTests(TestCase):
         request.user, request.session = self.user, {}
         source = admin_check_ai_source_view(request, suspicious.pk).render()
         self.assertContains(source, "&lt;script&gt;alert(1)&lt;/script&gt;")
-        self.assertEqual(admin_check_ai_source_view(request, short.pk).status_code, 404)
+        # Исходник короткой (не подозрительной) программы тоже доступен.
+        self.assertEqual(admin_check_ai_source_view(request, short.pk).status_code, 200)
         request.user = get_user_model().objects.create_user(username="stranger")
         self.assertEqual(admin_check_ai_source_view(request, suspicious.pk).status_code, 404)
 
@@ -294,7 +327,11 @@ class CheckAiBatchTests(TestCase):
         self.assertEqual([item.kind for item in checks], [AICheckBatch.Kind.SINGLE] * 3)
         self.assertEqual(checks[0].display_name, "Одиночный пример")
         self.assertEqual(checks[-1].files.get().relative_path, "example.py")
-        self.assertFalse(AICheckBatchFile.objects.exclude(source_text="").exists())
+        # Исходник одиночной проверки сохраняется всегда, в том числе при ошибке.
+        self.assertEqual(
+            [bool(text) for text in AICheckBatchFile.objects.order_by("pk").values_list("source_text", flat=True)],
+            [True, True, True],
+        )
         request = self.requests.get(reverse("ai_check_ai_protocol"))
         request.session = {}
         request.user = self.user

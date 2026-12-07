@@ -20,7 +20,8 @@ from typing import Callable, Coroutine, Dict, Optional, Tuple
 
 import requests
 
-from .exceptions import map_http_error, safe_parse_response
+from .config import proxies
+from .exceptions import extract_choice_content, map_http_error, safe_parse_response
 
 Handler = Callable[..., Coroutine]
 
@@ -40,6 +41,106 @@ def bearer_headers(token: str, extra: Optional[Dict[str, str]] = None) -> Dict[s
     if extra:
         headers.update(extra)
     return headers
+
+
+async def ask_openai_compatible(
+    messages: str,
+    user_id: int,
+    model_id: str,
+    *,
+    base_url: str,
+    headers: Dict[str, str],
+    provider: str,
+    max_tokens: int = 8000,
+    temperature: float = 0.7,
+    label: str = "API",
+    allow_reasoning_fallback: bool = False,
+) -> Tuple[str, Optional[int], bool, bool, int]:
+    """Универсальный вызов OpenAI-совместимого ``/chat/completions``.
+
+    Один код для OpenRouter, FreePay и других OpenAI-совместимых агрегаторов:
+    история диалога, разбор ответа/usage, обрезка по ``finish_reason`` и
+    человеческие ошибки. Возвращает ``(текст, токенов_ответа, is_error,
+    длина_обрезана, токенов_промпта)`` — тот же контракт, что у остальных
+    провайдеров реестра.
+    """
+    from .history import conversation_history
+
+    conversation_history.append(user_id, {"role": "user", "content": messages})
+    history = conversation_history.get(user_id)
+
+    payload = {
+        "model": model_id,
+        "messages": history,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+
+    try:
+        response = await asyncio.to_thread(
+            requests.post,
+            f"{base_url.rstrip('/')}/chat/completions",
+            json=payload,
+            headers=headers,
+            proxies=proxies,
+            timeout=60,
+        )
+
+        if response.status_code != 200:
+            # Логируем только неспецифические статусы (401/413/429 в оригинале
+            # возвращались без warning — сохраняем это поведение).
+            if response.status_code not in (401, 413, 429):
+                logger.warning(
+                    "%s API error: status=%s body=%s",
+                    label,
+                    response.status_code,
+                    response.text[:500],
+                )
+            return map_http_error(response.status_code, provider), 0, True, False, 0
+
+        obj = response.json()
+        if "choices" not in obj or not obj["choices"]:
+            return f"Неожиданный формат ответа от {label}.", 0, True, False, 0
+
+        choice = obj["choices"][0]
+        usage = obj.get("usage", {}) or {}
+        completion_tokens = usage.get("completion_tokens", 0)
+        prompt_tokens = usage.get("prompt_tokens", 0) or 0
+        # content → reasoning_content → reasoning: часть моделей (в т.ч.
+        # reasoning-модели FreePay) кладёт ответ только в reasoning-поле.
+        # Для OpenRouter поведение прежнее (только content) — флаг ниже.
+        if allow_reasoning_fallback:
+            assistant_content = extract_choice_content(obj)
+        else:
+            assistant_content = choice["message"].get("content", "") or ""
+        if not assistant_content.strip():
+            logger.warning("%s model %s returned empty content", label, model_id)
+            return (
+                f"Модель {label} ({model_id}) вернула пустой ответ. Попробуйте позже.",
+                0,
+                True,
+                False,
+                0,
+            )
+        conversation_history.append(
+            user_id, {"role": "assistant", "content": assistant_content}
+        )
+        return (
+            assistant_content,
+            completion_tokens,
+            False,
+            choice.get("finish_reason") == "length",
+            int(prompt_tokens),
+        )
+
+    except requests.exceptions.ConnectionError:
+        return f"Ошибка подключения к {label}.", 0, True, False, 0
+    except requests.exceptions.Timeout:
+        return f"Таймаут при подключении к {label}. Попробуйте позже.", 0, True, False, 0
+    except Exception:
+        logger.exception("Unexpected error in %s call", label)
+        conversation_history.reset(user_id)
+        return "Что-то пошло не так. Контекст очищен, введите новый запрос.", 0, True, False, 0
 
 
 def proxy_bypass_session() -> requests.Session:

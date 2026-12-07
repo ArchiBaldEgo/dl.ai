@@ -7,20 +7,38 @@
     <meta name="viewport"
         content="width=device-width, initial-scale=1">
     <meta http-equiv="X-UA-Compatible" content="ie=edge">
-        <!-- Тема применяется до первой отрисовки (без FOUC): по умолчанию светлая.
+        <!-- Тема применяется до первой отрисовки (без FOUC): сохранённый выбор,
+         а если его ещё нет — тема системы (prefers-color-scheme).
          ИСКЛЮЧЕНИЕ из правила «JS — в файлах»: скрипт обязан выполниться
          СИНХРОННО, до отрисовки первого кадра (внешний файл с defer — после
-         неё, и тема мигнёт). Сам он — 10 строк, ради него отдельный файл
+         неё, и тема мигнёт). Сам он — 12 строк, ради него отдельный файл
          не заводим. -->
     <script>
     (function () {
         try {
             var t = localStorage.getItem('ai-theme');
-            if (t !== 'dark' && t !== 'light') t = 'light';
+            if (t !== 'dark' && t !== 'light') {
+                // Пользователь ещё не переключал тему — берём системную.
+                t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+                    ? 'dark' : 'light';
+            }
             document.documentElement.setAttribute('data-theme', t);
         } catch (e) {
             document.documentElement.setAttribute('data-theme', 'light');
         }
+    })();
+    </script>
+    <!-- Вид интерфейса: новый (одна колонка) или классический (две панели).
+         Как и тема, атрибут ставится СИНХРОННО до первой отрисовки, иначе
+         при загрузке мелькнёт чужой каркас. Значение пишет
+         ai-common.js::applyUiLayout (localStorage 'ai-ui-layout'). -->
+    <script>
+    (function () {
+        try {
+            if (localStorage.getItem('ai-ui-layout') === 'classic') {
+                document.documentElement.setAttribute('data-ui', 'classic');
+            }
+        } catch (e) {}
     })();
     </script>
     <!-- Предупреждение об устаревшем браузере. Отдельный ES5-файл и ДО
@@ -35,10 +53,9 @@
     {% endblock %}
     {% block extra_css %}{% endblock %}
     <!-- Тема подключается ПОСЛЕ страничных CSS, чтобы переменные перепобивали значения. -->
-    <link rel="stylesheet" href="/ai/assets/admin/css/ai_theme.css?v=3"/>
+    <link rel="stylesheet" href="/ai/assets/admin/css/ai_theme.css?v=4"/>
     {% block js %}
-    <script src="/ai/assets/admin/js/ai-common.js?v=23" defer></script>
-    <script src="/ai/assets/admin/js/chat_template.js?v=7" defer></script>
+    <script src="/ai/assets/admin/js/ai-common.js?v=28" defer></script>
     {% endblock %}
     {% block extra_js %}
     <!-- Онбординг-wizard: решение «показывать ли» принимает сервер
@@ -51,7 +68,7 @@
     <title>DLAPI</title>
 </head>
 
-<body>
+<body{% block body_class %}{% endblock %}>
     <div id="content">
         {% comment %}Верхняя панель — единый partial для всех клиентских страниц
         (ai/_top_panel.html): правки шапки применяются везде сразу, клиентские
@@ -64,23 +81,22 @@
         формы переписки — вложенные form невалидны.{% endcomment %}
         {% block main_area %}
         <div class="blo">
-            <ul id='messages'>
-            </ul>
+            <ul id="messages"></ul>
+            {% block empty_chat %}{% endblock %}
+            {% block workspace_controls %}{% endblock %}
             <div class="dv">
-                <div class="resize-button">🠔 </div>
+                {% block composer_controls %}{% endblock %}
                 <form action="" method="post" id="chatForm">
                     {% csrf_token %}
                     {% block form_content %}{% endblock %}
                     {% block attach_control %}{% endblock %}
+                    <div class="top-dv">{% block top_dv %}{% endblock %}</div>
                     <div class="buttons-block">
                         <button type="submit">{{ t.send }}</button>
                         <button type="button" id="clearContextBtn">{{ t.clear }}</button>
                         {% block extra_buttons %}{% endblock %}
                     </div>
 
-                    <div class="top-dv">
-                        {% block top_dv %}{% endblock %}
-                    </div>
                 </form>
             </div>
         </div>
