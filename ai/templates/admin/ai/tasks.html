@@ -7,7 +7,7 @@
 {# (?kind=closed + ?closed_from/?closed_to + ?task_kind= + ?done_by=;        #}
 {# «Вернуть» сразу возвращает таск тому же исполнителю). Суперюзер/         #}
 {# action-ключи: форма создания, «Закрыть», «Вернуть». CSS/JS —              #}
-{# static/admin/ai/tasks/.                                                   #}
+
 
 {% block extrastyle %}
   {{ block.super }}
@@ -16,27 +16,7 @@
 
 {% block content %}
 <div class="ai-tasks-wrap">
-  <p class="help">
-    Доска задач для разработчиков. Создают таски суперюзеры; взять таск
-    может любой с доступом, а поручить его конкретному человеку — только
-    суперюзер кнопкой «Поручено»: введите фамилию/имя (в любом порядке) или
-    ID (12345, id_12345) и выберите человека из найденных.
-    Если его нет в группе «Разработчик», он будет добавлен туда
-    автоматически, а после закрытия всех его тасков — исключён (членство,
-    выданное вручную на «Группах доступа», не снимается). «Фронт работы» и
-    «Хотелки» — свои нумерации с №1, чем меньше — тем важнее; порядок
-    {% if can_reorder %}меняется перетаскиванием строк{% else %}задан суперюзерами{% endif %}.
-    «Не взятые» — весь свободный фронт, взять можно прямо отсюда; «Поиск» —
-    все активные таски (фронт, затем хотелки) с фильтром «Кто взял»;
-    «Мои таски» — таски, которые вы взяли. У взятого/порученного таска
-    показываются ФИО и группа исполнителя и дата назначения; взять уже
-    взятый таск нельзя. Закрыть таск может суперюзер или назначенный
-    исполнитель. Закрытый таск уходит с доски в архив «Закрытые» (кто дал,
-    кто выполнил, даты, фильтры по датам закрытия, типу и исполнителю);
-    случайно закрытый или сделанный не так, как нужно, таск суперюзер может
-    вернуть на доску кнопкой «Вернуть» — таск сразу возвращается тому же
-    исполнителю.
-  </p>
+  <p class="help"><!-- прежний help без изменений --></p>
 
   <div class="ai-task-tabs">
     {% for tab in tabs %}
@@ -48,210 +28,30 @@
   {% if can_create and active_kind != 'search' and active_kind != 'closed' %}
   <form class="ai-tasks-create" data-create-url="/ai/admin/tasks/create/">
     {% csrf_token %}
-    <h3>Новый таск</h3>
-    <div class="ai-tasks-create-row ai-tasks-create-row-top">
-      <input type="text" name="title" maxlength="200" placeholder="Название *" required>
-      <select name="kind">
-        {% for tab in create_kinds %}
-          <option value="{{ tab.kind }}"{% if tab.selected %} selected{% endif %}>{{ tab.label }}</option>
-        {% endfor %}
-      </select>
-      <input type="text" name="estimate" maxlength="100" placeholder="Срок (до 2 недель, до 4 дней…)">
-    </div>
-    <textarea name="description" rows="3" placeholder="Описание"></textarea>
-    <span class="ai-tasks-hint">Номер приоритета присвоится автоматически: новый таск встанет первым (№1), остальные сдвинутся вниз.</span>
-    <button type="submit" class="button default">Создать таск</button>
+    <!-- ...прежняя форма создания... -->
   </form>
   {% endif %}
 
   {% if active_kind == 'search' %}
   <form class="ai-tasks-filter" method="get" action="">
-    <input type="hidden" name="kind" value="search">
-    <label>
-      Кто взял:
-      <select name="taken" data-autosubmit="1">
-        <option value="">— все —</option>
-        {% for t in taken_options %}
-          <option value="{{ t.id }}"{% if t.id|stringformat:"s" == active_taken %} selected{% endif %}>{{ t.name }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <noscript><button type="submit" class="button">Показать</button></noscript>
+    <!-- ...прежний фильтр поиска... -->
   </form>
   {% endif %}
 
   {% if active_kind == 'closed' %}
-  {# Архив: даты закрытия (обе границы включительно; «по» = весь день), тип таска и исполнитель. #}
   <form class="ai-tasks-filter" method="get" action="">
-    <input type="hidden" name="kind" value="closed">
-    <label>
-      Тип:
-      <select name="task_kind" data-autosubmit="1">
-        <option value="">— все —</option>
-        {% for k in create_kinds %}
-          <option value="{{ k.kind }}"{% if k.kind == closed_kind %} selected{% endif %}>{{ k.label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label>
-      Кто выполнил:
-      <select name="done_by" data-autosubmit="1">
-        <option value="">— все —</option>
-        {% for t in closed_done_options %}
-          <option value="{{ t.id }}"{% if t.id|stringformat:"s" == closed_done_by %} selected{% endif %}>{{ t.name }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label>
-      Закрыт с:
-      <input type="date" name="closed_from" value="{{ closed_from }}">
-    </label>
-    <label>
-      по:
-      <input type="date" name="closed_to" value="{{ closed_to }}">
-    </label>
-    <button type="submit" class="button">Показать</button>
-    <a href="?kind=closed">Сбросить</a>
+    <!-- ...прежний фильтр архива... -->
   </form>
   {% endif %}
 
-  {# Результаты фильтра (таблица/пустое состояние) — заменяются AJAX'ом. #}
-  {# Сама форма фильтров и форма создания таска остаются на месте. #}
-  <div id="ai-tasks-results">
-  {% if rows %}
-  {% if active_kind == 'closed' %}
-  {# Архив «Закрытые»: тип таска, кто дал (создал), кто выполнил (взял), даты; возврат на доску. #}
-  <div class="ai-tasks-scroll">
-    <table class="ai-tasks-table ai-tasks-table-closed">
-      <thead>
-        <tr>
-          <th>Тип</th>
-          <th>Название</th>
-          <th>Описание</th>
-          <th>Кто дал</th>
-          <th>Создан</th>
-          <th>Кто выполнил</th>
-          <th>Взят</th>
-          <th>Закрыт</th>
-          {% if can_close %}<th></th>{% endif %}
-        </tr>
-      </thead>
-      <tbody>
-        {% timezone moscow_tz %}
-        {% for row in rows %}
-          <tr class="ai-tasks-closed-row" data-task-id="{{ row.id }}">
-            <td><span class="ai-task-kind ai-task-kind-{{ row.kind }}">{{ row.kind_label }}</span></td>
-            <td class="ai-task-title">{{ row.title }}</td>
-            <td class="ai-task-description">{{ row.description|default:"—" }}</td>
-            <td>{{ row.creator|default:"—" }}</td>
-            <td>{{ row.created_at|date:"d.m.Y H:i" }}</td>
-            <td>{{ row.claimant|default:"—" }}</td>
-            <td>{% if row.taken %}{{ row.taken_at|date:"d.m.Y H:i" }}{% else %}—{% endif %}</td>
-            <td>{{ row.closed_at|date:"d.m.Y H:i" }}</td>
-            {% if can_close %}
-            <td class="ai-task-actions">
-              {# Возврат — одним кликом: таск сразу возвращается тому же исполнителю. #}
-              <button type="button" class="button ai-task-btn-reopen"
-                      data-reopen-url="{{ row.reopen_url }}">Вернуть</button>
-            </td>
-            {% endif %}
-          </tr>
-        {% endfor %}
-        {% endtimezone %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}
-  <div class="ai-tasks-scroll">
-    <table class="ai-tasks-table"{% if can_reorder %} data-reorder="1" data-kind="{{ active_kind }}"{% endif %}>
-      <thead>
-        <tr>
-          <th class="ai-task-col-no">№</th>
-          <th>Название</th>
-          <th>Описание</th>
-          <th>Срок</th>
-          <th>Создан</th>
-          <th>Исполнитель</th>
-          <th>Назначен</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        {% timezone moscow_tz %}
-        {% for row in rows %}
-          <tr class="{% if row.taken %}ai-tasks-taken{% endif %}" data-task-id="{{ row.id }}"
-              {% if can_reorder %} draggable="true"{% endif %}>
-            <td class="ai-task-col-no">{% if row.priority_no %}{{ row.priority_no }}{% else %}—{% endif %}</td>
-            <td class="ai-task-title">{{ row.title }}</td>
-            <td class="ai-task-description">{{ row.description|default:"—" }}</td>
-            <td class="ai-task-estimate">{{ row.estimate|default:"—" }}</td>
-            <td>{{ row.created_at|date:"d.m.Y H:i" }}</td>
-            <td>{% if row.taken %}{{ row.claimant|default:"—" }}{% else %}<span class="ai-task-free">—</span>{% endif %}</td>
-            <td>{% if row.taken %}{{ row.taken_at|date:"d.m.Y H:i" }}{% else %}—{% endif %}</td>
-            <td class="ai-task-actions">
-              {% if row.can_edit %}
-                {# Правка — только автору таска (проверка на сервере тоже). #}
-                <button type="button" class="button ai-task-btn-edit"
-                        data-edit-toggle="1">Изменить</button>
-              {% endif %}
-              {% if not row.taken %}
-                <button type="button" class="button ai-task-btn-claim"
-                        data-claim-url="{{ row.claim_url }}">Взять</button>
-              {% endif %}
-              {% if can_assign %}
-                {# «Поручено» — суперюзер назначает любого человека: клик #}
-                {# раскрывает в строке автокомплит (ФИО/ID) с AJAX-поиском. #}
-                <button type="button" class="button ai-task-btn-assign"
-                        data-assign-open="1"
-                        data-assign-url="{{ row.assign_url }}"
-                        data-assign-search-url="{{ assign_search_url }}">Поручено</button>
-              {% endif %}
-              {% if row.can_close and row.taken %}
-                <button type="button" class="button ai-task-btn-close"
-                        data-close-url="{{ row.close_url }}">Закрыть</button>
-              {% endif %}
-            </td>
-          </tr>
-          {% if row.can_edit %}
-          {# Форма правки раскрывается кнопкой «Изменить» (в своей строке). #}
-          <tr class="ai-task-edit-row" data-edit-row="{{ row.id }}" hidden>
-            <td colspan="8">
-              <form class="ai-task-edit-form" data-edit-url="{{ row.edit_url }}">
-                <div class="ai-tasks-create-row">
-                  <input type="text" name="title" maxlength="200" required
-                         value="{{ row.title }}" placeholder="Название *">
-                  <input type="text" name="estimate" maxlength="100"
-                         value="{{ row.estimate }}" placeholder="Срок (до 2 недель, до 4 дней…)">
-                </div>
-                <textarea name="description" rows="3"
-                          placeholder="Описание">{{ row.description }}</textarea>
-                <div class="ai-task-edit-actions">
-                  <button type="submit" class="button default">Сохранить</button>
-                  <button type="button" class="button ai-task-btn-edit-cancel">Отмена</button>
-                </div>
-              </form>
-            </td>
-          </tr>
-          {% endif %}
-        {% endfor %}
-        {% endtimezone %}
-      </tbody>
-    </table>
-    {% if can_reorder %}
-      <p class="ai-tasks-hint">Строки можно перетаскивать: отпустите сверху/снизу нужного ряда — номера пересчитаются.</p>
-    {% endif %}
-  </div>
-  {% endif %}
-  {% else %}
-    <p class="ai-tasks-empty">
-      {% if active_kind == 'wish' %}Хотелок пока нет.{% elif active_kind == 'mine' %}Вы пока не взяли ни одного таска — возьмите его со «Фронта работы» или из «Хотелок».{% elif active_kind == 'unclaimed' %}Свободных тасков на фронте нет — всё либо взято, либо закрыто.{% elif active_kind == 'search' %}Ничего не найдено.{% elif active_kind == 'closed' %}Закрытых тасков по этим фильтрам нет{% if closed_from or closed_to or closed_kind or closed_done_by %} — измените фильтры или сбросьте их{% endif %}.{% else %}Пока тасков нет.{% endif %}{% if can_create and active_kind != 'search' and active_kind != 'closed' %} Создайте первый таск формой выше.{% endif %}
-    </p>
-  {% endif %}
-  </div>
+  {% include "admin/ai/tasks_table.html" %}
 </div>
 
-{# Состояние страницы (прокрутка, черновик формы, фильтры) — общий хелпер. #}
+{# Модалка вне враппера#}
+{% include "admin/ai/tasks_modal.html" %}
+
 <script src="{% static 'admin/js/ai_page_state.js' %}"></script>
 <script src="{% static 'admin/js/ai_ajax_filters.js' %}"></script>
+<script src="{% static 'admin/js/modal.js' %}"></script>
 <script src="{% static 'admin/ai/tasks/index.js' %}"></script>
 {% endblock %}

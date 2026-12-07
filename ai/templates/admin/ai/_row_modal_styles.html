@@ -1,0 +1,62 @@
+<style>
+  [data-modal-row] { cursor: pointer; }
+  [data-modal-row]:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--primary, #2b6cb0);
+  }
+
+  .ai-row-modal[hidden] { display: none; }
+  .ai-row-modal {
+    position: fixed; inset: 0; z-index: 100000;
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px;
+  }
+  .ai-row-modal-backdrop {
+    position: absolute; inset: 0;
+    background: rgba(0, 0, 0, .55);
+    backdrop-filter: blur(1px);
+  }
+  .ai-row-modal-dialog {
+    position: relative;
+    width: 100%; max-width: 720px;
+    max-height: calc(100vh - 48px);
+    overflow: auto;
+    background: var(--body-bg, #fff);
+    color: var(--body-fg, #333);
+    border-radius: 8px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, .35);
+  }
+  .ai-row-modal-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--hairline-color, #e5e5e5);
+  }
+  .ai-row-modal-header h2 {
+    margin: 0; font-size: 18px; font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .ai-row-modal-close {
+    background: none; border: 0; cursor: pointer;
+    font-size: 26px; line-height: 1; padding: 0 6px;
+    color: var(--body-quiet-color, #666);
+  }
+  .ai-row-modal-close:hover { color: var(--body-fg, #000); }
+  .ai-row-modal-body { padding: 16px 20px 22px; }
+  .ai-row-modal-meta {
+    display: grid; grid-template-columns: 160px 1fr;
+    gap: 6px 14px; margin: 0 0 16px;
+  }
+  .ai-row-modal-meta dt { color: var(--body-quiet-color, #666); }
+  .ai-row-modal-meta dd { margin: 0; word-break: break-word; }
+  .ai-row-modal-meta code {
+    font-size: 12px; background: var(--darkened-bg, #f3f3f3);
+    padding: 1px 6px; border-radius: 4px;
+  }
+  .ai-row-modal-desc {
+    white-space: pre-wrap; word-break: break-word;
+    line-height: 1.55;
+    padding-top: 14px;
+    border-top: 1px solid var(--hairline-color, #e5e5e5);
+  }
+  body.ai-row-modal-open { overflow: hidden; }
+</style>

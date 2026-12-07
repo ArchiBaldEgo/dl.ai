@@ -61,7 +61,25 @@
 .ai-task-free { color: var(--body-quiet-color); }
 
 /* Перетаскивание: строки front/wish-доски (data-reorder на таблице). */
+/* Курсор и подсветка строки при наведении — как на «Обновлениях»:
+   строка кликабельна (открывает модалку), hover — общий визуальный язык.
+   Перетаскиваемые строки — grab/grabbing (приоритет специфичности выше). */
+.ai-tasks-table tbody tr[data-modal-row] {
+  cursor: pointer;
+  transition: background .12s ease;
+}
+.ai-tasks-table tbody tr[data-modal-row]:hover {
+  background: var(--darkened-bg);
+}
+/* Фокус — для клавиатуры, кольцо из общего _row_modal_styles.html; здесь
+   только подчёркиваем, что строка интерактивна. */
+.ai-tasks-table tbody tr[data-modal-row]:focus-visible {
+  background: var(--darkened-bg);
+}
+
+/* Перетаскивание: строки front/wish-доски (data-reorder на таблице). */
 table[data-reorder="1"] tbody tr[data-task-id] { cursor: grab; }
+table[data-reorder="1"] tbody tr[data-task-id]:active { cursor: grabbing; }
 .ai-tasks-table tr.ai-task-dragging { opacity: 0.45; }
 .ai-tasks-table tr.ai-task-drop-above {
   box-shadow: inset 0 3px 0 0 var(--button-bg);
