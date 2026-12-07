@@ -11,6 +11,7 @@ from ..models import (
     AuthorAlias,
     DLEducationName,
     ExternalDLAccount,
+    GuestAccessAccount,
     FindErrorCase,
     FindErrorCaseGroup,
     ProgrammingLanguage,
@@ -27,6 +28,7 @@ from .models import (
     AuthorAliasAdmin,
     DLEducationNameAdmin,
     ExternalDLAccountAdmin,
+    GuestAccessAccountAdmin,
     ProgrammingLanguageAdmin,
     TopicAdmin,
     PromptAdmin,
@@ -61,6 +63,7 @@ __all__ = [
     "ai_admin_site",
     "AIAppSettingsAdmin",
     "AuthorAliasAdmin",
+    "GuestAccessAccountAdmin",
     "ProgrammingLanguageAdmin",
     "TopicAdmin",
     "PromptAdmin",
@@ -98,6 +101,7 @@ ai_admin_site.register(Topic, TopicAdmin)
 ai_admin_site.register(Prompt, PromptAdmin)
 ai_admin_site.register(SharedPrompt, SharedPromptAdmin)
 ai_admin_site.register(ExternalDLAccount, ExternalDLAccountAdmin)
+ai_admin_site.register(GuestAccessAccount, GuestAccessAccountAdmin)
 ai_admin_site.register(TaskSolution, TaskSolutionAdmin)
 # База ошибочных программ режима «В чём ошибка?» (открывается ключом
 # page.prompt_lab — тот же, что у лаборатории промптов).

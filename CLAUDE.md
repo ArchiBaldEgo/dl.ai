@@ -182,6 +182,16 @@ on :3000 / :3001). Groq and SambaNova are registered only when `AI_ENABLE_GROQ` 
   dl.gsu.by обновляется фоновым daemon-потоком (L2 `django.core.cache`, lock +
   tombstone на 401); блокирующий запрос — только когда кэша нет вовсе
   (`AI_AUTH_CACHE_TTL` / `AI_AUTH_STALE_TTL`). Не возвращать блокировку на каждый запрос.
+- Гостевой вход без dl.gsu.by — `AIAppSettings.guest_access_enabled` (тумблер в
+  «Настройках ИИ-приложения»), модель `GuestAccessAccount`, сервис
+  `ai/services/guest_access.py`, cookie `ai_guest_token` (в БД только sha256),
+  блокировка — `blocked_at` + `user.is_active=False`. Гость получает обычные
+  клиентские права, но НЕ `external_session_id`/`userId` (DL-функции деградируют
+  штатно) и никогда — админку. При включённом тумблере гостем входят и с
+  протухшим/анонимным DLSID: 401 или 200 без `userId` не редиректят на dl.gsu.by,
+  а ведут в гостевую ветку (хэш такого DLSID запоминается в сессии, чтобы не
+  дёргать API каждый запрос). Это не `AI_DEV_AUTH_BYPASS` (DEBUG-only) и не
+  `ai/admin/guest_mode.py` («Посмотреть как…»).
 - История клиентских страниц — ОДИН ключ `ai_msgs_<client_id>` (чат / «Реши задачу» /
   «В чём ошибка»); старые per-page ключи мигрирует `_migrateLegacyMessages`. `[[DL]]`-
   записи рендерит только страница с `_appendDlMessage` (`_canRenderPersistedEntry`).

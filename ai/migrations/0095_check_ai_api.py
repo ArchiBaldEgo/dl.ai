@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("ai", "0093_check_ai_duration")]
+    dependencies = [("ai", "0094_guest_access")]
 
     operations = [
         migrations.AddField(

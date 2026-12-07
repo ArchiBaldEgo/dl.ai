@@ -4,46 +4,65 @@ Layer взаимодействия с почтой
 """
 import os
 import smtplib
-from email.mime.text import MIMEText
-
 import logging
 
-from ai.models import UserToEmailDictionary
+from .models import UserToEmailDictionary
+
+from email.mime.text import MIMEText
 
 logger = logging.getLogger(__name__)
+
+# Корпоративный Exchange (ex13.gsu.by:587, STARTTLS). Внешние SMTP-порты
+# (465/587 на Internet) в сети закрыты, поэтому Gmail/SOCKS недоступен.
+SMTP_HOST = os.getenv("DL_EMAIL_SMTP_HOST", "ex13.gsu.by")
+SMTP_PORT = int(os.getenv("DL_EMAIL_SMTP_PORT", "587"))
 
 DL_EMAIL = os.getenv("DL_EMAIL_BOT_USERNAME")
 DL_EMAIL_PASSWORD = os.getenv("DL_EMAIL_BOT_PASSWORD")
 
-#  EMAIL
 
-def send_email_message_dl(to_email: str, msg_subject: str, msg_body: str):
-    send_email_message(DL_EMAIL, DL_EMAIL_PASSWORD, to_email, msg_subject, msg_body)
+def send_email_message_dl(to_emails: list[str], msg_subject: str, msg_body: str):
+    send_email_message(DL_EMAIL, DL_EMAIL_PASSWORD, to_emails, msg_subject, msg_body)
 
-def send_email_message(auth_email: str, auth_email_password: str, to_email: str, msg_subject: str, msg_body: str):
+
+def send_email_message(auth_email: str, auth_email_password: str,
+                       to_emails: list[str], msg_subject: str, msg_body: str):
     msg = MIMEText(msg_body, 'plain', 'utf-8')
     msg['Subject'] = msg_subject
     msg['From'] = auth_email
-    msg['To'] = to_email
+    msg['To'] = ", ".join(to_emails)
+
+    # FOR TESTS UNCOMMENT
+    # TESTMSG = f"""\n# <--- EMAIL --->
+    # ({auth_email}->{", ".join(to_emails)})
+    # \t{msg_subject}
+    # {msg_body}
+    #
+    # # <--- EMAIL --->
+    # """
+    # logger.info(TESTMSG)
+    logger.info("---> Email send")
+
     try:
-      with smtplib.SMTP_SSL('smtp.gmail.com', 465) as server:
-        server.login(auth_email, auth_email_password)
-        server.sendmail(auth_email, [to_email], msg.as_string())
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            # Exchange принимает AUTH по UPN (dlaibot@gsu.by), а не по
+            # DOMAIN\user — важно для ящика-бота.
+            server.login(auth_email, auth_email_password)
+            server.sendmail(auth_email, to_emails, msg.as_string())
+
     except Exception as e:
-      logger.exception(f"Сбой при отправке почты: {e}")
-      
-#  
+        logger.exception(f"Сбой при отправке почты: {e}")
+
 
 def get_email_of_user(user) -> str:
-  """
-  Словарь: user -> email: str
-  """
-  from ai.services.user_directory import display_name_for_user
-  name = display_name_for_user(user)
-  return (
-    UserToEmailDictionary.objects
-    .filter(user=name)
-    .values_list("email", flat=True)
-    .first()
-    or ""
-  )
+    """
+    Словарь: user -> email: str
+    """
+    from ai.services.user_directory import display_name_for_user
+    name = display_name_for_user(user)
+    email = UserToEmailDictionary.objects.filter(user=name).values_list("email", flat=True).first() or ""
+
+    return email
