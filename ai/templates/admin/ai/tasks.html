@@ -44,7 +44,21 @@
          class="ai-task-tab{% if tab.kind == active_kind %} ai-task-tab-active{% endif %}">{{ tab.label }}</a>
     {% endfor %}
   </div>
-
+  {% if active_kind != 'closed' and active_kind != 'search' %}
+  <form class="ai-tasks-filter" method="get" action="">
+    <input type="hidden" name="kind" value="{{ active_kind }}">
+    <label>
+      Направление:
+      <select name="direction" data-autosubmit="1">
+        <option value="">— все —</option>
+        {% for value, label in directions %}
+          <option value="{{ value }}" {% if value == current_direction %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <noscript><button type="submit" class="button">Показать</button></noscript>
+  </form>
+  {% endif %}
   {% if can_create and active_kind != 'search' and active_kind != 'closed' %}
   <form class="ai-tasks-create" data-create-url="/ai/admin/tasks/create/">
     {% csrf_token %}
@@ -57,6 +71,11 @@
         {% endfor %}
       </select>
       <input type="text" name="estimate" maxlength="100" placeholder="Срок (до 2 недель, до 4 дней…)">
+      <select name="direction">
+        {% for value, label in directions %}
+          <option value="{{ value }}">{{ label }}</option>
+        {% endfor %}
+      </select>
     </div>
     <textarea name="description" rows="3" placeholder="Описание"></textarea>
     <span class="ai-tasks-hint">Номер приоритета присвоится автоматически: новый таск встанет первым (№1), остальные сдвинутся вниз.</span>
@@ -113,8 +132,8 @@
     <a href="?kind=closed">Сбросить</a>
   </form>
   {% endif %}
-
   {% include "admin/ai/tasks_table.html" %}
+
 </div>
 
 {# Модалка вне враппера#}

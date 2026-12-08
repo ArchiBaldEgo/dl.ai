@@ -46,7 +46,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from ..constants import BUILTIN_GROUP_DEVELOPER, MOSCOW_TZ
-from ..models import AIDevTask, AIAccessGroup, ExternalDLAccount
+from ..models import AIDevTask, AIAccessGroup, ExternalDLAccount, Direction
 from ..services.education_backfill import schedule_education_backfill
 from ..services.education_directory import education_title_maps, group_display
 from ..services.task_developers import (
@@ -246,6 +246,8 @@ def admin_tasks_view(request):
             # Метка типа нужна только на архивной вкладке (там нет колонок
             # видов), но строится одинаково для всех строк.
             "kind_label": kind_labels.get(task.kind, task.kind),
+            "direction": task.direction,
+            "direction_label": dict(Direction.choices).get(task.direction, ""),
             "priority_no": task.priority_no,
             "title": task.title,
             "description": task.description,
@@ -339,9 +341,19 @@ def admin_tasks_view(request):
     except Exception:  # noqa: BLE001 — дозагрузка не должна ломать доску
         logger.exception("education backfill scheduling failed")
 
+    direction = request.GET.get("direction", "")
+    if direction not in Direction.values:
+        direction = ""
+    if direction:
+        if hasattr(rows, "filter"):
+            rows = rows.filter(direction=direction)
+        else:
+            rows = [r for r in rows if r.get("direction") == direction]
     context = {
         **ai_admin_site.each_context(request),
         "title": "Таски",
+        "directions": Direction.choices,
+        "current_direction": direction,
         "rows": rows,
         "active_kind": kind,
         "tabs": [
@@ -397,11 +409,16 @@ def admin_task_create_view(request):
     kind = (request.POST.get("kind") or AIDevTask.Kind.FRONT).strip()
     if kind not in dict(AIDevTask.Kind.choices):
         return JsonResponse({"ok": False, "message": "Неизвестный тип таска"}, status=400)
-
+    direction = (request.POST.get("direction") or "").strip()
+    if direction and direction not in Direction.values:
+        return JsonResponse(
+            {"ok": False, "message": "Неизвестное направление работы"}, status=400
+        )
     kwargs = {
         "title": title,
         "description": (request.POST.get("description") or "").strip(),
         "estimate": (request.POST.get("estimate") or "").strip(),
+        "direction": direction,
         "kind": kind,
         "created_by": request.user,
     }
@@ -503,7 +520,13 @@ def admin_task_edit_view(request, task_id):
     task.title = title[:200]
     task.description = (payload.get("description") or "").strip()
     task.estimate = (payload.get("estimate") or "").strip()[:100]
-    task.save(update_fields=["title", "description", "estimate"])
+    direction = (payload.get("direction") or "").strip()
+    if direction and direction not in Direction.values:
+        return JsonResponse(
+            {"ok": False, "message": "Неизвестное направление работы"}, status=400
+        )
+    task.direction = direction
+    task.save(update_fields=["title", "description", "estimate", "direction"])
     # Сохранённые значения — клиент обновляет карточку НА МЕСТЕ (без
     # перезагрузки страницы: перезагрузка выбрасывала оператора наверх).
     return JsonResponse({
