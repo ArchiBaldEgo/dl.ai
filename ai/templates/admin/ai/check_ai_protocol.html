@@ -51,7 +51,7 @@
             </div>
           </td>
           {% if suspicious_only %}
-          <td class="check-ai-score--high">{% if check.average_ai != None %}Средний ИИ {{ check.average_ai|floatformat:1 }}% · {% endif %}файлов {{ check.suspicious_count }}</td>
+          <td class="check-ai-score--high">{% if check.average_ai != None %}Средний ИИ {{ check.average_ai|floatformat:1 }}% · {% endif %}файлов {{ check.suspicious_count }}{% if check.confirmed_count %} · совпало с DL.AI: {{ check.confirmed_count }}{% endif %}</td>
           {% else %}
           <td{% if check.processed_count == check.file_count and check.average_ai != None %}
             class="{{ check.average_human|check_ai_score_class }}"
@@ -59,7 +59,7 @@
             {% if check.processed_count == check.file_count and check.average_ai != None %}
               Средний ИИ {{ check.average_ai|floatformat:1 }}% ·
             {% endif %}
-            файлов {{ check.file_count }}
+            файлов {{ check.file_count }}{% if check.confirmed_count %} · <span class="check-ai-score--high">совпало с DL.AI: {{ check.confirmed_count }}</span>{% endif %}
           </td>
           {% endif %}
           {% if check.estimated_average_duration != None %}

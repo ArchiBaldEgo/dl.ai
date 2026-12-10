@@ -3,6 +3,7 @@
 import json
 import re
 from collections import Counter
+from datetime import datetime, timezone as dt_timezone
 from functools import wraps
 from io import BytesIO
 from uuid import uuid4
@@ -14,6 +15,7 @@ from django.db.models import Count, Q
 from django.http import FileResponse, JsonResponse
 from django.http.multipartparser import MultiPartParserError
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
@@ -23,6 +25,12 @@ from .admin.batch_check import MAX_BATCH_MIB, BatchCheckForm, batch_items_from_a
 from .admin.check_ai import CheckAiForm, run_single_check
 from .models import AICheckBatch, AICheckBatchFile
 from .services.check_ai_archive import ArchiveReaderUnavailable, InvalidCheckArchive
+from .services.similar_check import (
+    SIMILAR_CONFIRM_PERCENT,
+    SIMILAR_WINDOW_MINUTES,
+    find_matches,
+    similar_fields,
+)
 
 Status = AICheckBatchFile.Status
 
@@ -43,7 +51,10 @@ def api_index(request):
         "service": "Check AI",
         "authorization": "Authorization: Bearer <DL_CHECK_AI_TOKEN>",
         "commands": [
-            {"method": "POST", "path": reverse("dl_check_ai_single"), "description": "Проверить одно решение"},
+            {"method": "POST", "path": reverse("dl_check_ai_single"),
+             "description": "Проверить одно решение: сначала поиск в журнале DL.AI, затем Pangram"},
+            {"method": "POST", "path": reverse("dl_check_ai_similar"),
+             "description": "Найти похожие сохранённые ответы DL.AI"},
             {"method": "POST", "path": batch, "description": "Отправить архив (RAR, ZIP, 7z) с решениями"},
             {"method": "GET", "path": f"{batch}{{batch_id}}/", "description": "Узнать статус пакета"},
             {"method": "GET", "path": f"{batch}{{batch_id}}/results/?format=json", "description": "Получить результаты пакета в JSON"},
@@ -73,10 +84,12 @@ def _dl_api(view):
     return authorized
 
 
-@_dl_api
-@require_POST
-def single_check(request):
-    files = None
+def _solution_payload(request, require_text=True):
+    """Тело запроса DL: ``(data, files, ошибка)`` для JSON и multipart.
+
+    ``require_text=False`` нужен поиску похожих: вместо текста он может принять
+    ``check_id`` уже сохранённой одиночной проверки, и файл не загружается заново.
+    """
     if request.content_type == "application/json":
         # request.body would apply Django's smaller global memory limit.
         body = request.read(_MAX_SINGLE_JSON_BODY_BYTES + 1)
@@ -85,36 +98,187 @@ def single_check(request):
         try:
             data = json.loads(body)
         except ValueError:
-            return JsonResponse({"error": "Не удалось прочитать JSON."}, status=400)
-        if not isinstance(data, dict) or not isinstance(data.get("text"), str):
-            return JsonResponse({"error": "Передайте текст решения в поле text."}, status=400)
-    elif request.content_type == "multipart/form-data":
+            return None, None, JsonResponse({"error": "Не удалось прочитать JSON."}, status=400)
+        if not isinstance(data, dict) or (require_text and not isinstance(data.get("text"), str)):
+            return None, None, JsonResponse({"error": "Передайте текст решения в поле text."}, status=400)
+        return data, None, None
+    if request.content_type == "multipart/form-data":
         data, files = request.POST, request.FILES
         if files and (list(files) != ["file"] or len(files.getlist("file")) != 1):
-            return JsonResponse({"error": "Передайте только один файл решения."}, status=400)
-    else:
-        return JsonResponse({"error": "Используйте JSON или multipart/form-data."}, status=415)
+            return None, None, JsonResponse({"error": "Передайте только один файл решения."}, status=400)
+        return data, files, None
+    return None, None, JsonResponse({"error": "Используйте JSON или multipart/form-data."}, status=415)
 
+
+def _solution_id(data):
+    """Проверенный ``solution_id`` или готовый ответ с ошибкой."""
     solution_id = data.get("solution_id")
     if type(solution_id) not in (str, int):
-        return JsonResponse({"error": "Укажите solution_id из DL."}, status=400)
+        return None, JsonResponse({"error": "Укажите solution_id из DL."}, status=400)
     solution_id = str(solution_id).strip()
     if not solution_id or len(solution_id) > 100 or not solution_id.isprintable():
-        return JsonResponse({"error": "Некорректный solution_id."}, status=400)
+        return None, JsonResponse({"error": "Некорректный solution_id."}, status=400)
+    return solution_id, None
+
+
+def _form_error(solution_id, form):
+    """Ответ с ошибками формы; превышение размера — 413, как у одиночной проверки."""
+    errors = form.errors.get_json_data()
+    payload = {"solution_id": solution_id, "errors": errors}
+    for error in errors.get("__all__", []):
+        if error["code"] == "input_too_large":
+            return JsonResponse({**payload, "error": error["message"]}, status=413)
+    return JsonResponse(payload, status=400)
+
+
+@_dl_api
+@require_POST
+def single_check(request):
+    data, files, error = _solution_payload(request)
+    if error is not None:
+        return error
+    solution_id, error = _solution_id(data)
+    if error is not None:
+        return error
 
     form = SingleApiCheckForm({"text": data.get("text", ""), "name": f"Решение DL {solution_id}"}, files)
     if not form.is_valid():
-        errors = form.errors.get_json_data()
-        payload = {"solution_id": solution_id, "errors": errors}
-        for error in errors.get("__all__", []):
-            if error["code"] == "input_too_large":
-                return JsonResponse({**payload, "error": error["message"]}, status=413)
-        return JsonResponse(payload, status=400)
+        return _form_error(solution_id, form)
+    text = form.cleaned_data["text"]
+
+    try:
+        context = _similar_context(data)
+    except ValueError as exc:
+        return JsonResponse({"solution_id": solution_id, "error": str(exc)}, status=400)
+    matches = find_matches(text=text, **context) if context else []
+    if matches and matches[0].percent >= SIMILAR_CONFIRM_PERCENT:
+        # Такой же код уже есть в журнале DL.AI: Pangram не тратим.
+        return JsonResponse({
+            "solution_id": solution_id,
+            "similar_confirmed": True,
+            "pangram_skipped": True,
+            **similar_fields(matches),
+        })
 
     check, result, error, status = run_single_check(None, form.cleaned_data)
+    payload = {"solution_id": solution_id, "check_id": check.pk}
+    if context:
+        payload.update(similar_fields(matches))
+        payload["similar_confirmed"] = False
     if error:
-        return JsonResponse({"solution_id": solution_id, "check_id": check.pk, "error": error}, status=status)
-    return JsonResponse({"solution_id": solution_id, "check_id": check.pk, **result})
+        return JsonResponse({**payload, "error": error}, status=status)
+    return JsonResponse({**payload, **result})
+
+
+def _positive_int(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _submitted_at(value):
+    """Время сдачи из DL: epoch (сек/мс) или ISO 8601 с часовым поясом.
+
+    Наивное ISO считается UTC: DL присылает epoch, а если строка без
+    смещения — догадываться о часовом поясе сервера нельзя.
+    """
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool):
+        raise ValueError("Некорректное submitted_at.")
+    if isinstance(value, (int, float)):
+        timestamp = float(value)
+        if timestamp > 1e11:  # миллисекунды
+            timestamp /= 1000.0
+        return datetime.fromtimestamp(timestamp, tz=dt_timezone.utc)
+    text = str(value).strip()
+    if text.isdigit():
+        return _submitted_at(int(text))
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("Некорректное submitted_at.") from exc
+    if timezone.is_naive(parsed):
+        parsed = parsed.replace(tzinfo=dt_timezone.utc)
+    return parsed
+
+
+def _similar_context(data):
+    """Контекст сдачи для поиска похожих ответов; None — нечего искать."""
+    task_node_id = _positive_int(data.get("task_node_id"))
+    user_id = str(data.get("user_id") or "").strip()[:100]
+    submitted_at = _submitted_at(data.get("submitted_at"))
+    window = _positive_int(data.get("window_minutes")) or SIMILAR_WINDOW_MINUTES
+    if task_node_id is None and not user_id and submitted_at is None:
+        return None
+    return {
+        "task_node_id": task_node_id,
+        "user_id": user_id,
+        "submitted_at": submitted_at,
+        "window_minutes": max(1, min(window, 24 * 60)),
+    }
+
+
+def _stored_solution_text(check_id):
+    """Текст уже сохранённой одиночной проверки: повторно файл не загружается."""
+    check = AICheckBatch.objects.filter(pk=check_id, kind=AICheckBatch.Kind.SINGLE).first()
+    if check is None:
+        return None
+    stored = check.files.order_by("pk").values_list("source_text", flat=True).first()
+    if not stored or not stored.strip():
+        return None
+    return stored
+
+
+@_dl_api
+@require_POST
+def similar_check(request):
+    """Похожие сохранённые ответы DL.AI для решения из протокола DL.
+
+    Предпочтительно передать ``check_id`` из ответа одиночной проверки: тогда
+    решение не загружается второй раз. ``text``/файл остаются для ручных запросов.
+    """
+    data, files, error = _solution_payload(request, require_text=False)
+    if error is not None:
+        return error
+    solution_id, error = _solution_id(data)
+    if error is not None:
+        return error
+
+    raw_check_id = data.get("check_id")
+    if raw_check_id not in (None, ""):
+        check_id = _positive_int(raw_check_id)
+        if check_id is None:
+            return JsonResponse({"solution_id": solution_id, "error": "Некорректный check_id."}, status=400)
+        text = _stored_solution_text(check_id)
+        if text is None:
+            return JsonResponse({"solution_id": solution_id, "error": "Проверка не найдена."}, status=404)
+    else:
+        form = SingleApiCheckForm({"text": data.get("text", ""), "name": f"Решение DL {solution_id}"}, files)
+        if not form.is_valid():
+            return _form_error(solution_id, form)
+        text = form.cleaned_data["text"]
+
+    try:
+        context = _similar_context(data)
+    except ValueError as exc:
+        return JsonResponse({"solution_id": solution_id, "error": str(exc)}, status=400)
+    if context is None:
+        return JsonResponse({
+            "solution_id": solution_id,
+            "error": "Укажите task_node_id, user_id или submitted_at.",
+        }, status=400)
+
+    matches = find_matches(text=text, **context)
+    return JsonResponse({
+        "solution_id": solution_id,
+        "checked_at": timezone.now().isoformat(),
+        "window_minutes": context["window_minutes"],
+        "similar_confirmed": bool(matches and matches[0].percent >= SIMILAR_CONFIRM_PERCENT),
+        "matches": [match.as_dict() for match in matches],
+    })
 
 
 def _batch_state(batch):
@@ -225,11 +389,18 @@ def _results_json(batch):
             solution_id = file["relative_path"]
         status = file["status"]
         percent_ai = None
+        confirmed = False
         if status == Status.DONE:
             percent_ai = file["result"].get("ai_percent")
-            if file["result"].get("short_input"):
+            confirmed = bool(file["result"].get("similar_confirmed"))
+            # Подтверждённое совпадение не зависит от длины текста: код совпал с
+            # сохранённым ответом DL.AI, поэтому "мало данных" здесь неверно.
+            if file["result"].get("short_input") and not confirmed:
                 status = "insufficient_data"
-        outcomes.append({"id": solution_id, "status": status, "percent_ai": percent_ai})
+        outcomes.append({
+            "id": solution_id, "status": status, "percent_ai": percent_ai,
+            "similar_confirmed": confirmed,
+        })
     return JsonResponse(outcomes, safe=False)
 
 

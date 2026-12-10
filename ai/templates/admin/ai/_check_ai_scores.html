@@ -1,4 +1,9 @@
 {% load check_ai %}
+{% if result.similar_confirmed %}
+<span class="check-ai-score--high">
+  Совпало с ответом DL.AI {{ result.similar_percent }}%{% if not protocol_view %}{% if result.similar_author %} · {{ result.similar_author }}{% endif %}{% endif %}{% if single %} · 1 файл{% endif %}
+</span>
+{% else %}
 <span class="{% if result.short_input %}check-ai-score--medium{% else %}{{ result.human_percent|check_ai_score_class }}{% endif %}">
   ИИ {{ result.ai_percent }}%{% if not protocol_view %} · с помощью ИИ {{ result.ai_assisted_percent }}% · человек {{ result.human_percent }}%{% endif %}{% if single %} · 1 файл{% endif %}
   {% if result.short_input %}
@@ -6,3 +11,4 @@
     {% else %}<br><small>Мало данных для вывода об авторстве.</small>{% endif %}
   {% endif %}
 </span>
+{% endif %}

@@ -54,6 +54,7 @@ urlpatterns = [
     path('ai/api/pdf/', upload_pdf_view, name='upload_pdf'),
     path('ai/api/check-ai/', check_ai_api.api_index, name='dl_check_ai_index'),
     path('ai/api/check-ai/single/', check_ai_api.single_check, name='dl_check_ai_single'),
+    path('ai/api/check-ai/similar/', check_ai_api.similar_check, name='dl_check_ai_similar'),
     path('ai/api/check-ai/batch/', check_ai_api.submit_batch, name='dl_check_ai_batch'),
     path('ai/api/check-ai/batch/<uuid:batch_id>/', check_ai_api.batch_status, name='dl_check_ai_batch_status'),
     path('ai/api/check-ai/batch/<uuid:batch_id>/results/', check_ai_api.batch_results, name='dl_check_ai_batch_results'),

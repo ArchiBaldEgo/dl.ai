@@ -85,9 +85,13 @@ def _suspicious_files():
     return AICheckBatchFile.objects.alias(
         human_percent=Cast(KeyTextTransform("human_percent", "result"), FloatField()),
     ).filter(
-        Q(result__short_input=False) | Q(result__short_input__isnull=True),
         status=Status.DONE,
-        human_percent__range=(0, 100 - SUSPICIOUS_AI_PERCENT),
+    ).filter(
+        Q(result__similar_confirmed=True)
+        | (
+            (Q(result__short_input=False) | Q(result__short_input__isnull=True))
+            & Q(human_percent__range=(0, 100 - SUSPICIOUS_AI_PERCENT))
+        )
     )
 
 
@@ -247,7 +251,7 @@ def admin_check_ai_batch_view(request):
 def _empty_folder(name="", path=""):
     return {
         "name": name, "path": path, "folders": {}, "files": [], "visible_count": 0,
-        "count": 0, "sum": 0,
+        "count": 0, "sum": 0, "confirmed_count": 0,
         "duration_count": 0, "duration_sum": 0, "duration_estimated": False,
         "tokens_count": 0, "tokens_sum": 0,
     }
@@ -277,6 +281,7 @@ def _result_tree(items, *, suspicious_only=False):
     for item in items:
         folder = root
         visible = not suspicious_only or item.is_suspicious
+        confirmed = item.status == Status.DONE and bool(item.result.get("similar_confirmed"))
         ai_percent = item.result.get("ai_percent") if item.status == Status.DONE else None
         tokens = item.result.get("tokens") if item.status == Status.DONE else None
         item.tokens = tokens
@@ -288,6 +293,7 @@ def _result_tree(items, *, suspicious_only=False):
                 folder["folders"][part] = _empty_folder(part, "/".join(parts[:index + 1]))
             folder = folder["folders"][part]
             folder["visible_count"] += visible
+            folder["confirmed_count"] += confirmed
             if ai_percent is not None:
                 folder["count"] += 1
                 folder["sum"] += ai_percent
@@ -400,6 +406,7 @@ def admin_check_ai_protocol_view(request, suspicious_only=False):
             Cast(KeyTextTransform("human_percent", "files__result"), FloatField()),
             filter=Q(files__status=Status.DONE),
         ),
+        confirmed_count=Count("files", filter=Q(files__result__similar_confirmed=True)),
         total_tokens=Sum(
             Cast(KeyTextTransform("tokens", "files__result"), FloatField()),
             filter=Q(files__status=Status.DONE),
