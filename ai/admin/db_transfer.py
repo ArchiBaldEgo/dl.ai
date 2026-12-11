@@ -63,6 +63,44 @@ _PG_DUMP_MISSING = (
     "docker compose build web (в Dockerfile добавлен postgresql-client)."
 )
 
+#: Подсказки к типовым ошибкам pg_dump: сырой текст psql понятен не всем.
+_CONNECT_HINTS = (
+    (
+        "password authentication failed",
+        "Неверный пароль. Проверьте пароль пользователя ВМ (он не связан с паролем админки).",
+    ),
+    (
+        "timeout expired",
+        "Нет связи с базой ВМ. Нужен VPN или сеть университета, затем повторите.",
+    ),
+    (
+        "could not connect",
+        "Нет связи с базой ВМ. Нужен VPN или сеть университета, затем повторите.",
+    ),
+    (
+        "no route to host",
+        "Нет маршрута до базы ВМ. Нужен VPN или сеть университета.",
+    ),
+    (
+        "connection refused",
+        "Порт закрыт или база не слушает этот адрес. Проверьте хост и порт.",
+    ),
+    (
+        "could not translate host name",
+        "Неверный адрес базы. Проверьте поле «Хост ВМ».",
+    ),
+)
+
+
+def _error_hint(text: str) -> str:
+    """Короткая подсказка к ошибке pg_dump (пустая, если ошибка незнакомая)."""
+    low = (text or "").lower()
+    for needle, hint in _CONNECT_HINTS:
+        if needle in low:
+            return hint
+    return ""
+
+
 _CUSTOM_FORMAT_ERROR = (
     "Файл в формате pg_dump -Fc (binary) — он не подходит. "
     "Нужен plain SQL: pg_dump -h <host> -U <user> -d <db> > backup.sql"
@@ -397,8 +435,9 @@ def _pull_dump(source: dict, target: Path) -> tuple[bool, str]:
         return False, f"pg_dump: {exc}"
     if proc.returncode != 0:
         target.unlink(missing_ok=True)
-        err = proc.stderr.decode("utf-8", "replace").strip()
-        return False, err[:_MAX_ERROR]
+        err = proc.stderr.decode("utf-8", "replace").strip()[:_MAX_ERROR]
+        hint = _error_hint(err)
+        return False, (f"{err}\n\n{hint}" if hint else err)
     if not target.is_file() or target.stat().st_size == 0:
         target.unlink(missing_ok=True)
         return False, "pg_dump вернул пустой файл — база не выгрузилась"
