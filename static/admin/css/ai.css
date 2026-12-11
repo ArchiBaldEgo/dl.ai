@@ -366,12 +366,13 @@ form {
     padding: 8px;
     box-shadow: 0 4px 8px var(--shadow, rgba(0, 0, 0, 0.15)); 
     z-index: 9999;
-    max-width: 25em;
+    width: 20em;
+    min-width: 25em;
     height: fit-content;
     gap: 0.5em;
     margin-top: 4px;
     box-sizing: border-box;
-    translate: -10% 5%;
+    translate: -10% -0.4em;
 }
 
 .model-select-popup-filters {
@@ -413,7 +414,6 @@ form {
     overflow-y: auto;
     width: 80%;
     height: fit-content;
-    max-height: 15em;
     border-radius: 8px;
     background: var(--bg-accordion, #666666);
 }
@@ -427,7 +427,7 @@ form {
     cursor: pointer;
     border-radius: 8px;
     background: transparent;
-    padding: 3%;
+    padding: 1%;
     margin-bottom: 0.25em;
     transition: background 0.2s ease-in-out 0s,
                font-weight 0.2s ease-in-out 0s;

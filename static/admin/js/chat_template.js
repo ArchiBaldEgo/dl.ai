@@ -414,10 +414,6 @@ function updateModelList(filterName, newFilterState) {
     }
 }
 
-document.getElementById("model-select-filter-text").addEventListener("change", function(event) {
-    updateModelList("text", event.target.checked);
-});
-
 document.getElementById("model-select-filter-vision").addEventListener("change", function(event) {
     updateModelList("vision", event.target.checked);
 });
