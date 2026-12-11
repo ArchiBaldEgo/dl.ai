@@ -125,6 +125,7 @@ _CLIENT_STRINGS = {
             "Вставьте сюда ваш код решения задачи, для красивого форматирования "
             "оберните код в ```(буква Ё на клавиатуре)"
         ),
+        "models": "Модели",
         "adminPanel": "Админ-Панель",
         "myModels": "Мои AI-модели",
         "chat": "Чат с DLAI",
@@ -179,6 +180,7 @@ _CLIENT_STRINGS = {
             "Paste your solution code here, for nice formatting wrap the code "
             "in ``` (the 'Ё' key on the keyboard)"
         ),
+        "models": "Models",
         "adminPanel": "Admin Panel",
         "myModels": "My AI models",
         "chat": "Chat with DLAI",
@@ -233,6 +235,7 @@ _CLIENT_STRINGS = {
             "Collez ici votre code de la solution, pour un bon formatage, "
             "encadrez le code dans ``` (touche 'Ё' du clavier)"
         ),
+        "model": "Modèles",
         "adminPanel": "Panneau Admin",
         "myModels": "Mes modèles IA",
         "chat": "Chat avec DLAI",

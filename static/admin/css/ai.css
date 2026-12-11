@@ -357,6 +357,112 @@ form {
 }
 
 /* --- СТИЛИ ДЛЯ ВЫПАДАЮЩЕГО МЕНЮ --- */
+.model-select-popup {
+    display: none;
+    position: absolute;
+    background-color: var(--bg-surface, #ffffff); 
+    border: 1px solid var(--border, #ccc); 
+    border-radius: 5px;
+    padding: 8px;
+    box-shadow: 0 4px 8px var(--shadow, rgba(0, 0, 0, 0.15)); 
+    z-index: 9999;
+    max-width: 25em;
+    height: fit-content;
+    gap: 0.5em;
+    margin-top: 4px;
+    box-sizing: border-box;
+    translate: -10% 5%;
+}
+
+.model-select-popup-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1em;
+    background: var(--bg-accordion, #666666);
+    border-radius: 8px;
+    height: fit-content;
+}
+
+.model-select-filter-input:checked + .model-select-filter-label {
+    background: var(--border, #cccccc);
+}
+
+.model-select-filter-label:hover {
+    background: var(--border, #cccccc);
+}
+
+.model-select-filter-label {
+    color: var(--text-primary, #333);
+    font-size: 18px;
+    font-weight: bold;
+    background: transparent;
+    border-radius: 8px;
+    display: inline-block;
+    text-align: center;
+    cursor: pointer;
+    padding: 0.5em;
+    transition: background 0.2s ease-in-out 0s;
+    margin-bottom: 0.25em;
+}
+
+.model-select-filter-label:last-child {
+    margin-bottom: 0;
+}
+
+.model-select-popup-models {
+    overflow-y: auto;
+    width: 80%;
+    height: fit-content;
+    max-height: 15em;
+    border-radius: 8px;
+    background: var(--bg-accordion, #666666);
+}
+
+.model-select-popup-models-item:last-child {
+    margin-bottom: 0;
+}
+
+.model-select-popup-models-item {
+    display: block;
+    cursor: pointer;
+    border-radius: 8px;
+    background: transparent;
+    padding: 3%;
+    margin-bottom: 0.25em;
+    transition: background 0.2s ease-in-out 0s,
+               font-weight 0.2s ease-in-out 0s;
+}
+
+.model-select-popup-models-item:hover {
+    background: var(--border, #cccccc);
+}
+
+.model-select-popup-models-item input[type="radio"] {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.model-select-popup-models-item span {
+    background: transparent;
+    color: var(--text-primary, #333);
+    transition: background 0.2s ease-in-out 0s,
+               font-weight 0.2s ease-in-out 0s;
+}
+
+.model-select-popup-models-item:has(input[type="radio"]:checked) {
+    background: #007Bff;
+    font-weight: 500;
+}
+
+.model-select-popup-models-item:has(input[type="radio"]:checked) span {
+    color: white;
+}
+
+.model-select-popup-models-item input[type="radio"]:focus-visible + span {
+    outline: 2px solid #ccc;
+}
+
 .voice-menu-wrapper {
     position: relative;
     flex: 0 0 auto;
