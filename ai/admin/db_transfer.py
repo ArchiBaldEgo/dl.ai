@@ -53,6 +53,17 @@ _MAX_ERROR = 4000
 #: Сколько SQL копить перед отправкой в базу (порция обычных запросов).
 _CHUNK_LIMIT = 1_000_000
 
+#: Пошаговая подсказка к ошибкам «файла нет / файл пустой»: показывается
+#: прямо в логе шагов, чтобы не искать инструкцию в другом месте.
+_HOWTO = (
+    "Что делать:\n"
+    "1. На ВМ сделайте дамп: pg_dump -h 10.1.2.201 -U vlad -d dl_ai > backup.sql\n"
+    "2. Скопируйте файл backup.sql в папку db_import проекта на ПК "
+    "(в контейнере это /app/db_import).\n"
+    "3. Обновите страницу (F5): имя файла появится в списке «Файлы в папке».\n"
+    "4. Нажмите на имя файла — поле заполнится само, затем «Установить БД»."
+)
+
 _CUSTOM_FORMAT_ERROR = (
     "Файл в формате pg_dump -Fc (binary) — он не подходит. "
     "Нужен plain SQL: pg_dump -h <host> -U <user> -d <db> > backup.sql"
@@ -259,7 +270,8 @@ def _check_size(path: Path) -> tuple[Path | None, str]:
     if size == 0:
         return None, (
             f"Файл {path.name} пустой (0 байт) — в нём нет дампа. "
-            "Положите в папку настоящий дамп."
+            "Пустой файл создаёт редактор или проводник, а не pg_dump.\n\n"
+            f"{_HOWTO}"
         )
     return path, ""
 
@@ -307,8 +319,14 @@ def _resolve_path(folder: Path, raw: str) -> tuple[Path | None, str]:
         return _check_size(fallback.resolve())
 
     if candidate.is_file():
-        return None, f"Файл должен лежать в общей папке {root}. " + _folder_hint(folder)
-    return None, f"Файл не найден: {name} в {root}. " + _folder_hint(folder)
+        return None, (
+            f"Файл должен лежать в общей папке {root}. " + _folder_hint(folder)
+            + f"\n\n{_HOWTO}"
+        )
+    return None, (
+        f"Файл не найден: {name} в {root}. " + _folder_hint(folder)
+        + f"\n\n{_HOWTO}"
+    )
 
 
 def _folder_hint(folder: Path) -> str:
