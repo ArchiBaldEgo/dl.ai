@@ -57,7 +57,7 @@
 
   {% if files %}
     <h2>Файлы в папке</h2>
-    <table style="width: 100%; border-collapse: collapse;">
+    <table id="db-transfer-files" style="width: 100%; border-collapse: collapse;">
       <thead>
         <tr>
           <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd;">Файл</th>
@@ -78,6 +78,7 @@
   {% endif %}
 
   {% if result %}
+    <div id="db-transfer-result">
     <h2>Результат</h2>
     {% if result.ok %}
       <p class="success">База установлена.</p>
@@ -92,6 +93,7 @@
         </li>
       {% endfor %}
     </ol>
+    </div>
   {% endif %}
 </div>
 {% endblock %}
