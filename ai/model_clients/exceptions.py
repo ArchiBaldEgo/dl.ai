@@ -151,8 +151,6 @@ def map_http_error(status: int, provider: str) -> Optional[str]:
             return "OpenRouter API ключ недействителен. Проверьте OPENROUTER_API_KEY."
         if provider == "groq":
             return "Groq API ключ недействителен. Проверьте GROQ_TOKEN."
-        if provider == "freepay":
-            return "FreePay API ключ недействителен. Проверьте FREEPAY_API_KEY."
 
     if status == 413:
         # Общее сообщение для OpenRouter/Groq; web-пулы не используют 413
@@ -167,8 +165,6 @@ def map_http_error(status: int, provider: str) -> Optional[str]:
             return "Превышен лимит запросов OpenRouter (free tier). Попробуйте позже."
         if provider == "groq":
             return "Превышен лимит запросов Groq. Попробуйте позже."
-        if provider == "freepay":
-            return "Превышен лимит запросов FreePay. Попробуйте позже."
         if provider == "ollama":
             return ("Ollama Cloud перегружен: слишком много одновременных запросов "
                     "на тарифе. Попробуйте ещё раз через пару минут.")
@@ -181,8 +177,6 @@ def map_http_error(status: int, provider: str) -> Optional[str]:
         return f"Ошибка OpenRouter API (код {status})."
     if provider == "groq":
         return f"Ошибка Groq API (код {status})."
-    if provider == "freepay":
-        return f"Ошибка FreePay API (код {status})."
     if provider == "web_deepseek":
         return f"Ошибка сервиса Web DeepSeek (код {status})."
     if provider == "web_kimi":

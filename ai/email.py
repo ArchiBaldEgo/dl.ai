@@ -41,6 +41,13 @@ def send_email_message(auth_email: str, auth_email_password: str,
             recipients.extend(a for a in addr if isinstance(a, str) and a)
         elif isinstance(addr, str) and addr:
             recipients.append(addr)
+    # Битые адреса (пустая строка уже отсеяна, но «слово без @» пройдёт дальше)
+    # тоже не отправляем: Exchange отвергает их целиком, и письмо не доходит
+    # ни одному получателю.
+    valid = [a for a in recipients if "@" in a and not a.startswith("@") and not a.endswith("@")]
+    if len(valid) != len(recipients):
+        logger.warning(f"---[email] отброшены некорректные адреса: {[a for a in recipients if a not in valid]}")
+    recipients = valid
     if not recipients:
         logger.warning("---> Email skipped: empty recipient list")
         return
@@ -81,7 +88,11 @@ def get_email_of_user(user) -> str:
     Словарь: user -> email: str
     """
     from ai.services.user_directory import display_name_for_user
-    name = display_name_for_user(user)
+    # user может быть строкой («Фамилия Имя») или объектом пользователя.
+    name = user if isinstance(user, str) else display_name_for_user(user)
+    name = (name or "").strip()
+    if not name:
+        return ""
     email = UserToEmailDictionary.objects.filter(user=name).values_list("email", flat=True).first() or ""
 
     return email
