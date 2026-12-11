@@ -17,7 +17,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
             <option language="French"{% if saved_lang == 'French' %} selected{% endif %}>Français</option>
         </select>
 	<div>
-            <button type="button" id="model-select-button">Models</button>
+            <button type="button" id="model-select-button">{{ t.models }}</button>
             <div id="model-select-popup" class="model-select-popup">
                 <div id="model-select-popup-models" class="model-select-popup-models" role="radiogroup">
                     {% if available_models or user_models_options or shared_user_models or public_user_models %}

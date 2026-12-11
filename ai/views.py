@@ -454,13 +454,6 @@ def _render_ai_page(request, template_name, extra_context=None,
         response["Cache-Control"] = "no-store"
         return response
     available_models = get_available_model_options()
-    available_models.append({"key": "key0", "title": "model0 T", "capabilities": {"text": True, "vision": False, "thinking": False}})
-    available_models.append({"key": "key1", "title": "model1 TV", "capabilities": {"text": True, "vision": True, "thinking": False}})
-    available_models.append({"key": "key2", "title": "model2 TT", "capabilities": {"text": True, "vision": False, "thinking": True}})
-    available_models.append({"key": "key3", "title": "model33333333333333333333333333333333333333 TVT", "capabilities": {"text": True, "vision": True, "thinking": True}})
-    available_models.append({"key": "key4", "title": "model4 TV", "capabilities": {"text": True, "vision": True, "thinking": False}})
-    available_models.append({"key": "key5", "title": "model5 TT", "capabilities": {"text": True, "vision": False, "thinking": True}})
-    available_models.append({"key": "key6", "title": "model6 TVT", "capabilities": {"text": True, "vision": True, "thinking": True}})
     # Self-heal: an empty list means the current 04:00 MSK window was scanned
     # while the upstream key/balance was broken and every model got marked
     # down. Fixing the key does not auto re-check (the scheduler only runs at

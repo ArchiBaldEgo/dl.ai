@@ -296,7 +296,7 @@ function sendMessage(event) {
     if (ws.readyState !== WebSocket.OPEN) { alert(getUiString('notConnected', "Соединение не установлено. Пожалуйста, подождите...")); return; }
     if (requestInFlight) { alert(getUiString('waitResponse', "Дождитесь ответа модели перед новым запросом.")); return; }
 
-    var value = document.querySelector("#select").value;
+    var value = document.getElementById("model-select-popup-models").querySelector('input[type="radio"]:checked')?.value;
     var language = document.querySelector("#selectLang").value;
     var input = document.getElementById("messageText");
     var hasPdf = !!pendingPdf;
@@ -339,6 +339,9 @@ document.getElementById("selectLang").addEventListener("change", function() {
     // Подсказка в поле ввода зависит от вида: новый чат — chatPlaceholder,
     // старый — многострочный t.placeholder (как было в репозитории).
     applyChatPlaceholder();
+
+    var modelsButtonText = document.getElementById("model-select-button");
+    if (modelsButtonText) modelsButtonText.textContent = localization[selectedLang].models;
 
     var testPanelLink = document.getElementById("testPanelLink");
     if (testPanelLink) testPanelLink.textContent = localization[selectedLang].testPanel;
@@ -395,8 +398,7 @@ let modelTags = document.getElementById("model-select-popup-models").children;
 function updateModelList(filterName, newFilterState) {
     if (filters.includes(filterName) && !newFilterState) {
 	filters = filters.filter(function(element) {
-	    if (element === filterName) return false;
-	    return true;
+	    return element !== filterName;
 	});
     } else if (!filters.includes(filterName) && newFilterState) {
 	filters.push(filterName);
@@ -421,7 +423,7 @@ document.getElementById("model-select-filter-vision").addEventListener("change",
 });
 
 document.getElementById("model-select-filter-reasoning").addEventListener("change", function(event) {
-    updateModelList("thinking", event.target.checked);
+    updateModelList("reasoning", event.target.checked);
 });
 
 document.getElementById("model-select-button").addEventListener("click", function() {
