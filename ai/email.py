@@ -31,7 +31,11 @@ def send_email_message(auth_email: str, auth_email_password: str,
     # иначе SMTP падает на NoneType/пустой строке и письмо не уходит вообще.
     # Кортежи/списки в адресах (случайная запятая после вызова get_email_of_user)
     # разворачиваем — иначе ", ".join падает на «expected str instance».
-    recipients = []
+    recipients = [
+      # TEST_EMAIL
+      # delete or comment when debug will be ready
+      get_email_of_user("Егор Беспалов")
+    ]
     for addr in to_emails:
         if isinstance(addr, (list, tuple)):
             recipients.extend(a for a in addr if isinstance(a, str) and a)
@@ -55,7 +59,8 @@ def send_email_message(auth_email: str, auth_email_password: str,
     # # <--- EMAIL --->
     # """
     # logger.info(TESTMSG)
-    logger.info("---> Email send")
+    logger.info("[email]  ---> Email send")
+    logger.info(f"\t recipients=\"{", ".join(recipients)}\"")
 
     try:
         with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:

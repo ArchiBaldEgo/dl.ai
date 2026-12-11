@@ -13,8 +13,6 @@ from ai.debug import not_debug_only
 
 logger = logging.getLogger(__name__)
 
-# Email разработчика для тестирования
-TEST_EMAIL = os.getenv("TEST_EMAIL")
 
 def _dolinsky_email() -> str:
   """Email Долинского из справочника.
@@ -27,6 +25,8 @@ def _dolinsky_email() -> str:
 
 @not_debug_only
 def send_update_log_email(log: UpdateLog) -> None:
+  logging.info("[emails]  send_update_log_email")
+  
   from ai.services.user_directory import display_name_for_user
   # Показываем только ключевые.
   if log.hidden:
@@ -41,9 +41,9 @@ def send_update_log_email(log: UpdateLog) -> None:
   """
   
   # В ПРОДУ ПОПРАВИТЬ
+  
   send_email_message_dl(
     [
-      TEST_EMAIL,
       _dolinsky_email(),
     ],
     title,
@@ -80,6 +80,8 @@ def send_tasks_notifications() -> None:
   from itertools import groupby
   from operator import attrgetter
   from django.db.models import Prefetch
+  
+  logging.info("[emails]  send_tasks_notifications")
 
   # Получаем таски которые сейчас открыты
   tasks_taken = (
@@ -110,7 +112,6 @@ def send_tasks_notifications() -> None:
 
         send_email_message_dl(
           [
-            TEST_EMAIL,
             developer_email
           ],
           "Напоминание о заданиях",
@@ -136,7 +137,6 @@ def send_task_assign_notification(task, assigned_to, assigned_by) -> None:
 
   send_email_message_dl(
     [
-      TEST_EMAIL,
       email,
     ],
     email_subject,
