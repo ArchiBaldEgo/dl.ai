@@ -13,6 +13,7 @@
          СИНХРОННО, до отрисовки первого кадра (внешний файл с defer — после
          неё, и тема мигнёт). Сам он — 12 строк, ради него отдельный файл
          не заводим. -->
+    {{ available_models|json_script:"available-models-data" }}
     <script>
     (function () {
         try {

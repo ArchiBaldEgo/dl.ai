@@ -388,6 +388,51 @@ document.getElementById("selectLang").addEventListener("change", function() {
     updateChatCopy();
 });
 
+let availableModels = JSON.parse(document.getElementById("available-models-data").textContent);
+let filters = [];
+let modelTags = document.getElementById("model-select-popup-models").children;
+
+function updateModelList(filterName, newFilterState) {
+    if (filters.includes(filterName) && !newFilterState) {
+	filters = filters.filter(function(element) {
+	    if (element === filterName) return false;
+	    return true;
+	});
+    } else if (!filters.includes(filterName) && newFilterState) {
+	filters.push(filterName);
+    }
+
+    for (let i = 0; i < modelTags.length; i++) {
+	let passes = true;
+	for (filter of filters) {
+	    if (availableModels[i].capabilities[filter] !== true) passes = false;
+	}
+
+	modelTags[i].style.display = passes ? "flex" : "none";
+    }
+}
+
+document.getElementById("model-select-filter-text").addEventListener("change", function(event) {
+    updateModelList("text", event.target.checked);
+});
+
+document.getElementById("model-select-filter-vision").addEventListener("change", function(event) {
+    updateModelList("vision", event.target.checked);
+});
+
+document.getElementById("model-select-filter-reasoning").addEventListener("change", function(event) {
+    updateModelList("thinking", event.target.checked);
+});
+
+document.getElementById("model-select-button").addEventListener("click", function() {
+    let popup = document.getElementById("model-select-popup");
+    if (popup.style.display === "flex") {
+	popup.style.display = "none";
+    } else {
+	popup.style.display = "flex";
+    }
+});
+
 // === window.onload — инициализация страницы чата ===
 window.onload = function() {
     var messageText = document.getElementById('messageText');
