@@ -10,11 +10,36 @@ from django.utils import timezone
 from ..check_ai_results import BATCH_CHECK_TIMEOUT_SECONDS
 from ..models import AICheckBatchFile
 from .pangram_client import PangramError, check_text
+from .similar_check import SIMILAR_CONFIRM_PERCENT, batch_user_id, find_matches, similar_fields
 
 logger = logging.getLogger(__name__)
 Status = AICheckBatchFile.Status
 _QUEUE_LOCK_ID = 867_085_001
 _local_lock = threading.Lock()
+
+
+def _confirmed_similar(item):
+    """Готовый результат, если такой код уже есть в журнале DL.AI, иначе None.
+
+    В архиве нет времени сдачи, поэтому сверка идёт по ``uid`` из имени файла и
+    последним 30 дням журнала. Подтверждённое совпадение избавляет от Pangram.
+    """
+    user_id = batch_user_id(item.relative_path)
+    if not user_id:
+        return None
+    try:
+        matches = find_matches(text=item.source_text, user_id=user_id)
+    except Exception:
+        logger.exception("Не удалось найти похожие ответы DL.AI для файла %s", item.pk)
+        return None
+    if not matches or matches[0].percent < SIMILAR_CONFIRM_PERCENT:
+        return None
+    return {
+        "short_input": item.result.get("short_input", False),
+        "similar_confirmed": True,
+        "pangram_skipped": True,
+        **similar_fields(matches),
+    }
 
 
 def _process_file():
@@ -32,7 +57,11 @@ def _process_file():
     item.save(update_fields=["status"])
     started = monotonic()
     try:
-        item.result.update(check_text(item.source_text, wait_seconds=BATCH_CHECK_TIMEOUT_SECONDS))
+        similar = _confirmed_similar(item)
+        if similar is not None:
+            item.result = similar
+        else:
+            item.result.update(check_text(item.source_text, wait_seconds=BATCH_CHECK_TIMEOUT_SECONDS))
         item.status = Status.DONE
     except PangramError as exc:
         item.status, item.error = Status.ERROR, str(exc)

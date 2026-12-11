@@ -10,6 +10,7 @@
       {% else %}
         средний ИИ —
       {% endif %}
+      {% if child.confirmed_count %} · <span class="check-ai-score--high">совпало с DL.AI: {{ child.confirmed_count }}</span>{% endif %}
       · {% if child.duration_average != None %}
         <span{% if child.duration_estimated %} title="Включает оценки по отметкам завершения"{% endif %}>
           среднее время {% if child.duration_estimated %}≈ {% endif %}{{ child.duration_average|check_ai_duration }}
