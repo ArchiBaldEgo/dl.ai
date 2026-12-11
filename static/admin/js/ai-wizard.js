@@ -622,10 +622,16 @@
             var parts_ = cookies[i].trim().split("=");
             var name = parts_[0].toLowerCase();
             if (name === "csrftoken" || name.slice(-"csrftoken".length) === "csrftoken") {
-                return parts_[1];
+                return parts_.slice(1).join("=");
             }
         }
-        return "";
+        // CSRF_COOKIE_HTTPONLY=True (настройка по умолчанию в проекте): куку
+        // JS не видит, токен получался пустым и отметка падала с 403. Берем
+        // токен из формы — {% csrf_token %} есть на каждой странице админки.
+        var input = document.querySelector('input[name="csrfmiddlewaretoken"]');
+        if (input && input.value) return input.value;
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        return meta ? (meta.getAttribute("content") || "") : "";
     }
 
     // === Слои тура ===
