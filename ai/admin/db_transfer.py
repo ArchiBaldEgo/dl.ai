@@ -250,25 +250,59 @@ def _restore_file(params: dict, database: str, source: Path) -> tuple[bool, str]
         conn.close()
 
 
+def _clipboard_names(folder: Path) -> str:
+    """Подсказка в ошибке: какие дампы уже лежат в папке импорта."""
+    names = [item["name"] for item in _list_files(folder)[:3]]
+    if not names:
+        return "В папке пока нет файлов .sql или .sql.gz — положите туда дамп."
+    return "Сейчас в папке: " + ", ".join(names) + "."
+
+
 def _resolve_path(folder: Path, raw: str) -> tuple[Path | None, str]:
-    """Проверить путь: файл .sql/.sql.gz строго внутри папки импорта."""
+    """Проверить путь: файл .sql/.sql.gz строго внутри папки импорта.
+
+    В поле часто вставляют полный путь Windows или саму папку. Поэтому путь
+    нормализуется (кавычки, обратные слэши), а если файла по такому пути нет —
+    берётся имя файла и ищется в папке импорта: она одна и та же на ПК и в
+    контейнере.
+    """
+    raw = (raw or "").strip().strip('"').strip("'").strip()
     if not raw:
-        return None, "Укажите путь к дампу, например db_import/backup.sql"
-    candidate = Path(raw)
-    if not candidate.is_absolute():
-        candidate = folder / raw
+        return None, "Укажите имя файла дампа, например backup.sql. " + _clipboard_names(folder)
+    normalized = raw.replace("\\", "/")
     try:
-        candidate = candidate.resolve()
         root = folder.resolve()
     except OSError as exc:
+        return None, f"Не удалось разобрать путь к папке импорта: {exc}"
+
+    name = Path(normalized).name
+    direct = Path(normalized)
+    try:
+        candidate = direct.resolve() if direct.is_absolute() else (root / normalized).resolve()
+    except OSError as exc:
         return None, f"Не удалось разобрать путь: {exc}"
-    if candidate != root and root not in candidate.parents:
-        return None, f"Файл должен лежать в общей папке {root}"
-    if not candidate.is_file():
-        return None, f"Файл не найден: {candidate}"
-    if candidate.suffix not in {".sql", ".gz"}:
+
+    if candidate == root or candidate.is_dir() or name == root.name:
+        return None, (
+            f"Это папка, а не файл. Впишите имя файла внутри {root}, например "
+            "backup.sql. " + _clipboard_names(folder)
+        )
+
+    if Path(name).suffix not in {".sql", ".gz"}:
         return None, "Нужен файл дампа .sql или .sql.gz"
-    return candidate, ""
+
+    if candidate.is_file() and root in candidate.parents:
+        return candidate, ""
+
+    # Путь с ПК (C:\... или db_import\...) в контейнере не существует —
+    # берём из него имя файла и ищем его в папке импорта.
+    fallback = root / name
+    if name and fallback.is_file():
+        return fallback.resolve(), ""
+
+    if candidate.is_file():
+        return None, f"Файл должен лежать в общей папке {root}. " + _clipboard_names(folder)
+    return None, f"Файл не найден: {name} в {root}. " + _clipboard_names(folder)
 
 
 def _human_size(size: int) -> str:

@@ -34,9 +34,10 @@
       <div class="form-row">
         <label for="id_path" class="required">Путь к дампу:</label>
         <input type="text" id="id_path" name="path" value="{{ path_value }}"
-               placeholder="db_import/backup.sql" size="60">
+               placeholder="backup.sql" size="60">
         <p class="help">
-          Имя файла внутри {{ folder }} или полный путь внутри этой папки.
+          Впишите только имя файла: <code>backup.sql</code>. Полный путь вставлять
+          не нужно — файл должен лежать в <code>{{ folder }}</code>.
           Подходят файлы <code>.sql</code> и <code>.sql.gz</code>.
         </p>
       </div>
