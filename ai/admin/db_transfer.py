@@ -268,6 +268,20 @@ def _clipboard_names(folder: Path) -> str:
     return "Сейчас в папке: " + ", ".join(names) + "."
 
 
+def _check_size(path: Path) -> tuple[Path | None, str]:
+    """Пустой файл — это не дамп: говорим об этом сразу, до заливки."""
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        return None, f"Не удалось прочитать файл: {exc}"
+    if size == 0:
+        return None, (
+            f"Файл {path.name} пустой (0 байт) — в нём нет дампа. "
+            "Положите настоящий дамп или используйте блок «Забрать с ВМ и установить»."
+        )
+    return path, ""
+
+
 def _resolve_path(folder: Path, raw: str) -> tuple[Path | None, str]:
     """Проверить путь: файл .sql/.sql.gz строго внутри папки импорта.
 
@@ -302,13 +316,13 @@ def _resolve_path(folder: Path, raw: str) -> tuple[Path | None, str]:
         return None, "Нужен файл дампа .sql или .sql.gz"
 
     if candidate.is_file() and root in candidate.parents:
-        return candidate, ""
+        return _check_size(candidate)
 
     # Путь с ПК (C:\... или db_import\...) в контейнере не существует —
     # берём из него имя файла и ищем его в папке импорта.
     fallback = root / name
     if name and fallback.is_file():
-        return fallback.resolve(), ""
+        return _check_size(fallback.resolve())
 
     if candidate.is_file():
         return None, f"Файл должен лежать в общей папке {root}. " + _clipboard_names(folder)
