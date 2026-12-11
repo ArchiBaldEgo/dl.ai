@@ -15,92 +15,27 @@
   {% include "admin/ai/_ai_back_nav.html" %}
 
   <p>
-    Кнопка устанавливает локальную базу из дампа. Дамп положите в общую папку
-    <code>{{ folder }}</code> — она примонтирована в контейнер, поэтому путь
-    одинаковый и на ПК, и внутри приложения.
-  </p>
-  <p>
-    Рабочая база: <b>{{ db_name }}</b> на <code>{{ db_host }}</code>.
-    Текущая база не удаляется: она сохраняется как <code>{{ db_name }}_old_&lt;дата&gt;</code>.
-  </p>
-  <p class="help">
-    Подходит дамп plain SQL: <code>pg_dump -h &lt;host&gt; -U &lt;user&gt; -d &lt;db&gt; &gt; backup.sql</code>
-    (можно <code>.sql.gz</code>). Дамп в бинарном формате <code>pg_dump -Fc</code> не подходит.
+    Положите дамп в папку <code>{{ folder }}</code> и нажмите «Установить БД».
+    Рабочая база <b>{{ db_name }}</b> заменится, старая останется как
+    <code>{{ db_name }}_old_&lt;дата&gt;</code>.
   </p>
 
-  <h2>Забрать с ВМ и установить</h2>
-  <p class="help">
-    Кнопка сама снимет дамп с базы ВМ и сразу поставит его сюда — файл
-    останется в <code>{{ folder }}</code>. Заполните доступ к базе ВМ.
-  </p>
-  {% if not pg_dump_found %}
-    <p class="errornote">
-      В образе нет <code>pg_dump</code>. Пересоберите образ:
-      <code>docker compose build web</code>.
-    </p>
-  {% endif %}
-
-  <form method="post" action="{% url 'ai_db_transfer' %}" id="db-transfer-pull">
-    {% csrf_token %}
-    <input type="hidden" name="action" value="pull">
-    <fieldset class="module aligned">
-      <div class="form-row">
-        <label for="id_src_host" class="required">Хост ВМ:</label>
-        <input type="text" id="id_src_host" name="src_host" value="{{ src.host }}"
-               placeholder="10.1.2.201" size="30">
-      </div>
-      <div class="form-row">
-        <label for="id_src_port">Порт:</label>
-        <input type="text" id="id_src_port" name="src_port" value="{{ src.port }}" size="8">
-      </div>
-      <div class="form-row">
-        <label for="id_src_user" class="required">Пользователь:</label>
-        <input type="text" id="id_src_user" name="src_user" value="{{ src.user }}"
-               placeholder="vlad" size="30" autocomplete="off">
-      </div>
-      <div class="form-row">
-        <label for="id_src_password">Пароль:</label>
-        <input type="password" id="id_src_password" name="src_password" value=""
-               size="30" autocomplete="new-password">
-        <p class="help">Пароль нужен только на время запроса — на странице не сохраняется.</p>
-      </div>
-      <div class="form-row">
-        <label for="id_src_name" class="required">База:</label>
-        <input type="text" id="id_src_name" name="src_name" value="{{ src.name }}"
-               placeholder="dl_ai" size="30" autocomplete="off">
-      </div>
-      <div class="form-row">
-        <label for="id_delete_old_pull">Удалить старую базу:</label>
-        <input type="checkbox" id="id_delete_old_pull" name="delete_old_pull" value="1">
-      </div>
-    </fieldset>
-
-    <div class="submit-row">
-      <input type="submit" value="Забрать с ВМ и установить" class="default">
-    </div>
-  </form>
-
-  <h2>Установить из файла</h2>
   <form method="post" action="{% url 'ai_db_transfer' %}">
     {% csrf_token %}
-    <input type="hidden" name="action" value="restore">
     <fieldset class="module aligned">
       <div class="form-row">
-        <label for="id_path" class="required">Путь к дампу:</label>
+        <label for="id_path" class="required">Файл дампа:</label>
         <input type="text" id="id_path" name="path" value="{{ path_value }}"
                placeholder="backup.sql" size="60">
         <p class="help">
-          Впишите только имя файла: <code>backup.sql</code>. Полный путь вставлять
-          не нужно — файл должен лежать в <code>{{ folder }}</code>.
-          Подходят файлы <code>.sql</code> и <code>.sql.gz</code>.
+          Только имя файла: <code>backup.sql</code>. Подходят <code>.sql</code>
+          и <code>.sql.gz</code>.
         </p>
       </div>
       <div class="form-row">
         <label for="id_delete_old">Удалить старую базу:</label>
         <input type="checkbox" id="id_delete_old" name="delete_old" value="1"
                {% if delete_old %}checked{% endif %}>
-        <p class="help">Если выключено, старая база остаётся под именем
-          <code>{{ db_name }}_old_&lt;дата&gt;</code>.</p>
       </div>
     </fieldset>
 
@@ -133,20 +68,20 @@
 
   {% if result %}
     <div id="db-transfer-result">
-    <h2>Результат</h2>
-    {% if result.ok %}
-      <p class="success">База установлена.</p>
-    {% else %}
-      <p class="errornote">База не установлена. Рабочая база не изменилась или откачена — см. шаги ниже.</p>
-    {% endif %}
-    <ol>
-      {% for step in result.steps %}
-        <li>
-          <b>{{ step.step }}</b> — {% if step.ok %}ок{% else %}<span style="color: #ba2121;">ошибка</span>{% endif %}
-          {% if step.output %}<pre style="white-space: pre-wrap; margin: 4px 0 12px;">{{ step.output }}</pre>{% endif %}
-        </li>
-      {% endfor %}
-    </ol>
+      <h2>Результат</h2>
+      {% if result.ok %}
+        <p class="success">База установлена.</p>
+      {% else %}
+        <p class="errornote">База не установлена. Рабочая база не изменилась или откачена — см. шаги ниже.</p>
+      {% endif %}
+      <ol>
+        {% for step in result.steps %}
+          <li>
+            <b>{{ step.step }}</b> — {% if step.ok %}ок{% else %}<span style="color: #ba2121;">ошибка</span>{% endif %}
+            {% if step.output %}<pre style="white-space: pre-wrap; margin: 4px 0 12px;">{{ step.output }}</pre>{% endif %}
+          </li>
+        {% endfor %}
+      </ol>
     </div>
   {% endif %}
 </div>

@@ -1,4 +1,4 @@
-"""Страница «Перенос БД» — установка/обновление локальной базы из дампа.
+"""Страница «Перенос БД» — установка локальной базы из дампа.
 
 Кнопка повторяет шаги из документа «Обмен БД между машинами» («SWAP - DB»),
 но без ручных docker-команд:
@@ -30,8 +30,6 @@ import gzip
 import io
 import os
 import re
-import shutil
-import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -54,57 +52,6 @@ _MAX_ERROR = 4000
 
 #: Сколько SQL копить перед отправкой в базу (порция обычных запросов).
 _CHUNK_LIMIT = 1_000_000
-
-#: Имя файла дампа, который кнопка «Забрать с ВМ» кладёт в папку обмена.
-_PULL_NAME_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,120}$")
-
-_PG_DUMP_MISSING = (
-    "pg_dump не найден в контейнере. Пересоберите образ: "
-    "docker compose build web (в Dockerfile добавлен postgresql-client)."
-)
-
-#: Подсказки к типовым ошибкам pg_dump: сырой текст psql понятен не всем.
-_CONNECT_HINTS = (
-    (
-        "password authentication failed",
-        "Неверный пароль. Проверьте пароль пользователя ВМ (он не связан с паролем админки).",
-    ),
-    (
-        "timeout expired",
-        "Нет связи с базой ВМ. Нужен VPN или сеть университета, затем повторите.",
-    ),
-    (
-        "could not connect",
-        "Нет связи с базой ВМ. Нужен VPN или сеть университета, затем повторите.",
-    ),
-    (
-        "no route to host",
-        "Нет маршрута до базы ВМ. Нужен VPN или сеть университета.",
-    ),
-    (
-        "connection refused",
-        "Порт закрыт или база не слушает этот адрес. Проверьте хост и порт.",
-    ),
-    (
-        "could not translate host name",
-        "Неверный адрес базы. Проверьте поле «Хост ВМ».",
-    ),
-    (
-        "no pg_hba.conf entry",
-        "База ВМ не пускает ваш адрес: его нет в списке разрешённых (pg_hba.conf). "
-        "Попросите администратора ВМ добавить ваш адрес или сделайте дамп на самой ВМ.",
-    ),
-)
-
-
-def _error_hint(text: str) -> str:
-    """Короткая подсказка к ошибке pg_dump (пустая, если ошибка незнакомая)."""
-    low = (text or "").lower()
-    for needle, hint in _CONNECT_HINTS:
-        if needle in low:
-            return hint
-    return ""
-
 
 _CUSTOM_FORMAT_ERROR = (
     "Файл в формате pg_dump -Fc (binary) — он не подходит. "
@@ -303,14 +250,6 @@ def _restore_file(params: dict, database: str, source: Path) -> tuple[bool, str]
         conn.close()
 
 
-def _clipboard_names(folder: Path) -> str:
-    """Подсказка в ошибке: какие дампы уже лежат в папке импорта."""
-    names = [item["name"] for item in _list_files(folder)[:3]]
-    if not names:
-        return "В папке пока нет файлов .sql или .sql.gz — положите туда дамп."
-    return "Сейчас в папке: " + ", ".join(names) + "."
-
-
 def _check_size(path: Path) -> tuple[Path | None, str]:
     """Пустой файл — это не дамп: говорим об этом сразу, до заливки."""
     try:
@@ -320,7 +259,7 @@ def _check_size(path: Path) -> tuple[Path | None, str]:
     if size == 0:
         return None, (
             f"Файл {path.name} пустой (0 байт) — в нём нет дампа. "
-            "Положите настоящий дамп или используйте блок «Забрать с ВМ и установить»."
+            "Положите в папку настоящий дамп."
         )
     return path, ""
 
@@ -335,7 +274,7 @@ def _resolve_path(folder: Path, raw: str) -> tuple[Path | None, str]:
     """
     raw = (raw or "").strip().strip('"').strip("'").strip()
     if not raw:
-        return None, "Укажите имя файла дампа, например backup.sql. " + _clipboard_names(folder)
+        return None, "Укажите имя файла дампа, например backup.sql. " + _folder_hint(folder)
     normalized = raw.replace("\\", "/")
     try:
         root = folder.resolve()
@@ -352,7 +291,7 @@ def _resolve_path(folder: Path, raw: str) -> tuple[Path | None, str]:
     if candidate == root or candidate.is_dir() or name == root.name:
         return None, (
             f"Это папка, а не файл. Впишите имя файла внутри {root}, например "
-            "backup.sql. " + _clipboard_names(folder)
+            "backup.sql. " + _folder_hint(folder)
         )
 
     if Path(name).suffix not in {".sql", ".gz"}:
@@ -368,8 +307,16 @@ def _resolve_path(folder: Path, raw: str) -> tuple[Path | None, str]:
         return _check_size(fallback.resolve())
 
     if candidate.is_file():
-        return None, f"Файл должен лежать в общей папке {root}. " + _clipboard_names(folder)
-    return None, f"Файл не найден: {name} в {root}. " + _clipboard_names(folder)
+        return None, f"Файл должен лежать в общей папке {root}. " + _folder_hint(folder)
+    return None, f"Файл не найден: {name} в {root}. " + _folder_hint(folder)
+
+
+def _folder_hint(folder: Path) -> str:
+    """Подсказка в ошибке: какие дампы уже лежат в папке импорта."""
+    names = [item["name"] for item in _list_files(folder)[:3]]
+    if not names:
+        return "В папке пока нет файлов .sql или .sql.gz — положите туда дамп."
+    return "Сейчас в папке: " + ", ".join(names) + "."
 
 
 def _human_size(size: int) -> str:
@@ -395,95 +342,6 @@ def _list_files(folder: Path) -> list[dict]:
         {"name": p.name, "size": _human_size(p.stat().st_size)}
         for p in entries[:_MAX_LISTED]
     ]
-
-
-def source_defaults() -> dict:
-    """Предзаполнение полей «Забрать с ВМ» из окружения (.env)."""
-    return {
-        "host": os.getenv("DB_SOURCE_HOST", ""),
-        "port": os.getenv("DB_SOURCE_PORT", "5432"),
-        "user": os.getenv("DB_SOURCE_USER", ""),
-        "password": os.getenv("DB_SOURCE_PASSWORD", ""),
-        "name": os.getenv("DB_SOURCE_NAME", ""),
-    }
-
-
-def _arg_ok(value: str) -> bool:
-    """Годится ли значение для аргумента pg_dump (не флаг, без переводов строк)."""
-    return bool(value) and not value.startswith("-") and "\n" not in value
-
-
-def _pull_dump(source: dict, target: Path) -> tuple[bool, str]:
-    """Снять дамп внешней базы (ВМ) в файл через pg_dump — тот же шаг, что
-    раньше делали руками командой `pg_dump -h ... > backup.sql`."""
-    binary = shutil.which("pg_dump")
-    if not binary:
-        return False, _PG_DUMP_MISSING
-    env = dict(os.environ)
-    env["PGPASSWORD"] = source.get("password") or ""
-    env["PGCONNECT_TIMEOUT"] = "10"
-    cmd = [
-        binary, "--no-owner", "--no-acl",
-        "-h", source["host"], "-p", source.get("port") or "5432",
-        "-U", source["user"], "-d", source["name"],
-    ]
-    try:
-        with open(target, "wb") as fh:
-            proc = subprocess.run(
-                cmd, stdout=fh, stderr=subprocess.PIPE, env=env, timeout=1800
-            )
-    except subprocess.TimeoutExpired:
-        target.unlink(missing_ok=True)
-        return False, "pg_dump: превышено время ожидания (30 мин)"
-    except OSError as exc:
-        target.unlink(missing_ok=True)
-        return False, f"pg_dump: {exc}"
-    if proc.returncode != 0:
-        target.unlink(missing_ok=True)
-        err = proc.stderr.decode("utf-8", "replace").strip()[:_MAX_ERROR]
-        hint = _error_hint(err)
-        return False, (f"{err}\n\n{hint}" if hint else err)
-    if not target.is_file() or target.stat().st_size == 0:
-        target.unlink(missing_ok=True)
-        return False, "pg_dump вернул пустой файл — база не выгрузилась"
-    return True, f"{target.name} ({_human_size(target.stat().st_size)})"
-
-
-def _pull_steps(source: dict, params: dict, folder: Path, delete_old: bool) -> list[dict]:
-    """Одна кнопка: дамп с ВМ в файл, затем установка этого файла."""
-    if not shutil.which("pg_dump"):
-        return [{"step": "Забрать с ВМ", "ok": False, "output": _PG_DUMP_MISSING}]
-    for field, label in (("host", "хост"), ("user", "пользователь"), ("name", "база")):
-        if not _arg_ok(source.get(field) or ""):
-            return [{
-                "step": "Забрать с ВМ",
-                "ok": False,
-                "output": f"Заполните поле «{label}» — без него дамп не снять.",
-            }]
-
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    safe_host = re.sub(r"[^A-Za-z0-9_.-]", "_", source["host"])[:60]
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        return [{"step": "Забрать с ВМ", "ok": False, "output": f"Папка {folder}: {exc}"}]
-    target = folder / f"from_{safe_host}_{stamp}.sql"
-
-    ok, out = _pull_dump(source, target)
-    steps = [{
-        "step": f"Дамп с {source['host']}:{source.get('port') or '5432'}",
-        "ok": ok,
-        "output": out,
-    }]
-    if not ok:
-        steps.append({
-            "step": "База не переключена",
-            "ok": False,
-            "output": f"Рабочая база {params['name']} не изменилась.",
-        })
-        return steps
-    steps.extend(_restore_steps(params, target, delete_old))
-    return steps
 
 
 def _restore_steps(params: dict, source: Path, delete_old: bool) -> list[dict]:
@@ -569,27 +427,8 @@ def admin_db_transfer_view(request):
     path_value = ""
     delete_old = False
     result = None
-    src = source_defaults()
 
-    if request.method == "POST" and (request.POST.get("action") or "") == "pull":
-        for key in ("host", "port", "user", "name"):
-            src[key] = (request.POST.get(f"src_{key}") or "").strip()
-        src["password"] = request.POST.get("src_password") or ""
-        delete_old = request.POST.get("delete_old_pull") == "1"
-        if not _engine_is_postgres():
-            result = {
-                "ok": False,
-                "steps": [{
-                    "step": "Проверка базы",
-                    "ok": False,
-                    "output": "Перенос работает только с PostgreSQL.",
-                }],
-            }
-        else:
-            steps = _pull_steps(src, _db_params(), folder, delete_old)
-            result = {"ok": all(s["ok"] for s in steps), "steps": steps}
-        src["password"] = ""
-    elif request.method == "POST":
+    if request.method == "POST":
         path_value = (request.POST.get("path") or "").strip()
         delete_old = request.POST.get("delete_old") == "1"
         if not _engine_is_postgres():
@@ -624,7 +463,5 @@ def admin_db_transfer_view(request):
         "result": result,
         "db_name": db["name"],
         "db_host": db["host"] or "localhost",
-        "src": src,
-        "pg_dump_found": bool(shutil.which("pg_dump")),
     }
     return render(request, "admin/ai/db_transfer.html", context)
