@@ -499,6 +499,7 @@ class AIAdminSite(admin.AdminSite):
         легаси-section ACTION (action.task_create) — строки БД переезжают
         только зрительно, проверяющий код не меняется.
         """
+        from .db_transfer import can_access_db_transfer
         from .my_prompt import get_my_prompt_admin_url
         from .test_data import get_test_data_url, can_access_test_data
 
@@ -516,6 +517,7 @@ class AIAdminSite(admin.AdminSite):
         show_test_data = can_access_test_data(request)
         show_groups = can_access_access_groups(request)
         show_prompt_lab = can_access_prompt_lab(request)
+        show_db_transfer = can_access_db_transfer(request)
 
         docs_url = "/ai/admin/docs/"
         aiappsettings_url = self._aiappsettings_url()
@@ -593,6 +595,10 @@ class AIAdminSite(admin.AdminSite):
             ("Система", "Обновления", "AiUpdates", "/ai/admin/updates/", show_updates, "↻", "История изменений проекта", "page.updates", (
                 ("action.updates_publish", "Публиковать/скрывать записи"),
             )),
+            # «Перенос БД» — кнопка установки/обновления локальной базы из дампа
+            # (ai/admin/db_transfer.py). Только суперюзер и только на локальной
+            # машине: в проде страница скрыта и по прямому URL отдаёт 403.
+            ("Система", "Перенос БД", "AiDbTransfer", "/ai/admin/db-transfer/", show_db_transfer, "⇄", "Установить локальную базу из дампа .sql", None, ()),
             # «Группы доступа» — суперюзеру, либо держателю ключа page.groups
             # (он управляет правами групп, включая собственную).
             ("Система", "Группы доступа", "AiAccessGroups", "/ai/admin/ai-groups/", show_groups, "⛭", "Группы доступа: права страниц, действия, состав", "page.groups", ()),

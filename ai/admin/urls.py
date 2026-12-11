@@ -44,6 +44,7 @@ from .batch_check import (
     admin_check_ai_source_view,
 )
 from .check_ai import admin_check_ai_view
+from .db_transfer import admin_db_transfer_view
 from .dl_api_requests import (
     admin_dl_api_request_create_view,
     admin_dl_api_request_update_view,
@@ -190,6 +191,9 @@ def get_ai_admin_urls():
         path("ai-groups/<int:group_id>/members/toggle/", ai_admin_site.admin_view(admin_access_group_member_toggle_view), name="ai_access_group_member_toggle"),
         path("ai-groups/", ai_admin_site.admin_view(admin_access_groups_view), name="ai_access_groups"),
         path("updates/", ai_admin_site.admin_view(admin_updates_view), name="ai_updates"),
+        # «Перенос БД» — установка/обновление локальной базы из дампа.
+        # Открыт только суперюзеру и только когда перенос разрешён (DEBUG/флаг).
+        path("db-transfer/", ai_admin_site.admin_view(admin_db_transfer_view), name="ai_db_transfer"),
         path("wizard/seen/", ai_admin_site.admin_view(admin_wizard_seen_view), name="ai_wizard_seen"),
         path("ai/request_logs/task-text/", ai_admin_site.admin_view(admin_request_log_task_text_view), name="ai_request_log_task_text"),
         path("ai/request_logs/<int:log_id>/xlsx/", ai_admin_site.admin_view(admin_request_log_xlsx_view), name="ai_request_log_xlsx"),

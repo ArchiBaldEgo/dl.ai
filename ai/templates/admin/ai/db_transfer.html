@@ -1,0 +1,96 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block title %}Перенос БД{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Главная</a>
+  &rsaquo; Перенос БД
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  {% include "admin/ai/_ai_back_nav.html" %}
+
+  <p>
+    Кнопка устанавливает локальную базу из дампа. Дамп положите в общую папку
+    <code>{{ folder }}</code> — она примонтирована в контейнер, поэтому путь
+    одинаковый и на ПК, и внутри приложения.
+  </p>
+  <p>
+    Рабочая база: <b>{{ db_name }}</b> на <code>{{ db_host }}</code>.
+    Текущая база не удаляется: она сохраняется как <code>{{ db_name }}_old_&lt;дата&gt;</code>.
+  </p>
+  <p class="help">
+    Подходит дамп plain SQL: <code>pg_dump -h &lt;host&gt; -U &lt;user&gt; -d &lt;db&gt; &gt; backup.sql</code>
+    (можно <code>.sql.gz</code>). Дамп в бинарном формате <code>pg_dump -Fc</code> не подходит.
+  </p>
+
+  <form method="post" action="{% url 'ai_db_transfer' %}">
+    {% csrf_token %}
+    <fieldset class="module aligned">
+      <div class="form-row">
+        <label for="id_path" class="required">Путь к дампу:</label>
+        <input type="text" id="id_path" name="path" value="{{ path_value }}"
+               placeholder="db_import/backup.sql" size="60">
+        <p class="help">
+          Имя файла внутри {{ folder }} или полный путь внутри этой папки.
+          Подходят файлы <code>.sql</code> и <code>.sql.gz</code>.
+        </p>
+      </div>
+      <div class="form-row">
+        <label for="id_delete_old">Удалить старую базу:</label>
+        <input type="checkbox" id="id_delete_old" name="delete_old" value="1"
+               {% if delete_old %}checked{% endif %}>
+        <p class="help">Если выключено, старая база остаётся под именем
+          <code>{{ db_name }}_old_&lt;дата&gt;</code>.</p>
+      </div>
+    </fieldset>
+
+    <div class="submit-row">
+      <input type="submit" value="Установить БД" class="default">
+    </div>
+  </form>
+
+  {% if files %}
+    <h2>Файлы в папке</h2>
+    <table style="width: 100%; border-collapse: collapse;">
+      <thead>
+        <tr>
+          <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd;">Файл</th>
+          <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd; width: 120px;">Размер</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in files %}
+          <tr>
+            <td style="padding: 8px; border-bottom: 1px solid #eee;">
+              <a href="#" onclick="document.getElementById('id_path').value='{{ f.name|escapejs }}'; return false;">{{ f.name }}</a>
+            </td>
+            <td style="padding: 8px; border-bottom: 1px solid #eee;">{{ f.size }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+
+  {% if result %}
+    <h2>Результат</h2>
+    {% if result.ok %}
+      <p class="success">База установлена.</p>
+    {% else %}
+      <p class="errornote">База не установлена. Рабочая база не изменилась или откачена — см. шаги ниже.</p>
+    {% endif %}
+    <ol>
+      {% for step in result.steps %}
+        <li>
+          <b>{{ step.step }}</b> — {% if step.ok %}ок{% else %}<span style="color: #ba2121;">ошибка</span>{% endif %}
+          {% if step.output %}<pre style="white-space: pre-wrap; margin: 4px 0 12px;">{{ step.output }}</pre>{% endif %}
+        </li>
+      {% endfor %}
+    </ol>
+  {% endif %}
+</div>
+{% endblock %}
