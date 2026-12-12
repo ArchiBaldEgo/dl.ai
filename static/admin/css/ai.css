@@ -389,7 +389,7 @@ form {
 }
 
 .model-select-filter-label:hover {
-    background: var(--border, #cccccc);
+    background: var(--bg-panel, #d8d8d8);
 }
 
 .model-select-filter-label {
@@ -401,6 +401,7 @@ form {
     display: inline-block;
     text-align: center;
     cursor: pointer;
+    user-select: none;
     padding: 0.5em;
     transition: background 0.2s ease-in-out 0s;
     margin-bottom: 0.25em;
@@ -428,6 +429,7 @@ form {
     border-radius: 8px;
     background: transparent;
     padding: 1%;
+    user-select: none;
     margin-bottom: 0.25em;
     transition: background 0.2s ease-in-out 0s,
                font-weight 0.2s ease-in-out 0s;

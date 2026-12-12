@@ -29,10 +29,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
                                        data-vision="{% if model.capabilities.vision %}1{% else %}0{% endif %}"
                                        data-avg-seconds="{{ model.avg_seconds|default_if_none:'' }}"
                                        data-percent-solved="{{ model.percent_solved|default_if_none:'' }}"{% if model.key == default_model_key %} checked{% endif %}>
-                                <span style="
-					     display: inline-block;
-					     width: 100%;
-					     text-align: center;">{{ model.title }}</span>
+                                <span>{{ model.title }}</span>
                             </label>
                         {% endfor %}
 			{% if user_models_options %}
@@ -44,10 +41,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
 					   data-vision="{% if model.capabilities.vision %}1{% else %}0{% endif %}"
 					   data-avg-seconds=""
 					   data-percent-solved=""{% if model.key == default_model_key %} checked{% endif %}>
-				    <span style="
-						 display: inline-block;
-						 width: 100%;
-						 text-align: center;">{{ model.title }}</span>
+				    <span>{{ model.title }}</span>
 				</label>
 			    {% endfor %}
 			{% endif %}
@@ -60,10 +54,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
 					   data-vision="{% if model.capabilities.vision %}1{% else %}0{% endif %}"
 					   data-avg-seconds=""
 					   data-percent-solved=""{% if model.key == default_model_key %} checked{% endif %}>
-				    <span style="
-						 display: inline-block;
-						 width: 100%;
-						 text-align: center;">{{ model.title }}</span>
+				    <span>{{ model.title }}</span>
 				</label>
 			    {% endfor %}
 			{% endif %}
@@ -76,10 +67,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
 					   data-vision="{% if model.capabilities.vision %}1{% else %}0{% endif %}"
 					   data-avg-seconds=""
 					   data-percent-solved=""{% if model.key == default_model_key %} checked{% endif %}>
-				    <span style="
-						 display: inline-block;
-						 width: 100%;
-						 text-align: center;">{{ model.title }}</span>
+				    <span>{{ model.title }}</span>
 				</label>
 			    {% endfor %}
 			{% endif %}
