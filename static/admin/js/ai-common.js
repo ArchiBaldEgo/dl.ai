@@ -2168,6 +2168,7 @@ function setFileStatus(text, isError) {
     var el = document.getElementById('fileAttachStatus');
     if (!el) return;
     el.textContent = text || '';
+    el.title = text || '';
     if (isError) el.classList.add('is-error');
     else el.classList.remove('is-error');
 }
@@ -2179,15 +2180,20 @@ function clearPendingFile(clearStatus) {
     var input = document.getElementById('fileInput');
     if (input) input.value = '';
     if (clearStatus !== false) setFileStatus('', false);
+    updateFileUi();
 }
 
 function updateFileUi() {
     var wrap = document.getElementById('fileAttach');
     if (!wrap) return;
-    var hasModel = !!getSelectedModelKey();
+    // Спокойный акцент на кнопке, пока файл ждёт отправки (CSS .has-file).
+    wrap.classList.toggle('has-file', !!pendingFile);
     var btn = document.getElementById('fileAttachBtn');
-    if (btn) btn.disabled = fileUploading || !hasModel;
-    // Картинка, а модель без зрения — сразу очищаем и объясняем.
+    // Документы сервер принимает и без выбранной модели (модель нужна только
+    // для vision-гейта картинок), поэтому блокируем кнопку лишь на время
+    // загрузки — иначе в окружении без моделей она выглядит «сломанной».
+    if (btn) btn.disabled = fileUploading;
+    // Картинка, а модель без зрения (или не выбрана) — очищаем и объясняем.
     if (pendingFile && pendingFile.kind === 'image' && !currentModelSupportsVision()) {
         clearPendingFile(false);
         setFileStatus(getUiString('fileRequiresVision', ''), true);
@@ -2226,8 +2232,9 @@ function uploadFile(file) {
         setFileStatus(fileUiText('fileTooLarge', '', maxMb), true);
         return;
     }
+    // Модель не обязательна: документ сервер превратит в текст для любой
+    // модели (или до её выбора), а картинку уже отсеял vision-гейт выше.
     var model = getSelectedModelKey();
-    if (!model) return;
 
     fileUploading = true;
     updateFileUi();

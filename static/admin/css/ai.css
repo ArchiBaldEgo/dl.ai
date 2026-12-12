@@ -858,17 +858,24 @@ button#ai-wizard-restart:hover {
     padding-bottom: 0 !important;
     line-height: 1 !important; 
 }
-/* Вложение (base_chat.html: #fileAttach). Кнопка не растягивается
-   правилом .dv button { flex: 1 1 0% } — она узкая и прижата влево. */
+/* Вложение (base_chat.html: #fileAttach). Живёт в общем ряду .buttons-block:
+   вторичная кнопка того же роста и радиуса, что «Очистить контекст», —
+   без яркого CTA-фона, который перетягивал внимание с отправки. Общие
+   правила .dv button (растягивание, отступы) перебиваем !important. */
 .file-attach {
     display: flex;
+    flex: 0 1 auto;
     align-items: center;
-    gap: 8px;
-    margin: 0 0 6px 0;
+    gap: 6px;
+    margin: 0;
+    min-width: 0;
+    max-width: 100%;
+    height: 100%;
     min-height: 30px;
 }
 
-.file-attach[hidden] {
+.file-attach[hidden],
+.file-attach-clear[hidden] {
     display: none !important;
 }
 
@@ -876,43 +883,42 @@ button#ai-wizard-restart:hover {
 .file-attach-clear {
     flex: 0 0 auto !important;
     width: auto !important;
-    height: 30px !important;
-    padding: 0 10px !important;
+    height: 100% !important;
+    min-height: 30px;
+    padding: 0 12px !important;
     font-size: 14px !important;
+    font-weight: 500 !important;
     line-height: 1 !important;
-    border: 1px solid #ccc;
+    border: 1px solid var(--border, #ccc);
     border-radius: 8px;
     background: transparent;
-    color: inherit;
+    color: var(--text-secondary, #555);
     cursor: pointer;
+    box-shadow: none;
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease;
 }
 
-/* Кнопка вложения — заметный акцентный CTA: пользователи не находили
-   прозрачную кнопку 30px. Общие правила .dv button (растягивание, отступы)
-   перебиваем !important, как и раньше. */
-.file-attach-btn {
-    height: 36px !important;
-    padding: 0 18px !important;
-    font-size: 14px !important;
-    font-weight: 700 !important;
-    border: 2px solid var(--accent-blue) !important;
-    border-radius: 8px !important;
-    background: var(--accent-blue) !important;
-    color: #fff !important;
-    box-shadow: 0 2px 8px rgba(33, 150, 243, .28);
-    transition: filter .15s ease, box-shadow .15s ease;
-}
 .file-attach-btn:hover:not(:disabled) {
-    filter: brightness(1.08);
-    box-shadow: 0 3px 12px rgba(33, 150, 243, .38);
+    background: var(--bg-accordion, #efefef);
+    color: var(--text-primary, #333);
 }
-.file-attach-btn:focus-visible {
+
+.file-attach-btn:focus-visible,
+.file-attach-clear:focus-visible {
     outline: 2px solid var(--accent-blue);
     outline-offset: 2px;
 }
 
+/* Файл уже приложен — спокойный акцент вместо постоянного яркого фона. */
+.file-attach.has-file .file-attach-btn {
+    border-color: var(--accent-blue);
+    background: var(--bg-msg-user, #e6f0ff);
+    color: var(--accent-blue);
+}
+
 .file-attach-clear {
-    padding: 0 8px !important;
+    width: 30px !important;
+    padding: 0 !important;
 }
 
 .file-attach-btn:disabled {
@@ -921,24 +927,24 @@ button#ai-wizard-restart:hover {
 }
 
 .file-attach-status {
-    font-size: 13px;
-    opacity: .85;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 220px;
     overflow: hidden;
+    color: var(--text-muted, #777);
+    font-size: 13px;
+    line-height: 1.2;
     text-overflow: ellipsis;
     white-space: nowrap;
-    min-width: 0;
 }
 
 @media (max-width: 600px) {
     .file-attach {
         flex-wrap: wrap;
     }
-    .file-attach-btn {
-        width: 100% !important;
-        justify-content: center;
-    }
     .file-attach-status {
         flex-basis: 100%;
+        max-width: none;
         white-space: normal;
     }
 }

@@ -56,7 +56,7 @@
     <!-- Тема подключается ПОСЛЕ страничных CSS, чтобы переменные перепобивали значения. -->
     <link rel="stylesheet" href="/ai/assets/admin/css/ai_theme.css?v=4"/>
     {% block js %}
-    <script src="/ai/assets/admin/js/ai-common.js?v=29" defer></script>
+    <script src="/ai/assets/admin/js/ai-common.js?v=31" defer></script>
     {% endblock %}
     {% block extra_js %}
     <!-- Онбординг-wizard: решение «показывать ли» принимает сервер
@@ -90,22 +90,24 @@
                 <form action="" method="post" id="chatForm">
                     {% csrf_token %}
                     {% block form_content %}{% endblock %}
-                    {% comment %}Вложение (одно на сообщение) — на всех клиентских
-                    страницах. Текст/PDF/DOCX/XLSX доступны любой модели; картинки —
-                    только моделям со зрением (гейт в ai-common.js и на сервере,
-                    consumers.py). Логика — ai-common.js::initFileAttach.{% endcomment %}
-                    {% block attach_control %}
-                    <div class="file-attach" id="fileAttach" data-max-mb="{{ file_max_size_mb }}">
-                        <input type="file" id="fileInput" accept=".txt,.md,.rst,.log,.csv,.tsv,.json,.jsonl,.xml,.yaml,.yml,.toml,.ini,.cfg,.conf,.env,.py,.js,.mjs,.ts,.tsx,.jsx,.java,.c,.h,.cpp,.hpp,.cs,.go,.rs,.rb,.php,.html,.css,.sql,.sh,.bash,.ps1,.asm,.s,.i86,.mpc,.pas,.kt,.swift,.lua,.r,.m,.tex,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.gif,.webp" hidden>
-                        <button type="button" id="fileAttachBtn" class="file-attach-btn"
-                            title="{{ t.fileAttachTitle }}" aria-label="{{ t.fileAttachTitle }}">📎 {{ t.fileAttach }}</button>
-                        <span class="file-attach-status" id="fileAttachStatus" role="status" aria-live="polite"></span>
-                        <button type="button" id="fileClearBtn" class="file-attach-clear" hidden
-                            title="{{ t.fileRemove }}" aria-label="{{ t.fileRemove }}">✕</button>
-                    </div>
-                    {% endblock %}
                     <div class="top-dv">{% block top_dv %}{% endblock %}</div>
                     <div class="buttons-block">
+                        {% comment %}Вложение (одно на сообщение) — на всех клиентских
+                        страницах. Текст/PDF/DOCX/XLSX доступны любой модели; картинки —
+                        только моделям со зрением (гейт в ai-common.js и на сервере,
+                        consumers.py). Кнопка стоит в общем ряду действий композера
+                        (вторичный стиль, как «Очистить контекст»), а не отдельным
+                        акцентным CTA над формой. Логика — ai-common.js::initFileAttach.{% endcomment %}
+                        {% block attach_control %}
+                        <div class="file-attach" id="fileAttach" data-max-mb="{{ file_max_size_mb }}">
+                            <input type="file" id="fileInput" accept=".txt,.md,.rst,.log,.csv,.tsv,.json,.jsonl,.xml,.yaml,.yml,.toml,.ini,.cfg,.conf,.env,.py,.js,.mjs,.ts,.tsx,.jsx,.java,.c,.h,.cpp,.hpp,.cs,.go,.rs,.rb,.php,.html,.css,.sql,.sh,.bash,.ps1,.asm,.s,.i86,.mpc,.pas,.kt,.swift,.lua,.r,.m,.tex,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.gif,.webp" hidden>
+                            <button type="button" id="fileAttachBtn" class="file-attach-btn"
+                                title="{{ t.fileAttachTitle }}" aria-label="{{ t.fileAttachTitle }}">📎 {{ t.fileAttach }}</button>
+                            <span class="file-attach-status" id="fileAttachStatus" role="status" aria-live="polite"></span>
+                            <button type="button" id="fileClearBtn" class="file-attach-clear" hidden
+                                title="{{ t.fileRemove }}" aria-label="{{ t.fileRemove }}">✕</button>
+                        </div>
+                        {% endblock %}
                         <button type="submit">{{ t.send }}</button>
                         <button type="button" id="clearContextBtn">{{ t.clear }}</button>
                         {% block extra_buttons %}{% endblock %}

@@ -513,6 +513,54 @@
     border-radius: 10px;
 }
 
+/* Вложение — вторичная кнопка в том же ряду, что «Очистить контекст»:
+   тот же рост/радиус, без акцентного фона. Файл приложен — спокойный
+   голубой акцент (класс .has-file ставит ai-common.js::updateFileUi). */
+.ai-page--dialogue .file-attach {
+    flex: 0 1 auto;
+    gap: 6px;
+    height: auto;
+    min-height: 0;
+    min-width: 0;
+    margin: 0;
+    max-width: 100%;
+}
+
+.ai-page--dialogue .file-attach-btn,
+.ai-page--dialogue .file-attach-clear {
+    height: 38px !important;
+    min-height: 38px;
+    padding: 0 16px !important;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 14px;
+    font-weight: 600;
+    box-shadow: none;
+}
+
+.ai-page--dialogue .file-attach-clear {
+    width: 38px !important;
+    padding: 0 !important;
+}
+
+.ai-page--dialogue .file-attach-btn:hover:not(:disabled) {
+    background: var(--bg-accordion);
+    color: var(--text-primary);
+}
+
+.ai-page--dialogue .file-attach.has-file .file-attach-btn {
+    border-color: var(--accent-blue);
+    background: var(--bg-msg-user);
+    color: var(--accent-blue);
+}
+
+.ai-page--dialogue .file-attach-status {
+    max-width: 180px;
+    color: var(--text-muted);
+}
+
 /* Рабочие режимы: переписка слева, редактор задачи справа. */
 .ai-page--problem .blo {
     --editor-width: 42%;
@@ -642,6 +690,13 @@
 
 .ai-page--problem .dv .buttons-block {
     justify-content: flex-start;
+}
+
+/* В узкой панели задачи блок вложения забирает остаток строки, а длинное
+   имя файла обрезается многоточием — иначе кнопки уезжают на вторую строку. */
+.ai-page--problem .file-attach {
+    flex: 1 1 0;
+    min-width: 0;
 }
 
 .ai-page--problem .dv .buttons-block button {
@@ -969,11 +1024,41 @@
     font-size: 13px;
 }
 
-.ai-page--chat .file-attach-btn,
-.ai-page--chat .file-attach-clear {
-    height: 32px;
+/* Вложение в чате — та же «таблетка», что остальные действия композера. */
+.ai-page--chat .file-attach {
+    gap: 4px;
+}
+
+.ai-page--chat .file-attach-btn {
+    height: 32px !important;
+    min-height: 32px;
+    padding: 0 14px !important;
+    border: 1px solid var(--border);
     border-radius: 999px;
+    background: transparent;
+    color: var(--text-secondary);
     font-size: 13px;
+    font-weight: 500;
+    box-shadow: none;
+}
+
+.ai-page--chat .file-attach-clear {
+    width: 32px !important;
+    height: 32px !important;
+    min-height: 32px;
+    padding: 0 !important;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    box-shadow: none;
+}
+
+.ai-page--chat .file-attach.has-file .file-attach-btn {
+    border-color: var(--accent-blue);
+    background: var(--bg-msg-user);
+    color: var(--accent-blue);
 }
 
 @media (max-width: 720px) {
