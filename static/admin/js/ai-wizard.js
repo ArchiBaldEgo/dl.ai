@@ -281,6 +281,7 @@
         { sel: '#nav-sidebar a[href^="/ai/admin/docs/developer/"]', title: "Документация разработчика", text: "Техническая документация проекта.", pos: "right", onShow: "openNav" },
         { sel: '#nav-sidebar a[href^="/ai/admin/docs/superuser/"]', title: "Инструкция суперадмина", text: "Что меняет только суперадмин.", pos: "right", onShow: "openNav" },
         { sel: '#nav-sidebar a[href^="/ai/admin/arm/solve/"]', title: "Пакетное решение", text: "Прогон моделей по всем задачам курса.", pos: "right", onShow: "openNav" },
+        { sel: '#nav-sidebar a[href^="/ai/admin/check-ai/batch/"]', title: "Пакетная проверка", text: "Пакетная проверка исходников на признаки использования ИИ через Pangram.", pos: "right", onShow: "openNav" },
         { sel: '#nav-sidebar a[href^="/ai/admin/arm/models/"]', title: "Состояние моделей", text: "Какие модели доступны и почему нет.", pos: "right", onShow: "openNav" },
         { sel: '#nav-sidebar a[href^="/ai/admin/ai/request_logs/"]', title: "Журнал запросов", text: "Все запросы к моделям: кто, что и чем закончилось.", pos: "right", onShow: "openNav" },
         { sel: '#nav-sidebar a[href^="/ai/admin/test-console/"]', title: "Тестовая консоль", text: "Запуск тестов приложения и логи прошлых запусков.", pos: "right", onShow: "openNav" },
@@ -529,11 +530,11 @@
             { sel: "#check-ai-new-batch", title: "Новая пакетная проверка", text: "Нажми, чтобы открыть форму для нового пакета.", pos: "bottom" },
             { sel: "#check-ai-batch-form #id_name", title: "Название проверки", text: "Дай проверке название, чтобы найти её в истории. Если оставить поле пустым, пакет будет виден по номеру.", pos: "bottom" },
             { sel: "#check-ai-folders", title: "Добавить папку", text: "Выбери папку с решениями. Подпапки сохранятся в результатах. Чтобы добавить ещё одну папку, повтори выбор.", pos: "bottom" },
-            { sel: "#check-ai-files", title: "Добавить отдельные файлы", text: "Выбери несколько программ, если проверять всю папку не нужно. Отдельные файлы можно добавить к уже выбранным папкам.", pos: "bottom" },
+            { sel: "#check-ai-archive", title: "Добавить архив", text: "Вместо папки можно выбрать готовый архив RAR, ZIP или 7z — DL.AI распакует его сам и проверит каждый исходник внутри.", pos: "bottom" },
             { sel: "#check-ai-selection", title: "Проверка выбранных файлов", text: "Сверь число выбранных и пропущенных файлов. Сюда попадают поддерживаемые исходники. Кнопка «Очистить выбор» сбрасывает список перед отправкой.", pos: "top" },
             { sel: "#check-ai-batch-form [type=submit]", title: "Очередь проверок", text: "Кнопка ставит исходники в очередь Pangram. Файлы проверяются по одному, а очередь продолжит работать после закрытия страницы.", pos: "top" },
             { sel: "#check-ai-batch-results [role=status]", title: "Ход проверки", text: "Счётчик показывает, сколько файлов уже обработано. Он обновляется сам по мере поступления результатов.", pos: "bottom" },
-            { sel: "#check-ai-batch-results .check-ai-result-tree > details > summary", title: "Папки и программы", text: "Раскрой папку или подпапку, чтобы увидеть оценки и время проверки отдельных программ. Папка показывает среднюю долю ИИ и среднюю длительность проверки файлов внутри неё.", pos: "bottom" },
+            { sel: "#check-ai-batch-results .check-ai-result-tree details.arm-tree-folder > summary", title: "Папки и программы", text: "Раскрой папку или подпапку, чтобы увидеть оценки и время проверки отдельных программ. Папка показывает среднюю долю ИИ и среднюю длительность проверки файлов внутри неё.", pos: "bottom" },
             { sel: "#check-ai-recent-batches h2", title: "Последние проверки", text: "Открой пакет по названию или номеру, чтобы увидеть прогресс, средние оценки по папкам и результаты отдельных программ.", pos: "top" }
         ],
 

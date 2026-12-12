@@ -561,6 +561,12 @@ class AIAdminSite(admin.AdminSite):
             ("Документация", "Разработчик", "AiDocsDeveloper", docs_url + "developer/", (is_staff or user_has_key(request.user, "docs.developer")), "⚙", "Документация для разработчика", "docs.developer", ()),
             ("Документация", "Суперюзер", "AiDocsSuperuser", docs_url + "superuser/", user_has_key(request.user, "docs.superuser"), "⚙", "Инструкция для суперадмина", "docs.superuser", ()),
             ("ARM", "Пакетное решение", "AiArmSolve", "/ai/admin/arm/solve/", show_arm, "▤", "Пакетный прогон моделей по задачам DL", "page.arm_solve", ()),
+            # «Пакетная проверка» — второй инструмент пакетной работы: проверка
+            # исходников на ИИ через Pangram. Живёт рядом с «Пакетным решением»
+            # (общий ключ page.check_ai с разделом «Проверка на ИИ»).
+            ("ARM", "Пакетная проверка", "AiCheckAiBatch", CHECK_AI_ADMIN_PATH + "batch/",
+             can_access_check_ai(request), "✓", "Пакетная проверка решений на ИИ через Pangram",
+             "page.check_ai", ()),
             ("ARM", "Отладка промтов", "AiArmPromptDebug", "/ai/admin/arm/prompt-debug/", show_arm, "✎", "Автоправка промптов по провалам DL", "page.arm_solve", ()),
             ("ARM", "Состояние моделей", "AiModelStatus", "/ai/admin/arm/models/", show_model_status, "◉", "Доступность AI-моделей сегодня", "page.model_status", ()),
             # Журнал — родительский ключ page.logs («читать свои»), «читать

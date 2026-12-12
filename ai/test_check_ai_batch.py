@@ -205,7 +205,10 @@ class CheckAiBatchTests(TestCase):
         request = self.requests.get(detail_url, {"fragment": "programs", "suspicious": "1"})
         request.user = self.user
         fragment = admin_check_ai_batch_detail_view(request, batch.pk).render()
-        self.assertContains(fragment, '<details data-path="Group/Nested/">')
+        # Дерево пакета рендерится в разметке дерева ARM (общий стиль
+        # с «Пакетным решением»); data-path остаётся маркером раскрытой папки
+        # для JS-обновления прогресса.
+        self.assertContains(fragment, '<details data-path="Group/Nested/" class="arm-tree-folder">')
         self.assertContains(fragment, "среднее время 3.0 с")
         self.assertContains(fragment, "общее время 6.0 с")
         self.assertContains(fragment, "среднее время 2.0 с")
