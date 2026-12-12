@@ -6,7 +6,7 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from ..i18n import ws_text
-from ..model_clients import registry, supports_think
+from ..model_clients import registry, supports_images, supports_think
 from ..model_clients.exceptions import humanize_model_error
 
 
@@ -104,7 +104,7 @@ class ModelCaller:
 
     async def call(self, message: str, client_id: str, model_key: str,
                    language: str = "", think: bool | None = None,
-                   user=None) -> ModelCallResult:
+                   user=None, images: list[dict] | None = None) -> ModelCallResult:
         # ЛИЧНАЯ модель пользователя (ai/services/user_models.py). Ключ вида
         # ``User_<pk>``: резолвится ТОЛЬКО владельцем — чужой ключ не
         # находится и уходит в общий «model_not_found». Личные модели НЕ
@@ -123,7 +123,7 @@ class ModelCaller:
                     error_message=error_text,
                     is_error=True,
                 )
-            response = await call_user_model(personal, message, client_id)
+            response = await call_user_model(personal, message, client_id, images=images)
             return self._build_result(response, personal.title, language)
 
         normalized_key = _resolve_model_key(self.registry, model_key) or _resolve_legacy_alias(model_key)
@@ -139,16 +139,30 @@ class ModelCaller:
                 is_error=True,
             )
 
+        # Защита в глубину: изображение нельзя отдать text-only провайдеру.
+        if images and not supports_images(handler):
+            error_text = ws_text(language, "file_requires_vision")
+            return ModelCallResult(
+                response_text=error_text,
+                model_title=title,
+                error_message=error_text,
+                is_error=True,
+            )
+
         try:
             # ``think`` — клиентский переключатель рассуждений (кнопка Think):
             # kwarg в хендлер уходит ТОЛЬКО у провайдера с API-переключателем
             # (ollama, docs.ollama.com/capabilities/thinking) и только когда
             # клиент его прислал; None / прочие провайдеры — вызов без kwarg
             # (поле в запрос не подставляется, поведение модели по умолчанию).
+            # ``images`` — только провайдерам из supports_images (ollama,
+            # openrouter); остальным не передаём.
+            kwargs = {}
             if think is not None and supports_think(handler):
-                response = await handler(message, client_id, think=bool(think))
-            else:
-                response = await handler(message, client_id)
+                kwargs["think"] = bool(think)
+            if images and supports_images(handler):
+                kwargs["images"] = images
+            response = await handler(message, client_id, **kwargs)
         except Exception as exc:
             friendly, detailed = humanize_model_error(str(exc), include_detail=True, language=language)
             return ModelCallResult(

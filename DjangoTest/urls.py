@@ -31,7 +31,7 @@ from ai.views import (
     set_password_view,
     get_groq_limits_view,
     wizard_seen_view,
-    upload_pdf_view,
+    upload_file_view,
 )
 
 urlpatterns = [
@@ -51,7 +51,9 @@ urlpatterns = [
     path('ai/api/get-solution-result/', get_solution_result_view, name='get_solution_result'),
     path('ai/api/dl-test-data/', get_dl_test_data_view, name='get_dl_test_data'),
     path('ai/api/wizard-seen/', wizard_seen_view, name='ai_wizard_seen'),
-    path('ai/api/pdf/', upload_pdf_view, name='upload_pdf'),
+    path('ai/api/file/', upload_file_view, name='upload_file'),
+    # Легаси-алиас для открытых вкладок со старым JS (тот же view).
+    path('ai/api/pdf/', upload_file_view, name='upload_pdf'),
     path('ai/api/check-ai/', check_ai_api.api_index, name='dl_check_ai_index'),
     path('ai/api/check-ai/single/', check_ai_api.single_check, name='dl_check_ai_single'),
     path('ai/api/check-ai/similar/', check_ai_api.similar_check, name='dl_check_ai_similar'),

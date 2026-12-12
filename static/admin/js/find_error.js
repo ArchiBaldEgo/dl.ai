@@ -31,20 +31,23 @@ function sendMessage(event) {
         return;
     }
 
-    var value = document.querySelector("#select").value;
+    var value = getSelectedModelKey();
     var language = document.querySelector("#selectLang").value;
     var taskInput = document.getElementById("taskText");
     var codeInput = document.getElementById("codeText");
     var progLng = document.querySelector("#selectProgLng").value;
     var topic = document.querySelector("#selectTheme").value;
     var preprompt = document.querySelector("#selectPrompt").value;
+    var attachment = getAttachmentPayload();
+
+    if (fileUploading) { alert(getUiString('fileUploading', "Загрузка файла…")); return; }
 
     if (!value) {
         alert(getUiString('noModelsToday', "Сегодня нет доступных моделей. Повторите позже."));
         return;
     }
 
-    if (!taskInput.value.trim() && !codeInput.value.trim()) {
+    if (!taskInput.value.trim() && !codeInput.value.trim() && !attachment) {
         alert(getUiString('enterTaskOrCode', "Пожалуйста, введите условие задачи или код программы"));
         return;
     }
@@ -52,10 +55,16 @@ function sendMessage(event) {
         alert(getUiString('chooseProgLangFirst', "Выберите язык программирования перед отправкой"));
         return;
     }
+    if (attachment && attachment.kind === 'image' && !currentModelSupportsVision()) {
+        alert(getUiString('fileRequiresVision', "Картинку можно приложить только к модели со зрением. Выберите другую модель."));
+        clearPendingFile(false);
+        updateFileUi();
+        return;
+    }
 
     if (!confirmTopicWithoutPreprompt()) return;
 
-    ws.send(JSON.stringify({
+    var payload = {
         type: '3',
         message: taskInput.value,
         value: value,
@@ -65,7 +74,10 @@ function sendMessage(event) {
         topic: topic,
         code: codeInput.value,
         preprompt: preprompt
-    }));
+    };
+    if (attachment) payload.file = attachment;
+    ws.send(JSON.stringify(payload));
+    if (attachment) clearPendingFile(true);
 
     setRequestLock(true);
     notEnter = true;
@@ -87,24 +99,33 @@ function simulateSend() {
         return;
     }
 
-    var value = document.querySelector("#select").value;
+    var value = getSelectedModelKey();
     var language = document.querySelector("#selectLang").value;
     var input = document.getElementById("taskText");
+    var codeInput = document.getElementById("codeText");
     var progLng = document.querySelector("#selectProgLng").value;
     var topic = document.querySelector("#selectTheme").value;
     var preprompt = document.querySelector("#selectPrompt").value;
+    var attachment = getAttachmentPayload();
 
-    if (!input.value.trim()) {
+    if (fileUploading) { updateVoiceStatus(getUiString('fileUploading', "Загрузка файла…")); return; }
+    if (!input.value.trim() && !codeInput.value.trim() && !attachment) {
         return;
     }
     if (!progLng) {
         updateVoiceStatus(getVoiceStatusText('select_prog_lang'));
         return;
     }
+    if (attachment && attachment.kind === 'image' && !currentModelSupportsVision()) {
+        updateVoiceStatus(getUiString('fileRequiresVision', ""));
+        clearPendingFile(false);
+        updateFileUi();
+        return;
+    }
 
     if (!confirmTopicWithoutPreprompt()) return;
 
-    ws.send(JSON.stringify({
+    var payload = {
         type: '3',
         message: input.value,
         value: value,
@@ -113,8 +134,11 @@ function simulateSend() {
         progLng: progLng,
         topic: topic,
         preprompt: preprompt,
-        code: document.getElementById("codeText").value
-    }));
+        code: codeInput.value
+    };
+    if (attachment) payload.file = attachment;
+    ws.send(JSON.stringify(payload));
+    if (attachment) clearPendingFile(true);
 
     setRequestLock(true);
     notEnter = true;
@@ -215,6 +239,7 @@ window.onload = function () {
     updateVoiceStatus(getVoiceStatusText('ready'));
     initSelectionPersistence();
     initModelLimitsWidget();
+    initFileAttach();
 
     // Инициализация чекбокса think-блоков
     const speakThinkCheckbox = document.getElementById('speakThinkContent');

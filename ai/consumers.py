@@ -17,7 +17,12 @@ from .constants import MOSCOW_TZ
 from .i18n import ws_text
 from .model_clients import registry
 from .model_clients.exceptions import humanize_model_error
-from .services.pdf_upload import pdf_supports_vision, sanitize_filename
+from .services.file_upload import (
+    attachment_owner,
+    file_supports_vision,
+    sanitize_filename,
+    take_image_token,
+)
 from .services import (
     LogWriter,
     MessageComposer,
@@ -284,20 +289,67 @@ class MyConsumer(AsyncWebsocketConsumer):
         language = data.get("language", "Russian")
         model_key = data.get("value", "DeepSeek_R1")
 
-        # PDF — только в чате и только моделям со зрением. Проверка на сервере
-        # обязательна: клиентский гейт (data-vision) обходится правкой JS.
-        # В модель уходит лишь текст, извлечённый /ai/api/pdf/.
-        pdf_info = data.get("pdf")
-        if pdf_info:
-            if message_type != "1" or not isinstance(pdf_info, dict):
+        # Вложение — во всех режимах (type 1/2/3). Текст/PDF/DOCX/XLSX уже
+        # извлечены сервером и доступны любой модели; картинка — только модели
+        # со зрением, а её байты лежат в кэше под одноразовым токеном (base64
+        # через WS и в логи не ходит). Клиентский гейт обходится правкой JS,
+        # поэтому проверка на сервере обязательна.
+        attachment = data.get("file")
+        if attachment is None:
+            legacy_pdf = data.get("pdf")
+            if legacy_pdf is not None:
+                if not isinstance(legacy_pdf, dict):
+                    await self.send(text_data=_with_status(
+                        ws_text(language, "file_bad"), "error"))
+                    return
+                attachment = {**legacy_pdf, "kind": legacy_pdf.get("kind") or "pdf"}
+        images = None
+        if attachment is not None:
+            if not isinstance(attachment, dict):
                 await self.send(text_data=_with_status(
-                    ws_text(language, "pdf_chat_only"), "error"))
+                    ws_text(language, "file_unsupported_type"), "error"))
                 return
-            vision_ok = await sync_to_async(pdf_supports_vision)(model_key, self.user)
-            if not vision_ok:
+            kind = str(attachment.get("kind") or "").strip()
+            if kind not in ("text", "pdf", "docx", "xlsx", "image"):
                 await self.send(text_data=_with_status(
-                    ws_text(language, "pdf_requires_vision"), "error"))
+                    ws_text(language, "file_unsupported_type"), "error"))
                 return
+            attachment["kind"] = kind
+            if kind == "image":
+                # Инлайновые байты через WS запрещены — только токен кэша.
+                if attachment.get("data") or attachment.get("base64") or not attachment.get("token"):
+                    await self.send(text_data=_with_status(
+                        ws_text(language, "file_bad"), "error"))
+                    return
+                vision_ok = await sync_to_async(file_supports_vision)(model_key, self.user)
+                if not vision_ok:
+                    await self.send(text_data=_with_status(
+                        ws_text(language, "file_requires_vision"), "error"))
+                    return
+                owner = attachment_owner(self.user, self.user_info)
+                stored = await sync_to_async(take_image_token)(
+                    attachment.get("token"), owner,
+                )
+                if not stored:
+                    await self.send(text_data=_with_status(
+                        ws_text(language, "file_token_expired"), "error"))
+                    return
+                images = [{
+                    "mime": stored.get("mime") or "image/png",
+                    "data": stored.get("data") or b"",
+                }]
+                attachment = {
+                    "kind": "image",
+                    "name": stored.get("name") or attachment.get("name") or "image",
+                    "mime": stored.get("mime") or "image/png",
+                }
+            elif not str(attachment.get("text") or "").strip():
+                await self.send(text_data=_with_status(
+                    ws_text(language, "file_bad"), "error"))
+                return
+            # Нормализованное вложение — композеру (data["pdf"] больше не нужен).
+            data["file"] = attachment
+            data.pop("pdf", None)
 
         prog_lng_id = data.get("progLng") if message_type in ("2", "3") else None
         topic_id = data.get("topic") if message_type in ("2", "3") else None
@@ -343,14 +395,14 @@ class MyConsumer(AsyncWebsocketConsumer):
         message, log_mode = await self.composer.compose(compose_data, getattr(self, "old_language", None))
         self.old_language = language
 
-        # В ленте «Вы: …» не показываем извлечённый текст PDF (иначе он
+        # В ленте «Вы: …» не показываем извлечённый текст файла (иначе он
         # вываливается в чат простынёй) — только сообщение и имя файла.
         display_message = message
-        if pdf_info:
+        if attachment:
             raw_message = str(data.get("message") or "").strip()
             display_message = "\n".join(filter(None, [
                 raw_message,
-                f"📄 {sanitize_filename(pdf_info.get('name'))}",
+                f"📎 {sanitize_filename(attachment.get('name'))}",
             ]))
 
         start_time = timezone.now()
@@ -387,7 +439,7 @@ class MyConsumer(AsyncWebsocketConsumer):
         think = bool(raw_think) if isinstance(raw_think, bool) else None
         result = await self.caller.call(
             message, self.client_id, model_key, language=language, think=think,
-            user=self.user)
+            user=self.user, images=images)
         end_time = timezone.now()
 
         # Treat empty response as an error, not a success.

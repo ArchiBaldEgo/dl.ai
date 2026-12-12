@@ -309,6 +309,11 @@ AI_WS_RATE_LIMIT = int(os.getenv("AI_WS_RATE_LIMIT", "120"))
 AI_HTTP_RATE_LIMIT = int(os.getenv("AI_HTTP_RATE_LIMIT", "60"))
 AI_RATE_LIMIT_WINDOW = int(os.getenv("AI_RATE_LIMIT_WINDOW", "60"))
 
+# Максимальный размер файла, прикладываемого к сообщению (МБ). Читается
+# ai/services/file_upload.py::max_size_mb(); легаси-ключ AI_PDF_MAX_SIZE_MB
+# используется там же, только если этот пуст/0.
+AI_FILE_MAX_SIZE_MB = int(os.getenv("AI_FILE_MAX_SIZE_MB", "10"))
+
 # When Web DeepSeek is detected as down, restart the WebPools/ deepseek site and re-check once.
 AI_WEB_DEEPSEEK_AUTORECOVERY = _env_bool("AI_WEB_DEEPSEEK_AUTORECOVERY", default=True)
 

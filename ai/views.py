@@ -79,11 +79,13 @@ from .services.user_models import (
     user_model_rows,
 )
 from .services.user_directory import search_users_for_sharing
-from .services.pdf_upload import (
-    PdfValidationError,
-    max_size_mb as pdf_max_size_mb,
-    pdf_supports_vision,
-    validate_pdf_upload,
+from .services.file_upload import (
+    FileValidationError,
+    attachment_owner,
+    file_supports_vision,
+    max_size_mb as file_max_size_mb,
+    store_image_token,
+    validate_file_upload,
 )
 from .services.onboarding import (
     MARK_URL_USER,
@@ -508,9 +510,9 @@ def _render_ai_page(request, template_name, extra_context=None,
         # реально доступна (super/staff/page.admin: «Разработчик промптов»+).
         'can_access_admin': can_access_admin(request.user),
         'active_page': active_page,
-        # Лимит PDF — один источник (ai/services/pdf_upload.py) для сервера
+        # Лимит файла — один источник (ai/services/file_upload.py) для сервера
         # и клиентской предпроверки размера.
-        'pdf_max_size_mb': pdf_max_size_mb(),
+        'file_max_size_mb': file_max_size_mb(),
     }
     if wizard_scope:
         context["ai_wizard"] = _user_wizard_payload(request, wizard_scope)
@@ -1556,27 +1558,37 @@ def transcribe_audio(request):
 
 
 @require_http_methods(["POST"])
-def upload_pdf_view(request):
-    """Загрузка PDF в чат: строгая проверка + извлечение только текста.
+def upload_file_view(request):
+    """Загрузка файла в чат: строгая проверка + извлечение текста.
 
-    Доступно любому пользователю страниц чата (_has_page_access, как у страниц),
-    НО только для модели со зрением: ключ модели приходит в POST ``model`` и
-    перепроверяется на сервере (реестр/личная модель). Извлечённый текст уходит
-    в браузер и затем в WS-payload; сам файл не сохраняется.
+    Доступно любому пользователю страниц чата (_has_page_access, как у страниц).
+    Текст/PDF/DOCX/XLSX извлекаются в текст и доступны любой модели; картинка
+    разрешена только модели со зрением (ключ приходит в POST ``model`` и
+    перепроверяется на сервере). Байты картинки в JSON не возвращаются — только
+    одноразовый токен; сами байты лежат в Django-кэше до WS-запроса.
     """
     if not _has_page_access(request):
         return _deny_access(request, as_json=True)
     if not _is_ai_app_enabled():
-        return JsonResponse({"ok": False, "code": "pdf_bad"}, status=404)
+        return JsonResponse({"ok": False, "code": "file_bad"}, status=404)
     model_key = str(request.POST.get("model") or "").strip()
-    if not pdf_supports_vision(model_key, request.user):
-        return JsonResponse(
-            {"ok": False, "code": "pdf_requires_vision"}, status=403,
-        )
     try:
-        info = validate_pdf_upload(request.FILES.get("file"))
-    except PdfValidationError as exc:
-        return JsonResponse({"ok": False, "code": exc.code}, status=400)
+        info = validate_file_upload(request.FILES.get("file"))
+        if info.get("kind") == "image":
+            if not file_supports_vision(model_key, request.user):
+                return JsonResponse(
+                    {"ok": False, "code": "file_requires_vision"}, status=403,
+                )
+            owner = attachment_owner(
+                request.user, request.session.get("external_user_info"),
+            )
+            data = info.pop("data", b"")
+            info["token"] = store_image_token(
+                owner, info["name"], info.get("mime") or "image/png", data,
+            )
+    except FileValidationError as exc:
+        status = 503 if exc.code == "file_store_unavailable" else 400
+        return JsonResponse({"ok": False, "code": exc.code}, status=status)
     return JsonResponse({"ok": True, **info})
 
 
