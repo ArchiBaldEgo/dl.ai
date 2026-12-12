@@ -108,7 +108,7 @@
                 "#adminPanelTopBtn": { title: "Admin panel", text: "The admin panel entry button. It is shown only if you have the rights: “Prompt developer” or higher." },
                 "#messages": { title: "History", text: "History: everything you write and the model answers appears here." },
                 "#messageText": { title: "Type your question here", text: "Just type your question into this field." },
-                "#pdfAttachBtn": { title: "PDF in chat", text: "You can attach a PDF file here — only for models with vision (they show a “Vision” badge on the “Model status” page). The server reads the file and passes only the text to the model; the file itself is never stored. Models without vision have no such button. Don’t need it — skip." },
+                "#fileAttachBtn": { title: "File in chat", text: "Here you can attach a file or an image. Text files, PDF, DOCX and XLSX are available to any model: the server extracts the text and passes it to the model; the file itself is never stored. Images are allowed only for models with vision (they show a “Vision” badge on the “Model status” page). Don’t need it — skip." },
                 '.buttons-block button[type="submit"]': { title: "The “Send” button", text: "When the question is written, click this button." },
                 '#clearContextBtn': { title: "Erase everything", text: "This button clears the conversation and starts over." }
             },
@@ -138,7 +138,7 @@
                 "#ai-um-provider": { title: "Provider", text: "Choose where the model is registered. The API address will be filled in automatically; you can adjust it in the “Base URL” field if needed." },
                 '#ai-um-form input[name="model_id"]': { title: "Model ID", text: "The exact model name at the provider — for example, gpt-4o-mini or llama3. If it is wrong, the model will not answer." },
                 '#ai-um-form input[name="api_key"]': { title: "API key", text: "Your secret key from the provider. It is stored encrypted and never shown. When editing a model, leave the field empty to keep the key." },
-                ".ai-um-row-checks": { title: "Model capabilities", text: "Tick “Vision” if the model accepts images (needed for PDF in chat) and “Think” if it can reason. “Public” makes the model visible to all users." },
+                ".ai-um-row-checks": { title: "Model capabilities", text: "Tick “Vision” if the model accepts images (needed for images in chat) and “Think” if it can reason. “Public” makes the model visible to all users." },
                 "#ai-um-save": { title: "Save", text: "Fill in the form and click. The model appears in the list below and in the model selector on all pages." },
                 "#ai-um-table": { title: "My models", text: "All your models: “Edit” — change, “Delete” — remove, “Access” — grant it to a specific person." }
             }
@@ -156,7 +156,7 @@
                 "#adminPanelTopBtn": { title: "Panneau admin", text: "Le bouton d’entrée du panneau admin. Il s’affiche seulement si tu as les droits : « Développeur de prompts » ou plus." },
                 "#messages": { title: "Historique", text: "Historique : tout ce que tu écris et que le modèle répond s’affiche ici." },
                 "#messageText": { title: "Tu écris ta question ici", text: "Écris simplement ta question dans ce champ." },
-                "#pdfAttachBtn": { title: "PDF dans le chat", text: "Ici, tu peux joindre un fichier PDF — uniquement pour les modèles dotés de la vision (ils ont un badge « Vision » sur la page « État des modèles »). Le serveur lit le fichier et transmet seulement le texte au modèle ; le fichier lui-même n’est jamais conservé. Les modèles sans vision n’ont pas ce bouton. Pas besoin — passe." },
+                "#fileAttachBtn": { title: "Fichier dans le chat", text: "Ici, tu peux joindre un fichier ou une image. Les fichiers texte, PDF, DOCX et XLSX sont disponibles pour tous les modèles : le serveur extrait le texte et le transmet au modèle ; le fichier lui-même n’est jamais conservé. Les images ne sont autorisées que pour les modèles dotés de la vision (ils ont un badge « Vision » sur la page « État des modèles »). Pas besoin — passe." },
                 '.buttons-block button[type="submit"]': { title: "Le bouton « Envoyer »", text: "Quand la question est écrite, clique sur ce bouton." },
                 '#clearContextBtn': { title: "Tout effacer", text: "Ce bouton efface la conversation et recommence." }
             },
@@ -186,7 +186,7 @@
                 "#ai-um-provider": { title: "Fournisseur", text: "Choisis où le modèle est enregistré. L’adresse de l’API se remplit toute seule ; tu peux la corriger dans le champ « Adresse de base »." },
                 '#ai-um-form input[name="model_id"]': { title: "ID du modèle", text: "Le nom exact du modèle chez le fournisseur — par exemple gpt-4o-mini ou llama3. S’il est faux, le modèle ne répondra pas." },
                 '#ai-um-form input[name="api_key"]': { title: "Clé API", text: "Ta clé secrète du fournisseur. Elle est stockée chiffrée et jamais affichée. Lors d’une modification, laisse le champ vide pour garder la clé." },
-                ".ai-um-row-checks": { title: "Capacités du modèle", text: "Coche « Vision » si le modèle accepte des images (nécessaire pour les PDF dans le chat) et « Think » s’il sait raisonner. « Public » rend le modèle visible à tous." },
+                ".ai-um-row-checks": { title: "Capacités du modèle", text: "Coche « Vision » si le modèle accepte des images (nécessaire pour les images dans le chat) et « Think » s’il sait raisonner. « Public » rend le modèle visible à tous." },
                 "#ai-um-save": { title: "Enregistrer", text: "Remplis le formulaire puis clique. Le modèle apparaît dans la liste ci-dessous et dans le sélecteur de modèles de toutes les pages." },
                 "#ai-um-table": { title: "Mes modèles", text: "Tous tes modèles : « Modifier » — changer, « Supprimer » — retirer, « Accès » — l’accorder à une personne précise." }
             }
@@ -314,7 +314,7 @@
             { sel: "#adminPanelTopBtn", rank: 19, title: "Админ-Панель", text: "Кнопка входа в админ-панель. Видна, только если у тебя есть права: «Разработчик промптов» и выше.", pos: "bottom", roles: ["super", "staff", "prompt_dev"] },
             { sel: "#messages", rank: 20, title: "История", text: "История: всё, что ты пишешь и что отвечает модель, видно здесь.", pos: "center" },
             { sel: "#messageText", rank: 21, title: "Здесь пишешь вопрос", text: "Просто печатай свой вопрос в это поле.", pos: "top" },
-            { sel: "#pdfAttachBtn", rank: 22, title: "PDF в чате", text: "Сюда можно приложить PDF-файл — только для моделей со зрением (у них в «Состоянии моделей» есть значок «Зрение»). Сервер читает файл и передаёт модели только текст; сам файл нигде не сохраняется. У модели без зрения этой кнопки нет. Не нужно — пропусти.", pos: "top" },
+            { sel: "#fileAttachBtn", rank: 22, title: "Файл в чате", text: "Сюда можно приложить файл или картинку. Текстовые файлы, PDF, DOCX и XLSX доступны любой модели: сервер извлекает текст и передаёт его модели, сам файл нигде не сохраняется. Картинки — только для моделей со зрением (у них в «Состоянии моделей» есть значок «Зрение»). Не нужно — пропусти.", pos: "top" },
             { sel: '.buttons-block button[type="submit"]', rank: 23, title: "Кнопка «Отправить»", text: "Написал вопрос — жми эту кнопку.", pos: "top" },
             { sel: '#clearContextBtn', rank: 24, title: "Стереть всё", text: "Эта кнопка стирает переписку и начинает сначала.", pos: "top" }
         ],
@@ -356,7 +356,7 @@
             { sel: "#ai-um-provider", rank: 22, title: "Провайдер", text: "Выбери, где зарегистрирована модель. От этого зависит адрес API, который подставится сам; при необходимости его можно поправить в поле «Базовый адрес».", pos: "bottom" },
             { sel: '#ai-um-form input[name="model_id"]', rank: 23, title: "ID модели", text: "Точное имя модели у провайдера — например, gpt-4o-mini или llama3. Если ошибиться, модель не ответит.", pos: "bottom" },
             { sel: '#ai-um-form input[name="api_key"]', rank: 24, title: "Ключ API", text: "Твой секретный ключ от провайдера. Он хранится зашифрованным и никому не показывается. При правке модели оставь поле пустым, чтобы не менять ключ.", pos: "bottom" },
-            { sel: ".ai-um-row-checks", rank: 25, title: "Возможности модели", text: "Отметь «Зрение», если модель принимает изображения (это нужно для PDF в чате), и «Think», если она умеет рассуждать. «Публичная» — модель увидят все пользователи.", pos: "bottom" },
+            { sel: ".ai-um-row-checks", rank: 25, title: "Возможности модели", text: "Отметь «Зрение», если модель принимает изображения (это нужно для картинок в чате), и «Think», если она умеет рассуждать. «Публичная» — модель увидят все пользователи.", pos: "bottom" },
             { sel: "#ai-um-save", rank: 26, title: "Сохранить", text: "Заполнил — жми. Модель сразу появится в списке ниже и в селекторе моделей на всех страницах.", pos: "top" },
             { sel: "#ai-um-table", rank: 27, title: "Мои модели", text: "Здесь все твои модели: «Править» — изменить, «Удалить» — убрать, «Доступ» — выдать конкретному человеку.", pos: "top" }
         ],

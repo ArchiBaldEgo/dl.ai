@@ -184,7 +184,7 @@ def _get_client() -> Client:
 
 def _stream_once(
     model: str, msg: str, temperature: float, num_predict: int,
-    think: bool | None = None,
+    think: bool | None = None, images: list[dict] | None = None,
 ) -> Tuple[str, int, str, str, int]:
     """Синхронный streaming-вызов ollama.chat (запускается через asyncio.to_thread).
 
@@ -224,9 +224,18 @@ def _stream_once(
     prompt_tokens = 0
     done_reason = ""
     extra_kwargs: dict = {"think": think} if think is not None else {}
+    message_payload: dict = {"role": "user", "content": msg}
+    # Ollama принимает изображения полем ``images`` сообщения (сырые байты).
+    if images:
+        payloads = [
+            image.get("data") for image in images
+            if isinstance(image, dict) and image.get("data")
+        ]
+        if payloads:
+            message_payload["images"] = payloads
     for chunk in client.chat(
         model=model,
-        messages=[{"role": "user", "content": msg}],
+        messages=[message_payload],
         options={"temperature": temperature, "num_predict": num_predict},
         stream=True,
         **extra_kwargs,
@@ -249,7 +258,7 @@ def _stream_once(
 
 def _chat_sync(
     model: str, msg: str, temperature: float, num_predict: int,
-    think: bool | None = None,
+    think: bool | None = None, images: list[dict] | None = None,
 ) -> Tuple[str, int, str]:
     """Запускает ``_stream_once`` под per-process семафором конкурентности.
 
@@ -269,7 +278,7 @@ def _chat_sync(
                 waited, _SEM_SIZE, model,
             )
     try:
-        return _stream_once(model, msg, temperature, num_predict, think)
+        return _stream_once(model, msg, temperature, num_predict, think, images)
     finally:
         sem.release()
 
@@ -319,6 +328,7 @@ async def _ask_ollama(
     num_predict: int | None = None,
     think: bool | None = None,
     fallback_to_thinking: bool | None = None,
+    images: list[dict] | None = None,
 ) -> Tuple[str, int, bool, bool, int]:
     """Общий обработчик для всех моделей Ollama. Обычный чат без инструментов.
 
@@ -353,7 +363,7 @@ async def _ask_ollama(
     for attempt in range(1, attempts + 1):
         try:
             result = await asyncio.to_thread(
-                _chat_sync, model_id, msg, temperature, num_predict, think,
+                _chat_sync, model_id, msg, temperature, num_predict, think, images,
             )
             break
         except Exception as exc:  # ollama.ResponseError / httpx исключения / прочее
@@ -417,12 +427,14 @@ def _ollama_handler_factory(model_key: str, cfg: dict):
     # None — поле в запрос не подставляется вовсе (поведение модели по умолчанию,
     # совместимость с вызовами без аргумента — ModelCaller передаёт kwarg только
     # при think is not None и провайдере ollama, см. model_clients.supports_think).
-    async def handler(msg: str, user_id: int, *, think: bool | None = None) -> Tuple[str, int, bool]:
+    async def handler(msg: str, user_id: int, *, think: bool | None = None,
+                      images: list[dict] | None = None) -> Tuple[str, int, bool]:
         if think is False and thinking_always:
             return await _ask_ollama(
                 msg, user_id, model_id, think=None, fallback_to_thinking=False,
+                images=images,
             )
-        return await _ask_ollama(msg, user_id, model_id, think=think)
+        return await _ask_ollama(msg, user_id, model_id, think=think, images=images)
 
     return handler
 
@@ -441,9 +453,10 @@ def _nothink_handler_factory(model_key: str, cfg: dict):
     model_id = cfg["model"]
     think_arg = None if cfg.get("thinking_always") else False
 
-    async def handler(msg: str, user_id: int) -> Tuple[str, int, bool]:
+    async def handler(msg: str, user_id: int, *, images: list[dict] | None = None) -> Tuple[str, int, bool]:
         return await _ask_ollama(
             msg, user_id, model_id, think=think_arg, fallback_to_thinking=False,
+            images=images,
         )
 
     return handler

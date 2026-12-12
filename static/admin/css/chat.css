@@ -969,8 +969,8 @@
     font-size: 13px;
 }
 
-.ai-page--chat .pdf-attach-btn,
-.ai-page--chat .pdf-attach-clear {
+.ai-page--chat .file-attach-btn,
+.ai-page--chat .file-attach-clear {
     height: 32px;
     border-radius: 999px;
     font-size: 13px;

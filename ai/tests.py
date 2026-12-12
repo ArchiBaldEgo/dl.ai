@@ -2176,8 +2176,51 @@ class ModelCapabilitiesTests(SimpleTestCase):
                 self.assertIsInstance(value, bool)
 
 
-class PdfUploadServiceTests(SimpleTestCase):
-    """Строгая загрузка PDF: magic-байты, шифрование, активное содержимое, текст."""
+_PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+_WEBP_BYTES = b"RIFF" + b"\x00\x00\x00\x00" + b"WEBP" + b"\x00" * 8
+
+
+def _docx_zip(paragraphs=("Hello DOCX",), extra=None, document_xml=None):
+    """Минимальный DOCX (zip с ``word/document.xml``) для тестов."""
+    import zipfile
+    from io import BytesIO
+
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        if document_xml is None:
+            body = "".join(
+                f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>" for text in paragraphs
+            )
+            document_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                'wordprocessingml/2006/main">'
+                f"<w:body>{body}</w:body></w:document>"
+            )
+        archive.writestr("word/document.xml", document_xml)
+        for name, data in (extra or {}).items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def _xlsx_bytes(rows=((1, "a"), (2, "b"))):
+    """Минимальный XLSX через openpyxl."""
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    for row in rows:
+        sheet.append(list(row))
+    buffer = BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    return buffer.getvalue()
+
+
+class FileUploadServiceTests(SimpleTestCase):
+    """Загрузка файлов: типы, лимиты, извлечение текста, токены картинок."""
 
     @staticmethod
     def _blank_pdf(encrypt=None, open_action=False):
@@ -2196,121 +2239,654 @@ class PdfUploadServiceTests(SimpleTestCase):
         return buffer.getvalue()
 
     @staticmethod
-    def _upload(name, data, content_type="application/pdf"):
+    def _upload(name, data, content_type="application/octet-stream"):
         from django.core.files.uploadedfile import SimpleUploadedFile
 
         return SimpleUploadedFile(name, data, content_type=content_type)
 
-    def test_rejects_non_pdf_extension_and_magic(self):
-        from ai.services.pdf_upload import PdfValidationError, validate_pdf_upload
+    def _assert_code(self, name, data, code):
+        from ai.services.file_upload import FileValidationError, validate_file_upload
 
-        with self.assertRaises(PdfValidationError) as ctx:
-            validate_pdf_upload(self._upload("doc.txt", b"%PDF-1.3\n%%EOF"))
-        self.assertEqual(ctx.exception.code, "pdf_only")
+        with self.assertRaises(FileValidationError) as ctx:
+            validate_file_upload(self._upload(name, data))
+        self.assertEqual(ctx.exception.code, code)
 
-        with self.assertRaises(PdfValidationError) as ctx:
-            validate_pdf_upload(self._upload("doc.pdf", b"<html>hello</html>"))
-        self.assertEqual(ctx.exception.code, "pdf_only")
+    def test_text_utf8_bom_and_cp1251(self):
+        from ai.services.file_upload import validate_file_upload
 
-    def test_rejects_encrypted_pdf(self):
-        from ai.services.pdf_upload import PdfValidationError, validate_pdf_upload
+        info = validate_file_upload(
+            self._upload("note.txt", "﻿Привет".encode("utf-8")),
+        )
+        self.assertEqual(info["kind"], "text")
+        self.assertEqual(info["text"], "Привет")
+        self.assertFalse(info["truncated"])
 
-        with self.assertRaises(PdfValidationError) as ctx:
-            validate_pdf_upload(self._upload("secret.pdf", self._blank_pdf(encrypt="pw")))
-        self.assertEqual(ctx.exception.code, "pdf_encrypted")
+        info = validate_file_upload(
+            self._upload("note.txt", "Привет".encode("cp1251")),
+        )
+        self.assertEqual(info["text"], "Привет")
 
-    def test_rejects_active_content(self):
-        from ai.services.pdf_upload import PdfValidationError, validate_pdf_upload
+    def test_text_is_sanitized_and_capped(self):
+        from ai.services.file_upload import validate_file_upload
 
-        with self.assertRaises(PdfValidationError) as ctx:
-            validate_pdf_upload(self._upload("bad.pdf", self._blank_pdf(open_action=True)))
-        self.assertEqual(ctx.exception.code, "pdf_active_content")
+        payload = ("A" * 50) + "\r\n\r\n\r\n" + ("B" * 50)
+        info = validate_file_upload(self._upload("a.py", payload.encode("utf-8")))
+        self.assertEqual(info["text"], ("A" * 50) + "\n\n" + ("B" * 50))
 
-    def test_blank_pdf_has_no_text(self):
-        from ai.services.pdf_upload import PdfValidationError, validate_pdf_upload
+        info = validate_file_upload(self._upload("long.txt", b"a" * 60001))
+        self.assertTrue(info["truncated"])
+        self.assertEqual(len(info["text"]), 60000)
 
-        with self.assertRaises(PdfValidationError) as ctx:
-            validate_pdf_upload(self._upload("blank.pdf", self._blank_pdf()))
-        self.assertEqual(ctx.exception.code, "pdf_no_text")
+    def test_binary_and_empty_text_rejected(self):
+        self._assert_code("bin.txt", b"\x00\x01\x02\x03", "file_binary")
+        self._assert_code("empty.txt", b"", "file_bad")
+        self._assert_code("space.txt", b"  \r\n\t ", "file_no_text")
 
-    def test_rejects_oversized_upload(self):
+    def test_unsupported_extensions(self):
+        for name in ("a.exe", "a.zip", "a.svg", "a.doc", "a.docm", "a.xls", "a.xlsm", "a.bin"):
+            with self.subTest(name=name):
+                self._assert_code(name, b"payload", "file_unsupported_type")
+
+    def test_size_limit_new_and_legacy_keys(self):
         from django.test import override_settings
 
-        from ai.services.pdf_upload import PdfValidationError, validate_pdf_upload
+        from ai.services.file_upload import max_size_mb
 
-        data = self._blank_pdf()
-        with override_settings(AI_PDF_MAX_SIZE_MB=0):
-            with self.assertRaises(PdfValidationError) as ctx:
-                validate_pdf_upload(self._upload("big.pdf", data))
-        self.assertEqual(ctx.exception.code, "pdf_too_large")
+        with override_settings(AI_FILE_MAX_SIZE_MB=0, AI_PDF_MAX_SIZE_MB=0):
+            self.assertEqual(max_size_mb(), 10)
+        with override_settings(AI_FILE_MAX_SIZE_MB=5):
+            self.assertEqual(max_size_mb(), 5)
+        with override_settings(AI_FILE_MAX_SIZE_MB=0, AI_PDF_MAX_SIZE_MB=7):
+            self.assertEqual(max_size_mb(), 7)
+
+        with override_settings(AI_FILE_MAX_SIZE_MB=1, AI_PDF_MAX_SIZE_MB=0):
+            self._assert_code("big.txt", b"a" * (1024 * 1024 + 1), "file_too_large")
+        with override_settings(AI_FILE_MAX_SIZE_MB=0, AI_PDF_MAX_SIZE_MB=1):
+            self._assert_code("big.txt", b"a" * (1024 * 1024 + 1), "file_too_large")
+
+    def test_pdf_regression(self):
+        self._assert_code("doc.pdf", b"<html>hello</html>", "file_bad")
+        self._assert_code("secret.pdf", self._blank_pdf(encrypt="pw"), "file_encrypted")
+        self._assert_code("bad.pdf", self._blank_pdf(open_action=True), "file_active_content")
+        self._assert_code("blank.pdf", self._blank_pdf(), "file_no_text")
+
+    def test_docx_extraction_and_guards(self):
+        from ai.services.file_upload import validate_file_upload
+
+        info = validate_file_upload(self._upload("doc.docx", _docx_zip(("Первая", "Вторая"))))
+        self.assertEqual(info["kind"], "docx")
+        self.assertEqual(info["text"], "Первая\nВторая")
+
+        self._assert_code(
+            "macro.docx", _docx_zip(extra={"word/vbaProject.bin": b"x"}),
+            "file_active_content",
+        )
+        self._assert_code(
+            "doctype.docx", _docx_zip(document_xml=b"<!DOCTYPE x><word/>"),
+            "file_active_content",
+        )
+        self._assert_code("notzip.docx", b"plain", "file_bad")
+        self._assert_code("badxml.docx", _docx_zip(document_xml=b"<broken"), "file_bad")
+        self._assert_code(
+            "bomb.docx", _docx_zip(extra={"word/media/blob.bin": b"\x00" * (1024 * 1024)}),
+            "file_bad",
+        )
+
+    def test_xlsx_extraction(self):
+        from ai.services.file_upload import validate_file_upload
+
+        info = validate_file_upload(self._upload("table.xlsx", _xlsx_bytes()))
+        self.assertEqual(info["kind"], "xlsx")
+        self.assertEqual(info["text"], "1\ta\n2\tb")
+        self._assert_code("empty.xlsx", _xlsx_bytes(rows=()), "file_no_text")
+        self._assert_code("bad.xlsx", b"not a zip", "file_bad")
+
+    def test_images_and_magic(self):
+        from ai.services.file_upload import validate_file_upload
+
+        info = validate_file_upload(self._upload("pic.png", _PNG_BYTES))
+        self.assertEqual(info["kind"], "image")
+        self.assertEqual(info["mime"], "image/png")
+        self.assertEqual(info["data"], _PNG_BYTES)
+
+        info = validate_file_upload(
+            self._upload("pic.webp", _WEBP_BYTES),
+        )
+        self.assertEqual(info["mime"], "image/webp")
+
+        # magic решает тип: PNG-байты с расширением .jpg — отказ.
+        self._assert_code("pic.jpg", _PNG_BYTES, "file_bad")
+        self._assert_code("pic.png", b"not an image", "file_bad")
+        self._assert_code("pic.svg", b"<svg/>", "file_unsupported_type")
 
     def test_sanitizes_filename_and_text(self):
-        from ai.services.pdf_upload import sanitize_filename, sanitize_text
+        from ai.services.file_upload import sanitize_filename, sanitize_text
 
         self.assertEqual(sanitize_filename("../../etc/pass\x00wd.pdf"), "passwd.pdf")
         self.assertEqual(sanitize_text("A\x00B\r\n\r\n\r\nC  \nD"), "AB\n\nC\nD")
 
-    def test_build_pdf_block_is_localized_and_capped(self):
-        from ai.services.pdf_upload import build_pdf_block, sanitize_text
+    def test_build_file_block_is_localized(self):
+        from ai.services.file_upload import build_file_block
 
-        pdf = {"name": "lecture.pdf", "pages": 3, "text": "Hello\x00 world", "truncated": False}
-        self.assertIn("Содержимое PDF-файла", build_pdf_block(pdf, "Russian"))
-        self.assertIn("PDF file content", build_pdf_block(pdf, "English"))
-        self.assertIn("Contenu du fichier PDF", build_pdf_block(pdf, "French"))
+        pdf = {"kind": "pdf", "name": "lecture.pdf", "pages": 3, "text": "Hello\x00 world"}
+        self.assertIn("Содержимое PDF-файла", build_file_block(pdf, "Russian"))
+        self.assertIn("PDF file content", build_file_block(pdf, "English"))
+        self.assertIn("Contenu du fichier PDF", build_file_block(pdf, "French"))
         self.assertEqual(
-            build_pdf_block({"name": "x.pdf", "text": "  \x00  "}, "Russian"), "",
+            build_file_block({"kind": "text", "name": "x.txt", "text": "  \x00  "}, "Russian"),
+            "",
         )
-        self.assertEqual(sanitize_text("ok"), "ok")
+        self.assertEqual(build_file_block({"kind": "exe", "text": "x"}), "")
 
-    def test_pdf_supports_vision_uses_registry(self):
-        from ai.services.pdf_upload import pdf_supports_vision
+        docx = {"kind": "docx", "name": "a.docx", "text": "DOCX TEXT"}
+        self.assertTrue(build_file_block(docx, "Russian").startswith(
+            "[Содержимое документа DOCX: a.docx]\nDOCX TEXT"
+        ))
+        truncated = {"kind": "text", "name": "a.txt", "text": "x", "truncated": True}
+        self.assertIn("— обрезано]", build_file_block(truncated, "Russian"))
 
-        self.assertTrue(pdf_supports_vision("Ollama_Gemma_4_Cloud"))
-        self.assertFalse(pdf_supports_vision("Ollama_DeepSeek_V4_Pro_Cloud"))
-        self.assertFalse(pdf_supports_vision("does_not_exist"))
-        self.assertFalse(pdf_supports_vision(""))
+    def test_image_block_is_marker_only(self):
+        from ai.services.file_upload import build_file_block
+
+        block = build_file_block(
+            {"kind": "image", "name": "pic.png", "mime": "image/png", "data": _PNG_BYTES},
+            "Russian",
+        )
+        self.assertEqual(block, "[Изображение: pic.png]")
+        self.assertNotIn("base64", block)
+
+    def test_file_supports_vision_uses_registry(self):
+        from ai.services.file_upload import file_supports_vision
+
+        self.assertTrue(file_supports_vision("Ollama_Gemma_4_Cloud"))
+        self.assertFalse(file_supports_vision("Ollama_DeepSeek_V4_Pro_Cloud"))
+        self.assertFalse(file_supports_vision("does_not_exist"))
+        self.assertFalse(file_supports_vision(""))
         # Личная модель без пользователя не резолвится.
-        self.assertFalse(pdf_supports_vision("User_1"))
+        self.assertFalse(file_supports_vision("User_1"))
+
+    def test_image_token_store_is_single_use_and_owner_bound(self):
+        from ai.services.file_upload import store_image_token, take_image_token
+
+        token = store_image_token("user:1", "pic.png", "image/png", _PNG_BYTES)
+        self.assertTrue(token)
+        # Чужой владелец не получает и НЕ сжигает токен.
+        self.assertIsNone(take_image_token(token, "user:2"))
+        stored = take_image_token(token, "user:1")
+        self.assertEqual(stored["data"], _PNG_BYTES)
+        self.assertEqual(stored["mime"], "image/png")
+        self.assertIsNone(take_image_token(token, "user:1"))
+        self.assertIsNone(take_image_token("", "user:1"))
+
+    def test_image_token_store_failure_is_honest(self):
+        from ai.services import file_upload
+
+        with patch.object(file_upload.cache, "set", side_effect=RuntimeError("down")):
+            with self.assertRaises(file_upload.FileValidationError) as ctx:
+                file_upload.store_image_token("user:1", "pic.png", "image/png", _PNG_BYTES)
+        self.assertEqual(ctx.exception.code, "file_store_unavailable")
+
+    def test_attachment_payload_prefers_file_and_accepts_legacy_pdf(self):
+        from ai.services.file_upload import attachment_payload
+
+        self.assertEqual(
+            attachment_payload({"file": {"kind": "text", "text": "x"}}),
+            {"kind": "text", "text": "x"},
+        )
+        self.assertEqual(
+            attachment_payload({"pdf": {"name": "a.pdf", "text": "x"}}),
+            {"name": "a.pdf", "text": "x", "kind": "pdf"},
+        )
+        self.assertIsNone(attachment_payload({"message": "hi"}))
+        self.assertIsNone(attachment_payload("nope"))
 
 
-class PdfComposerTests(SimpleTestCase):
-    """PDF-блок добавляется к сообщению чата, но не подменяет его."""
+class FileComposerTests(TestCase):
+    """Вложение добавляется к сообщению любого режима, не подменяя его."""
 
     class _Resolver:
         async def resolve_text(self, *args, **kwargs):
             return "SYSTEM"
 
-    def _build(self, data):
+    def _build(self, builder, data):
         import asyncio
 
+        return asyncio.run(builder().build(data, self._Resolver()))
+
+    def test_chat_file_after_message_before_preprompt(self):
         from ai.services.message_composer import ChatModeBuilder
 
-        return asyncio.run(ChatModeBuilder().build(data, self._Resolver()))
-
-    def test_pdf_block_appended_after_user_message(self):
-        message = self._build({
-            "message": "Что здесь написано?",
-            "language": "Russian",
-            "pdf": {"name": "doc.pdf", "pages": 2, "text": "PDF TEXT", "truncated": False},
-        })
-        self.assertTrue(message.startswith("Что здесь написано?"))
-        self.assertIn("[Содержимое PDF-файла: doc.pdf (2 стр.)]", message)
-        self.assertIn("PDF TEXT", message)
-
-    def test_pdf_block_survives_preprompt(self):
-        message = self._build({
+        message = self._build(ChatModeBuilder, {
             "message": "Hi",
             "language": "English",
             "preprompt": "42",
-            "pdf": {"name": "doc.pdf", "pages": 1, "text": "PDF TEXT"},
+            "file": {"kind": "pdf", "name": "doc.pdf", "pages": 1, "text": "PDF TEXT"},
         })
+        self.assertTrue(message.startswith("Hi"))
         self.assertIn("PDF file content", message)
         self.assertIn("Preprompt: SYSTEM", message)
         self.assertLess(message.index("PDF TEXT"), message.index("Preprompt: SYSTEM"))
 
-    def test_empty_pdf_is_ignored(self):
-        message = self._build({"message": "Hi", "language": "English", "pdf": {"text": ""}})
+    def test_chat_legacy_pdf_key_still_composes(self):
+        from ai.services.message_composer import ChatModeBuilder
+
+        message = self._build(ChatModeBuilder, {
+            "message": "Hi",
+            "language": "English",
+            "pdf": {"name": "doc.pdf", "pages": 1, "text": "PDF TEXT"},
+        })
+        self.assertIn("PDF TEXT", message)
+
+    def test_chat_image_is_marker_only(self):
+        from ai.services.message_composer import ChatModeBuilder
+
+        message = self._build(ChatModeBuilder, {
+            "message": "What is this?",
+            "language": "English",
+            "file": {"kind": "image", "name": "pic.png", "mime": "image/png"},
+        })
+        self.assertIn("[Image: pic.png]", message)
+        self.assertNotIn("base64", message)
+
+    def test_solve_and_find_error_include_file(self):
+        from ai.services.message_composer import FindErrorModeBuilder, SolveModeBuilder
+
+        solve = self._build(SolveModeBuilder, {
+            "message": "Задача",
+            "language": "Russian",
+            "programming_language_name": "Python",
+            "preprompt": "42",
+            "file": {"kind": "docx", "name": "a.docx", "text": "FILE TEXT"},
+        })
+        self.assertIn("FILE TEXT", solve)
+        self.assertLess(solve.index("Задача"), solve.index("FILE TEXT"))
+        self.assertLess(solve.index("FILE TEXT"), solve.index("Промпт: SYSTEM"))
+
+        find_error = self._build(FindErrorModeBuilder, {
+            "message": "Задача",
+            "code": "print(1)",
+            "language": "Russian",
+            "programming_language_name": "Python",
+            "file": {"kind": "xlsx", "name": "t.xlsx", "text": "FILE TEXT"},
+        })
+        self.assertIn("FILE TEXT", find_error)
+        self.assertLess(find_error.index("print(1)"), find_error.index("FILE TEXT"))
+
+    def test_empty_file_is_ignored(self):
+        from ai.services.message_composer import ChatModeBuilder
+
+        message = self._build(ChatModeBuilder, {
+            "message": "Hi", "language": "English", "file": {"kind": "text", "text": ""},
+        })
         self.assertEqual(message, "Hi")
+
+
+class UploadFileViewTests(TestCase):
+    """HTTP /ai/api/file/: валидация, vision-гейт картинок, токен вместо байтов."""
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.user = get_user_model().objects.create_user(username="file-user", password="x")
+
+    def _post(self, name, data, model="Ollama_DeepSeek_V4_Pro_Cloud",
+              access=True, enabled=True):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        request = self.factory.post(
+            "/ai/api/file/",
+            data={"model": model, "file": SimpleUploadedFile(name, data)},
+        )
+        request.user = self.user
+        request.session = {}
+        with patch("ai.views._has_page_access", return_value=access), \
+                patch("ai.views._is_ai_app_enabled", return_value=enabled):
+            from ai.views import upload_file_view
+
+            return upload_file_view(request)
+
+    def test_denies_without_page_access(self):
+        response = self._post("a.txt", b"hello", access=False)
+        self.assertEqual(response.status_code, 403)
+
+    def test_404_when_ai_disabled(self):
+        response = self._post("a.txt", b"hello", enabled=False)
+        self.assertEqual(response.status_code, 404)
+
+    def test_text_file_works_for_text_only_model(self):
+        response = self._post("notes.txt", "Привет".encode("utf-8"))
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual(payload["kind"], "text")
+        self.assertEqual(payload["text"], "Привет")
+        self.assertNotIn("data", payload)
+
+    def test_image_requires_vision(self):
+        response = self._post(
+            "pic.png", _PNG_BYTES, model="Ollama_DeepSeek_V4_Pro_Cloud",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(json.loads(response.content)["code"], "file_requires_vision")
+
+    def test_image_with_vision_returns_token_not_bytes(self):
+        from ai.services.file_upload import attachment_owner, take_image_token
+
+        response = self._post("pic.png", _PNG_BYTES, model="Ollama_Gemma_4_Cloud")
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual(payload["kind"], "image")
+        self.assertTrue(payload["token"])
+        self.assertNotIn("data", payload)
+        self.assertNotIn("base64", response.content.decode())
+        stored = take_image_token(payload["token"], attachment_owner(self.user))
+        self.assertEqual(stored["data"], _PNG_BYTES)
+
+    def test_invalid_file_returns_400(self):
+        response = self._post("bad.exe", b"x")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content)["code"], "file_unsupported_type")
+
+    def test_cache_failure_returns_503(self):
+        from ai.services.file_upload import FileValidationError
+
+        with patch(
+            "ai.views.store_image_token",
+            side_effect=FileValidationError("file_store_unavailable"),
+        ):
+            response = self._post("pic.png", _PNG_BYTES, model="Ollama_Gemma_4_Cloud")
+        self.assertEqual(response.status_code, 503)
+
+    def test_legacy_pdf_route_alias(self):
+        from django.urls import reverse
+
+        self.assertEqual(reverse("upload_file"), "/ai/api/file/")
+        self.assertEqual(reverse("upload_pdf"), "/ai/api/pdf/")
+
+
+class ConsumerAttachmentTests(TestCase):
+    """WS: гейты вложений, токен → images, эхо/лог без байтов."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="ws-file-user", password="x")
+
+    def _consumer(self):
+        from ai.consumers import MyConsumer
+
+        consumer = MyConsumer()
+        consumer.scope = {"session": {}}
+        consumer.user = self.user
+        consumer.user_info = {}
+        consumer.user_id = "ws-file-user"
+        consumer.client_id = "cid"
+        consumer.send = AsyncMock()
+        consumer.composer = MagicMock()
+        consumer.composer.compose = AsyncMock(return_value=("COMPOSED", "chat"))
+        consumer.prompt_resolver = MagicMock()
+        consumer.prompt_resolver.resolve_context_names = AsyncMock(
+            return_value=(None, None, None),
+        )
+        consumer.formatter = MagicMock()
+        # Эхо «Вы: …» формируется ДО вызова модели; подменяем на сам display_message.
+        consumer.formatter.format_user_processing.side_effect = (
+            lambda start_str, display_message, language: display_message
+        )
+        consumer.formatter.format_duration.return_value = "1s"
+        consumer.formatter.format_success.return_value = "OK"
+        consumer.formatter.format_simple_success.return_value = "ERR"
+        consumer.log_writer = MagicMock()
+        consumer.log_writer.create = AsyncMock(return_value=object())
+        consumer.log_writer.update_success = AsyncMock()
+        consumer.log_writer.update_error = AsyncMock()
+        consumer._get_identity_for_log = MagicMock(return_value={
+            "user": self.user,
+            "username": "ws-file-user",
+            "external_user_id": "1",
+            "user_full_name": "U",
+        })
+        consumer.caller = MagicMock()
+        consumer.caller.call = AsyncMock(return_value=SimpleNamespace(
+            is_error=False, response_text="ANSWER", tokens=5,
+            model_title="T", prompt_tokens=2,
+        ))
+        return consumer
+
+    @staticmethod
+    def _run(consumer, data):
+        async_to_sync(consumer._handle_message)(data)
+
+    @staticmethod
+    def _sent(consumer):
+        return [call.kwargs.get("text_data", "") for call in consumer.send.await_args_list]
+
+    def test_unknown_kind_rejected(self):
+        consumer = self._consumer()
+        self._run(consumer, {
+            "type": "1", "value": "Ollama_Gemma_4_Cloud",
+            "file": {"kind": "zip", "name": "a.zip"},
+        })
+        self.assertIn("не поддерживается", "\n".join(self._sent(consumer)))
+        consumer.caller.call.assert_not_awaited()
+
+    def test_inline_image_bytes_rejected(self):
+        consumer = self._consumer()
+        self._run(consumer, {
+            "type": "1", "value": "Ollama_Gemma_4_Cloud",
+            "file": {"kind": "image", "name": "pic.png", "token": "t", "data": _PNG_BYTES},
+        })
+        self.assertIn("Не удалось прочитать файл", "\n".join(self._sent(consumer)))
+        consumer.caller.call.assert_not_awaited()
+
+    def test_image_requires_vision(self):
+        consumer = self._consumer()
+        self._run(consumer, {
+            "type": "1", "value": "Ollama_DeepSeek_V4_Pro_Cloud",
+            "file": {"kind": "image", "name": "pic.png", "token": "t"},
+        })
+        self.assertIn("со зрением", "\n".join(self._sent(consumer)))
+        consumer.caller.call.assert_not_awaited()
+
+    def test_expired_image_token_rejected(self):
+        consumer = self._consumer()
+        self._run(consumer, {
+            "type": "1", "value": "Ollama_Gemma_4_Cloud",
+            "file": {"kind": "image", "name": "pic.png", "token": "missing"},
+        })
+        self.assertIn("Вложение устарело", "\n".join(self._sent(consumer)))
+        consumer.caller.call.assert_not_awaited()
+
+    def test_image_token_flows_to_caller_without_ws_bytes(self):
+        from ai.services.file_upload import attachment_owner, store_image_token
+
+        token = store_image_token(
+            attachment_owner(self.user), "pic.png", "image/png", _PNG_BYTES,
+        )
+        consumer = self._consumer()
+        data = {
+            "type": "1", "value": "Ollama_Gemma_4_Cloud", "message": "Что тут?",
+            "file": {"kind": "image", "name": "pic.png", "token": token},
+        }
+        self._run(consumer, data)
+
+        compose_data = consumer.composer.compose.await_args.args[0]
+        self.assertEqual(compose_data["file"]["kind"], "image")
+        self.assertNotIn("data", compose_data["file"])
+        self.assertNotIn("token", compose_data["file"])
+
+        call_kwargs = consumer.caller.call.await_args.kwargs
+        self.assertEqual(call_kwargs["images"], [{"mime": "image/png", "data": _PNG_BYTES}])
+        log_message = consumer.log_writer.create.await_args.kwargs["message"]
+        self.assertNotIn("base64", log_message)
+        sent = "\n".join(self._sent(consumer))
+        self.assertNotIn("base64", sent)
+        self.assertIn("📎 pic.png", sent)
+
+    def test_legacy_pdf_normalized_and_composed(self):
+        consumer = self._consumer()
+        data = {
+            "type": "1", "value": "Ollama_DeepSeek_V4_Pro_Cloud", "message": "Read it",
+            "pdf": {"name": "doc.pdf", "pages": 2, "text": "PDF TEXT"},
+        }
+        self._run(consumer, data)
+
+        self.assertNotIn("pdf", data)
+        self.assertEqual(data["file"]["kind"], "pdf")
+        compose_data = consumer.composer.compose.await_args.args[0]
+        self.assertEqual(compose_data["file"]["text"], "PDF TEXT")
+        sent = "\n".join(self._sent(consumer))
+        self.assertIn("📎 doc.pdf", sent)
+        self.assertNotIn("PDF TEXT", sent)
+        self.assertEqual(
+            consumer.log_writer.create.await_args.kwargs["message"], "COMPOSED",
+        )
+        self.assertIsNone(consumer.caller.call.await_args.kwargs["images"])
+
+    def test_text_attachment_available_to_text_only_model(self):
+        consumer = self._consumer()
+        self._run(consumer, {
+            "type": "3", "value": "Ollama_DeepSeek_V4_Pro_Cloud",
+            "message": "Find the error", "code": "print(1)",
+            "file": {"kind": "text", "name": "a.py", "text": "CODE"},
+        })
+        call_kwargs = consumer.caller.call.await_args.kwargs
+        self.assertIsNone(call_kwargs["images"])
+        compose_data = consumer.composer.compose.await_args.args[0]
+        self.assertEqual(compose_data["file"]["kind"], "text")
+
+
+class ProviderImagePayloadTests(SimpleTestCase):
+    """Multimodal-проводка: Ollama images, OpenRouter content parts, без base64 в истории."""
+
+    def test_ollama_message_carries_raw_image_bytes(self):
+        from ai.model_clients import ollama
+
+        captured = {}
+
+        class _Chunk:
+            message = SimpleNamespace(content="ok", thinking="")
+            done_reason = "stop"
+            eval_count = 1
+            prompt_eval_count = 1
+
+        class _Client:
+            def chat(self, **kwargs):
+                captured.update(kwargs)
+                return iter([_Chunk()])
+
+        images = [{"mime": "image/png", "data": _PNG_BYTES}]
+        with patch.object(ollama, "_get_client", return_value=_Client()):
+            ollama._stream_once("m", "hi", 0.7, 100, images=images)
+        self.assertEqual(captured["messages"][0]["images"], [_PNG_BYTES])
+
+    def test_openrouter_uses_data_url_but_history_stays_text(self):
+        import base64
+        import asyncio
+
+        from ai.model_clients import _base, openrouter
+        from ai.model_clients.history import conversation_history
+
+        captured = {}
+
+        class _Response:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {
+                    "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"completion_tokens": 1, "prompt_tokens": 1},
+                }
+
+        def _fake_post(url, json=None, headers=None, proxies=None, timeout=None):
+            captured["payload"] = json
+            return _Response()
+
+        user_id = "img-test-openrouter"
+        conversation_history.reset(user_id)
+        images = [{"mime": "image/png", "data": _PNG_BYTES}]
+        # В main OpenRouter делегирует в _base.ask_openai_compatible, поэтому
+        # патчим HTTP-вызов общего OpenAI-совместимого клиента.
+        with patch.object(_base.requests, "post", side_effect=_fake_post):
+            asyncio.run(openrouter._ask_openrouter("hi", user_id, "m", images=images))
+
+        current = captured["payload"]["messages"][-1]["content"]
+        self.assertIsInstance(current, list)
+        self.assertEqual(current[0], {"type": "text", "text": "hi"})
+        expected = "data:image/png;base64," + base64.b64encode(_PNG_BYTES).decode("ascii")
+        self.assertEqual(current[1]["image_url"]["url"], expected)
+
+        history = conversation_history.get(user_id)
+        self.assertEqual(history[0], {"role": "user", "content": "hi"})
+        self.assertNotIn("base64", json.dumps(history))
+        conversation_history.reset(user_id)
+
+
+async def _text_only_handler(message, client_id, **kwargs):
+    return ("ok", 0, False, False, 0)
+
+
+async def _ollama_like_handler(message, client_id, *, images=None):
+    _ollama_like_handler.seen = images
+    return ("ok", 0, False, False, 0)
+
+
+# Проводник провайдера определяется хвостом __module__ — эмулируем Ollama.
+_ollama_like_handler.__module__ = "ai.model_clients.ollama"
+
+
+class _StubRegistry:
+    def __init__(self, handler):
+        self._handler = handler
+
+    def get(self, key):
+        return {"handler": self._handler} if key == "Stub" else None
+
+    def keys(self):
+        return ["Stub"]
+
+    def handler(self, key):
+        return self._handler if key == "Stub" else None
+
+    def title(self, key):
+        return "Stub title"
+
+    def title_to_key(self):
+        return {}
+
+
+class ModelCallerImageGateTests(SimpleTestCase):
+    """Защита в глубину: images не уходят text-only провайдеру."""
+
+    def test_text_only_provider_rejects_images(self):
+        from ai.services.model_caller import ModelCaller
+
+        caller = ModelCaller(_StubRegistry(_text_only_handler))
+        result = async_to_sync(caller.call)(
+            "hi", "c", "Stub", language="Russian",
+            images=[{"mime": "image/png", "data": _PNG_BYTES}],
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn("со зрением", result.response_text)
+
+    def test_image_provider_receives_images(self):
+        from ai.services.model_caller import ModelCaller
+
+        caller = ModelCaller(_StubRegistry(_ollama_like_handler))
+        images = [{"mime": "image/png", "data": _PNG_BYTES}]
+        result = async_to_sync(caller.call)("hi", "c", "Stub", images=images)
+        self.assertFalse(result.is_error)
+        self.assertEqual(_ollama_like_handler.seen, images)
+
+    def test_text_only_call_without_images_still_works(self):
+        from ai.services.model_caller import ModelCaller
+
+        caller = ModelCaller(_StubRegistry(_text_only_handler))
+        result = async_to_sync(caller.call)("hi", "c", "Stub")
+        self.assertFalse(result.is_error)
+
+    def test_supports_images_whitelist(self):
+        from ai.model_clients import supports_images
+
+        self.assertFalse(supports_images(_text_only_handler))
+        self.assertTrue(supports_images(_ollama_like_handler))
 
 
 class TopPanelIncludeTests(SimpleTestCase):
@@ -2372,6 +2948,64 @@ class TopPanelIncludeTests(SimpleTestCase):
             user_models_options=[{"key": "User_1", "title": "Mine", "supports_vision": True}],
         )
         self.assertIn('data-vision="1"', panel)
+
+
+class AttachmentMarkupTests(TestCase):
+    """Единая разметка вложения на всех трёх клиентских страницах.
+
+    Кнопка «📎 Файл» видна всегда (не только vision-моделям): документы
+    принимает любая модель. Картинки отсекает клиентский/серверный
+    vision-гейт, а не скрытие контрола.
+    """
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.user = get_user_model().objects.create_user(
+            username="attach-markup-user", password="x",
+        )
+
+    def _render(self, view, url):
+        request = self.factory.get(url)
+        request.user = self.user
+        request.session = {}
+        request.user_info = {"userId": "attach-markup-user"}
+        request.COOKIES = {"userId": "attach-markup-user"}
+        with patch(
+            "ai.views.AIAppSettings.get_solo",
+            return_value=SimpleNamespace(is_enabled=True),
+        ), patch("ai.views.get_available_model_options", return_value=[]):
+            response = view(request)
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode("utf-8")
+
+    def _assert_attachment_markup(self, html):
+        self.assertIn('id="fileAttach"', html)
+        self.assertIn('id="fileInput"', html)
+        self.assertIn('id="fileAttachBtn"', html)
+        self.assertIn('id="fileAttachStatus"', html)
+        # Обёртка не скрыта: контрол доступен при любой модели.
+        wrapper = re.search(r'<div class="file-attach" id="fileAttach"[^>]*>', html)
+        self.assertIsNotNone(wrapper)
+        self.assertNotIn("hidden", wrapper.group(0))
+        self.assertRegex(html, r'data-max-mb="\d+"')
+        for ext in (".pdf", ".docx", ".xlsx", ".png", ".webp", ".py", ".txt"):
+            self.assertIn(ext, html)
+        # PDF-only UI не должен вернуться.
+        self.assertNotIn('id="pdfAttach"', html)
+        self.assertNotIn('id="pdfInput"', html)
+
+    def test_chat_page_has_universal_attachment(self):
+        self._assert_attachment_markup(self._render(chat_view, "/ai/chat/"))
+
+    def test_solve_page_has_universal_attachment(self):
+        from ai.views import decide_task_view
+
+        self._assert_attachment_markup(self._render(decide_task_view, "/ai/solve-problem/"))
+
+    def test_find_error_page_has_universal_attachment(self):
+        from ai.views import find_error_view
+
+        self._assert_attachment_markup(self._render(find_error_view, "/ai/find-error/"))
 
 
 class ArmReportTests(SimpleTestCase):
@@ -4138,7 +4772,7 @@ class OllamaNoThinkTests(SimpleTestCase):
         from asyncio import run as _run
         from ai.model_clients import ollama
         seen = {"think": "not-called"}
-        def fake_chat_sync(model, msg, temperature, num_predict, think=None):
+        def fake_chat_sync(model, msg, temperature, num_predict, think=None, images=None):
             seen["think"] = think
             return ("program p;", 5, "", "stop", 3)
         handler = ollama.nothink_handler(ollama.ask_Ollama_Gemma_4_Cloud_async)
@@ -4173,7 +4807,7 @@ class OllamaNoThinkTests(SimpleTestCase):
         from asyncio import run as _run
         from ai.model_clients import ollama
         seen = {"think": "not-called"}
-        def fake_chat_sync(model, msg, temperature, num_predict, think=None):
+        def fake_chat_sync(model, msg, temperature, num_predict, think=None, images=None):
             seen["think"] = think
             return ("код", 9, "", "stop", 3)
         with patch.object(ollama, "_chat_sync", fake_chat_sync):
@@ -19348,8 +19982,8 @@ class ModelStatusCapabilityBadgeTests(SimpleTestCase):
             },
         ])
         caps = rows[0]["cap_classes"]
-        # Все три способности реализованы в приложении (vision — загрузка PDF
-        # в чат, ai/services/pdf_upload.py), поэтому все бейджи зелёные.
+        # Все три способности реализованы в приложении (vision — приём
+        # изображений, ai/services/file_upload.py), поэтому все бейджи зелёные.
         # is_active на классы не влияет.
         self.assertEqual(caps["text"]["class"], "cap-on")
         self.assertEqual(caps["vision"]["class"], "cap-on")
@@ -19425,8 +20059,8 @@ class ModelStatusCapabilityBadgeTests(SimpleTestCase):
             caps = registry.capabilities(key)
             self.assertFalse(caps["vision"], key)
             self.assertTrue(caps["reasoning"], key)
-        # Все три способности реализованы в приложении: vision — приём PDF
-        # в чате (ai/services/pdf_upload.py), text — чат, reasoning — think.
+        # Все три способности реализованы в приложении: vision — приём
+        # изображений (ai/services/file_upload.py), text — чат, reasoning — think.
         self.assertTrue(IMPLEMENTED_CAPABILITIES["text"])
         self.assertTrue(IMPLEMENTED_CAPABILITIES["vision"])
         self.assertTrue(IMPLEMENTED_CAPABILITIES["reasoning"])

@@ -1716,20 +1716,23 @@ var localization = {
         dlTestOutput: "Выходные данные (эталон)",
         dlTestTruncated: "(начало)",
         dlTestUnavailable: "DL не выдал данные теста: выдача тестовых данных запрещена настройками курса или данные теста недоступны.",
-        // PDF в чате: прикрепить можно только моделью со зрением.
-        pdfAttach: "PDF",
-        pdfAttachTitle: "Прикрепить PDF (только для моделей со зрением)",
-        pdfRemove: "Убрать PDF",
-        pdfUploading: "Загрузка PDF…",
-        pdfReady: "PDF приложен: {0}",
-        pdfOnly: "Можно прикреплять только PDF-файлы",
-        pdfTooLarge: "PDF слишком большой (максимум {0} МБ)",
-        pdfBad: "Не удалось прочитать PDF",
-        pdfNoText: "В PDF не найден текст (возможно, это сканы)",
-        pdfEncrypted: "PDF защищён паролем — прикрепите другой файл",
-        pdfActiveContent: "PDF содержит активное содержимое и отклонён",
-        pdfNoVision: "Эта модель не умеет работать с PDF. Выберите модель со зрением.",
-        pdfSendFailed: "Не удалось отправить PDF на сервер",
+        // Картинку можно прикрепить только к модели со зрением.
+        fileAttach: "Файл",
+        fileAttachTitle: "Прикрепить файл (картинки — только для моделей со зрением)",
+        fileRemove: "Убрать файл",
+        fileUploading: "Загрузка файла…",
+        fileReady: "Файл приложен: {0}",
+        fileUnsupported: "Этот тип файла не поддерживается",
+        fileTooLarge: "Файл слишком большой (максимум {0} МБ)",
+        fileBad: "Не удалось прочитать файл",
+        fileNoText: "В файле не найден текст",
+        fileEncrypted: "Файл защищён паролем — прикрепите другой",
+        fileActiveContent: "Файл содержит активное содержимое и отклонён",
+        fileRequiresVision: "Картинку можно приложить только к модели со зрением. Выберите другую модель.",
+        fileTokenExpired: "Вложение устарело — прикрепите файл ещё раз",
+        fileBinary: "Файл выглядит бинарным — прикрепите текстовый файл",
+        fileSendFailed: "Не удалось отправить файл на сервер",
+        fileStoreUnavailable: "Хранилище вложений временно недоступно",
         sessionExpired: "Сессия истекла. Обновите страницу.",
         voiceStatus: {
             listening: "Запись голоса",
@@ -1863,19 +1866,22 @@ var localization = {
         dlTestOutput: "Output (expected)",
         dlTestTruncated: "(beginning)",
         dlTestUnavailable: "DL did not provide the test data: test-data issuance is disabled by the course settings or the test data is unavailable.",
-        pdfAttach: "PDF",
-        pdfAttachTitle: "Attach a PDF (vision models only)",
-        pdfRemove: "Remove PDF",
-        pdfUploading: "Uploading PDF…",
-        pdfReady: "PDF attached: {0}",
-        pdfOnly: "Only PDF files can be attached",
-        pdfTooLarge: "The PDF is too large (maximum {0} MB)",
-        pdfBad: "Could not read the PDF",
-        pdfNoText: "No text found in the PDF (it may be scanned)",
-        pdfEncrypted: "The PDF is password-protected — attach another file",
-        pdfActiveContent: "The PDF contains active content and was rejected",
-        pdfNoVision: "This model cannot work with PDFs. Choose a model with vision.",
-        pdfSendFailed: "Failed to send the PDF to the server",
+        fileAttach: "File",
+        fileAttachTitle: "Attach a file (images — vision models only)",
+        fileRemove: "Remove file",
+        fileUploading: "Uploading file…",
+        fileReady: "File attached: {0}",
+        fileUnsupported: "This file type is not supported",
+        fileTooLarge: "The file is too large (maximum {0} MB)",
+        fileBad: "Could not read the file",
+        fileNoText: "No text found in the file",
+        fileEncrypted: "The file is password-protected — attach another one",
+        fileActiveContent: "The file contains active content and was rejected",
+        fileRequiresVision: "An image can only be attached to a model with vision. Choose another model.",
+        fileTokenExpired: "The attachment has expired — attach the file again",
+        fileBinary: "The file looks binary — attach a text file",
+        fileSendFailed: "Failed to send the file to the server",
+        fileStoreUnavailable: "Attachment storage is temporarily unavailable",
         sessionExpired: "The session has expired. Please reload the page.",
         voiceStatus: {
             listening: "Voice recording",
@@ -2008,19 +2014,22 @@ var localization = {
         dlTestOutput: "Sortie (attendue)",
         dlTestTruncated: "(début)",
         dlTestUnavailable: "DL n'a pas fourni les données du test : la diffusion des données de test est interdite par les paramètres du cours ou les données sont indisponibles.",
-        pdfAttach: "PDF",
-        pdfAttachTitle: "Joindre un PDF (modèles avec vision uniquement)",
-        pdfRemove: "Retirer le PDF",
-        pdfUploading: "Chargement du PDF…",
-        pdfReady: "PDF joint : {0}",
-        pdfOnly: "Seuls les fichiers PDF peuvent être joints",
-        pdfTooLarge: "Le PDF est trop volumineux (maximum {0} Mo)",
-        pdfBad: "Impossible de lire le PDF",
-        pdfNoText: "Aucun texte trouvé dans le PDF (il s'agit peut-être de scans)",
-        pdfEncrypted: "Le PDF est protégé par mot de passe — joignez un autre fichier",
-        pdfActiveContent: "Le PDF contient du contenu actif et a été rejeté",
-        pdfNoVision: "Ce modèle ne peut pas traiter les PDF. Choisissez un modèle avec vision.",
-        pdfSendFailed: "Échec de l'envoi du PDF au serveur",
+        fileAttach: "Fichier",
+        fileAttachTitle: "Joindre un fichier (images — modèles avec vision uniquement)",
+        fileRemove: "Retirer le fichier",
+        fileUploading: "Chargement du fichier…",
+        fileReady: "Fichier joint : {0}",
+        fileUnsupported: "Ce type de fichier n'est pas pris en charge",
+        fileTooLarge: "Le fichier est trop volumineux (maximum {0} Mo)",
+        fileBad: "Impossible de lire le fichier",
+        fileNoText: "Aucun texte trouvé dans le fichier",
+        fileEncrypted: "Le fichier est protégé par mot de passe — joignez-en un autre",
+        fileActiveContent: "Le fichier contient du contenu actif et a été rejeté",
+        fileRequiresVision: "Une image ne peut être jointe qu'à un modèle doté de la vision. Choisissez un autre modèle.",
+        fileTokenExpired: "La pièce jointe a expiré — joignez le fichier à nouveau",
+        fileBinary: "Le fichier semble binaire — joignez un fichier texte",
+        fileSendFailed: "Échec de l'envoi du fichier au serveur",
+        fileStoreUnavailable: "Le stockage des pièces jointes est temporairement indisponible",
         sessionExpired: "La session a expiré. Rechargez la page.",
         voiceStatus: {
             listening: "Enregistrement vocal",
@@ -2104,6 +2113,233 @@ function getUiString(key, defaultValue) {
     var lang = selectLang.options[selectLang.selectedIndex].getAttribute('language');
     var dict = localization[lang] || {};
     return dict[key] || (dict.voiceStatus && dict.voiceStatus[key]) || defaultValue;
+}
+
+// === Вложение файла (все клиентские страницы) ==============================
+//
+// Одно вложение на сообщение. Текст/PDF/DOCX/XLSX сервер извлекает в текст и
+// отдаёт любой модели; картинка (PNG/JPEG/GIF/WebP) разрешена только модели со
+// зрением и передаётся настоящим multimodal-вложением. Байты картинки не идут
+// через WS: HTTP-загрузка возвращает одноразовый токен, сам файл лежит в
+// Django-кэше (ai/services/file_upload.py). Гейт на сервере — consumers.py.
+var pendingFile = null;
+var fileUploading = false;
+var _fileAttachWired = false;
+
+function getFormCsrfToken() {
+    var field = document.querySelector('#chatForm input[name="csrfmiddlewaretoken"]');
+    if (field && field.value) return field.value;
+    return (typeof getCsrfToken === 'function') ? getCsrfToken() : '';
+}
+
+// В новом интерфейсе модель выбирается радиокнопками в popup-селекторе
+// (#model-select-popup-models); #select остаётся только в классическом DOM.
+function getSelectedModelRadio() {
+    return document.querySelector(
+        '#model-select-popup-models input[name="model-select-item"]:checked');
+}
+
+function getSelectedModelKey() {
+    var radio = getSelectedModelRadio();
+    if (radio && radio.value) return radio.value;
+    var select = document.getElementById('select');
+    return select ? (select.value || '') : '';
+}
+
+function currentModelSupportsVision() {
+    var radio = getSelectedModelRadio();
+    if (radio) return radio.getAttribute('data-vision') === '1';
+    var select = document.getElementById('select');
+    if (!select || select.selectedIndex < 0) return false;
+    var option = select.options[select.selectedIndex];
+    return !!(option && option.getAttribute('data-vision') === '1');
+}
+
+function fileUiText(key, fallback, value) {
+    var text = getUiString(key, fallback);
+    return (value === undefined) ? text : String(text).replace('{0}', value);
+}
+
+function fileNeedsVision(name) {
+    return /\.(png|jpe?g|gif|webp)$/i.test(String(name || ''));
+}
+
+function setFileStatus(text, isError) {
+    var el = document.getElementById('fileAttachStatus');
+    if (!el) return;
+    el.textContent = text || '';
+    if (isError) el.classList.add('is-error');
+    else el.classList.remove('is-error');
+}
+
+function clearPendingFile(clearStatus) {
+    pendingFile = null;
+    var clearBtn = document.getElementById('fileClearBtn');
+    if (clearBtn) clearBtn.hidden = true;
+    var input = document.getElementById('fileInput');
+    if (input) input.value = '';
+    if (clearStatus !== false) setFileStatus('', false);
+}
+
+function updateFileUi() {
+    var wrap = document.getElementById('fileAttach');
+    if (!wrap) return;
+    var hasModel = !!getSelectedModelKey();
+    var btn = document.getElementById('fileAttachBtn');
+    if (btn) btn.disabled = fileUploading || !hasModel;
+    // Картинка, а модель без зрения — сразу очищаем и объясняем.
+    if (pendingFile && pendingFile.kind === 'image' && !currentModelSupportsVision()) {
+        clearPendingFile(false);
+        setFileStatus(getUiString('fileRequiresVision', ''), true);
+    }
+}
+
+function fileErrorMessage(code) {
+    switch (code) {
+        case 'file_requires_vision': return getUiString('fileRequiresVision', '');
+        case 'file_unsupported_type': return getUiString('fileUnsupported', '');
+        case 'file_too_large': {
+            var wrap = document.getElementById('fileAttach');
+            var maxMb = wrap ? wrap.getAttribute('data-max-mb') : '';
+            return fileUiText('fileTooLarge', '', maxMb || '10');
+        }
+        case 'file_no_text': return getUiString('fileNoText', '');
+        case 'file_encrypted': return getUiString('fileEncrypted', '');
+        case 'file_active_content': return getUiString('fileActiveContent', '');
+        case 'file_binary': return getUiString('fileBinary', '');
+        case 'file_token_expired': return getUiString('fileTokenExpired', '');
+        case 'file_store_unavailable': return getUiString('fileStoreUnavailable', '');
+        case 'session': return getUiString('sessionExpired', '');
+        default: return getUiString('fileBad', '');
+    }
+}
+
+function uploadFile(file) {
+    if (!file || fileUploading) return;
+    if (fileNeedsVision(file.name) && !currentModelSupportsVision()) {
+        setFileStatus(getUiString('fileRequiresVision', ''), true);
+        return;
+    }
+    var wrap = document.getElementById('fileAttach');
+    var maxMb = parseInt(wrap ? wrap.getAttribute('data-max-mb') : '0', 10);
+    if (maxMb > 0 && file.size > maxMb * 1024 * 1024) {
+        setFileStatus(fileUiText('fileTooLarge', '', maxMb), true);
+        return;
+    }
+    var model = getSelectedModelKey();
+    if (!model) return;
+
+    fileUploading = true;
+    updateFileUi();
+    setFileStatus(getUiString('fileUploading', ''), false);
+
+    var form = new FormData();
+    form.append('file', file);
+    form.append('model', model);
+    var headers = {};
+    var token = getFormCsrfToken();
+    if (token) headers['X-CSRFToken'] = token;
+
+    fetch('/ai/api/file/', {
+        method: 'POST',
+        headers: headers,
+        body: form,
+        credentials: 'same-origin'
+    }).then(function (response) {
+        return response.text().then(function (text) {
+            var data = null;
+            try { data = JSON.parse(text); } catch (e) { data = null; }
+            if (!data) {
+                // HTML вместо JSON — протухшая сессия (редирект на логин).
+                throw { code: (response.status === 401 || response.status === 403) ? 'session' : 'fileBad' };
+            }
+            // _deny_access отдаёт {"error": ...} без code — это отказ доступа,
+            // а не повреждённый файл.
+            if (!data.ok && !data.code) {
+                data.code = (response.status === 401 || response.status === 403) ? 'session' : 'fileBad';
+            }
+            return data;
+        });
+    }).then(function (data) {
+        if (!data.ok) throw { code: data.code || 'fileBad' };
+        pendingFile = {
+            kind: data.kind,
+            name: data.name,
+            mime: data.mime,
+            size: data.size,
+            text: data.text,
+            truncated: !!data.truncated,
+            pages: data.pages,
+            token: data.token
+        };
+        var clearBtn = document.getElementById('fileClearBtn');
+        if (clearBtn) clearBtn.hidden = false;
+        setFileStatus(fileUiText('fileReady', '', data.name), false);
+    }).catch(function (error) {
+        pendingFile = null;
+        var clearBtn = document.getElementById('fileClearBtn');
+        if (clearBtn) clearBtn.hidden = true;
+        setFileStatus(fileErrorMessage(error && error.code), true);
+    }).then(function () {
+        fileUploading = false;
+        updateFileUi();
+    });
+}
+
+function getAttachmentPayload() {
+    return pendingFile;
+}
+
+function applyFileAttachLabels() {
+    var btn = document.getElementById('fileAttachBtn');
+    if (btn) {
+        btn.textContent = '📎 ' + getUiString('fileAttach', 'Файл');
+        btn.title = getUiString('fileAttachTitle', '');
+        btn.setAttribute('aria-label', btn.title);
+    }
+    var clearBtn = document.getElementById('fileClearBtn');
+    if (clearBtn) {
+        clearBtn.title = getUiString('fileRemove', '');
+        clearBtn.setAttribute('aria-label', clearBtn.title);
+    }
+    if (pendingFile) {
+        setFileStatus(fileUiText('fileReady', '', pendingFile.name), false);
+    }
+}
+
+function initFileAttach() {
+    var wrap = document.getElementById('fileAttach');
+    if (!wrap) return;
+    var input = document.getElementById('fileInput');
+    var attachBtn = document.getElementById('fileAttachBtn');
+    var clearBtn = document.getElementById('fileClearBtn');
+    if (!_fileAttachWired) {
+        _fileAttachWired = true;
+        if (attachBtn && input) {
+            attachBtn.addEventListener('click', function () {
+                if (attachBtn.disabled) return;
+                input.click();
+            });
+        }
+        if (input) {
+            input.addEventListener('change', function () {
+                var file = input.files && input.files[0];
+                if (file) uploadFile(file);
+                input.value = '';
+            });
+        }
+        if (clearBtn) {
+            clearBtn.addEventListener('click', function () { clearPendingFile(true); });
+        }
+        // Смена модели (popup-радио или классический #select) — пересчёт
+        // доступности кнопки и vision-гейта для уже прикреплённой картинки.
+        var popupModels = document.getElementById('model-select-popup-models');
+        if (popupModels) popupModels.addEventListener('change', updateFileUi);
+        var select = document.getElementById('select');
+        if (select) select.addEventListener('change', updateFileUi);
+    }
+    updateFileUi();
+    applyFileAttachLabels();
 }
 
 // === Accordion: единый источник подписей (правило триязычного клиента) ===
@@ -3331,6 +3567,8 @@ function applySharedUiLanguageTexts() {
     if (tourBtn) tourBtn.textContent = getUiString('docsTour', 'Подсказки');
     var docsDownload = document.getElementById('aiDocsDownload');
     if (docsDownload && docsDownload.lastChild) docsDownload.lastChild.textContent = ' ' + getUiString('docsDownload', 'Скачать .md');
+    // Кнопка вложения — на всех трёх страницах; статус — из pendingFile.
+    applyFileAttachLabels();
 }
 
 // === Common: language change handler (pages can extend via selectLang listener) ===
