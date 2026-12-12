@@ -1,8 +1,9 @@
-"""Страница «Лаборатория промптов» и её JSON/CSV-эндпоинты.
+"""Страница «Пакетный поиск ошибок» и её JSON/CSV-эндпоинты.
 
 Вью только проверяют права и сериализуют; запуск/прогресс/метрики живут в
 ``ai/prompt_lab_runner.py``. Страница рендерит форму (промпт, модели, кейсы)
-и читает статус поллингом.
+и читает статус поллингом. URL — ``/ai/admin/arm/find-error/`` (рядом с
+«Пакетным решением»); старый ``/ai/admin/prompts/lab/`` оставлен алиасом.
 """
 
 from __future__ import annotations
@@ -94,7 +95,7 @@ def admin_prompt_lab_view(request):
     )
     context = {
         **ai_admin_site.each_context(request),
-        "title": "AI: Лаборатория промптов",
+        "title": "AI: Пакетный поиск ошибок",
         "prompt_options": _prompt_options(),
         "model_options": get_arm_solve_model_options(),
         "groups": FindErrorCaseGroup.objects.order_by("name"),
@@ -167,6 +168,10 @@ def admin_prompt_lab_import_api_view(request):
         node_ids = payload.get("node_ids") or []
         if isinstance(node_ids, str):
             node_ids = [value.strip() for value in node_ids.replace(",", " ").split() if value.strip()]
+        try:
+            limit_per_task = max(0, int(payload.get("limit_per_task") or 0))
+        except (TypeError, ValueError):
+            limit_per_task = 0  # 0 — все программы
         batch = import_from_dl_api(
             user=request.user,
             session_id=session_id,
@@ -174,7 +179,7 @@ def admin_prompt_lab_import_api_view(request):
             folder_node_id=folder_node_id,
             node_ids=node_ids,
             extension=(payload.get("extension") or ".mpc"),
-            limit_per_task=int(payload.get("limit_per_task") or 50),
+            limit_per_task=limit_per_task,
         )
     except (FindErrorImportError, ValueError) as exc:
         return JsonResponse({"ok": False, "error": str(exc)}, status=400)

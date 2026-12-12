@@ -3,8 +3,10 @@
 
 {% block extrastyle %}
   {{ block.super }}
-  {# Развёрнутый пакет рисует дерево в разметке ARM (ul.arm-tree) —
-     общие стили дерева берём из «Пакетного решения», а не копируем. #}
+  {% comment %}
+    Развёрнутый пакет рисует дерево в разметке ARM (ul.arm-tree) —
+    общие стили дерева берём из «Пакетного решения», а не копируем.
+  {% endcomment %}
   <link rel="stylesheet" href="{% static 'admin/ai/arm_solve/index.css' %}?v=5">
   <link rel="stylesheet" href="{% static 'admin/ai/check_ai/index.css' %}?v=18">
 {% endblock %}

@@ -12084,21 +12084,24 @@ class PromptModeTests(TestCase):
         self.solve_prompt.refresh_from_db()
         self.assertEqual(self.solve_prompt.mode, Prompt.MODE_SOLVE)
 
-    # --- Старые URL /ai/admin/arm/find-error… удалены ---
+    # --- «Пакетный поиск ошибок»: канонический URL рядом с /arm/solve/ ---
 
-    def test_arm_find_error_urls_removed(self):
+    def test_arm_find_error_urls(self):
         from django.urls import reverse
         from django.urls.exceptions import NoReverseMatch
-        for name in ("ai_arm_find_error", "ai_arm_find_error_start", "ai_arm_find_error_status"):
+
+        self.assertTrue(reverse("ai_arm_find_error").endswith("/ai/admin/arm/find-error/"))
+        # Старые подстраницы удалённого ARM-скрипта не возвращаются.
+        for name in ("ai_arm_find_error_start", "ai_arm_find_error_status"):
             with self.assertRaises(NoReverseMatch):
                 reverse(name)
 
-    def test_arm_find_error_pages_404(self):
+    def test_arm_find_error_page_present(self):
         from ai.admin.urls import get_ai_admin_urls
-        from django.urls import resolve, Resolver404
-        # URL-паттерны отсутствуют в таблице маршрутов админки.
+
         patterns = [str(p.pattern) for p in get_ai_admin_urls()]
-        self.assertFalse(any("find-error" in p for p in patterns))
+        self.assertTrue(any("arm/find-error/" in p for p in patterns))
+        self.assertFalse(any("find-error/start" in p or "find-error/status" in p for p in patterns))
 
 
 # ===================================================================
@@ -18331,7 +18334,7 @@ class AIAccessGroupsAdminTests(_AdminViewRequestMixin, TestCase):
         # группами вручную; служебных групп для них нет).
         self.assertIn('value="page.emails"', html)
         self.assertIn('value="page.check_ai"', html)
-        self.assertIn("Проверка на ИИ", html)
+        self.assertIn("Проверка на ИИ-генерацию", html)
         self.assertIn('value="page.mgmt_shared_prompt"', html)
         self.assertIn("Видеть все промпты", html)
         self.assertIn("Запускать прогоны", html)
@@ -22314,7 +22317,7 @@ class KeyedPageAccessTests(_AdminViewRequestMixin, TestCase):
         self.assertTrue(
             AIAdminGroupPermission.objects.filter(key="page.emails").exists())
         check = AIAdminGroupPermission.objects.get(key="page.check_ai")
-        self.assertEqual(check.label, "Проверка на ИИ")
+        self.assertEqual(check.label, "Проверка на ИИ-генерацию")
         self.assertEqual(check.section, AIAdminGroupPermission.SECTION_PAGE)
 
 
@@ -28837,7 +28840,7 @@ class PromptLabAdminTests(_AdminViewRequestMixin, TestCase):
         source = get_template(
             "admin/ai/prompt_lab.html",
         ).template.source
-        self.assertIn("prompt_lab/index.css' %}?v=2", source)
+        self.assertIn("prompt_lab/index.css' %}?v=6", source)
         css = (
             Path(settings.BASE_DIR) / "static/admin/ai/prompt_lab/index.css"
         ).read_text(encoding="utf-8")
@@ -29074,7 +29077,7 @@ class FindErrorPromptDocsTests(SimpleTestCase):
         self.assertEqual(chapter.min_role, "prompt_developer")
         document = read_chapter_markdown("find-error-prompt")
         self.assertIn("КОДЫ", document["text"])
-        self.assertIn("Лаборатория промптов", document["text"])
+        self.assertIn("Пакетный поиск ошибок", document["text"])
 
 
 class DebugFlagTests(SimpleTestCase):

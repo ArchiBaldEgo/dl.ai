@@ -26,7 +26,7 @@ AI_CACHE_KEY_PREFIX = "ai"
 # складывать: константа ровно про «дефолтное дерево», а не список курсов.
 DL_DEFAULT_COURSE_ID = 1450
 CHECK_AI_ADMIN_PATH = "/ai/admin/check-ai/"
-CHECK_AI_TITLE = "Проверка на ИИ"
+CHECK_AI_TITLE = "Проверка на ИИ-генерацию"
 # Версия текстов онбординг-wizard (ai-wizard.js + ai/services/onboarding.py).
 # Меняешь шаги/тексты тура — поднимай номер: все увидят этот тур заново один раз.
 WIZARD_VERSION = 18

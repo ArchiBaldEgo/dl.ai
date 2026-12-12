@@ -9,7 +9,7 @@
 
 Оба пути создают ``FindErrorImportBatch`` и обычные
 ``FindErrorCaseGroup``/``FindErrorCase``, поэтому дальше с ними работает
-существующая лаборатория промптов. Сам архив после импорта не хранится.
+существующий «Пакетный поиск ошибок». Сам архив после импорта не хранится.
 """
 
 from __future__ import annotations
@@ -461,7 +461,7 @@ def _api_reference(*, session_id, course_id, node_id, task_id, extension):
 
 
 def import_from_dl_api(*, user, session_id, course_id, folder_node_id=None,
-                        node_ids=None, extension=".mpc", limit_per_task=50) -> FindErrorImportBatch:
+                        node_ids=None, extension=".mpc", limit_per_task=0) -> FindErrorImportBatch:
     """Импортировать задачи и ошибочные посылки из DL API (без разметки)."""
     if not session_id:
         raise FindErrorImportError("Нужна активная сессия DL (DLSID).")

@@ -185,6 +185,8 @@ def get_ai_admin_urls():
         path("prompts/lab/resume/", ai_admin_site.admin_view(admin_prompt_lab_resume_view), name="ai_prompt_lab_resume"),
         path("prompts/lab/export/", ai_admin_site.admin_view(admin_prompt_lab_export_view), name="ai_prompt_lab_export"),
         path("prompts/lab/result/<int:result_id>/body/", ai_admin_site.admin_view(admin_prompt_lab_result_body_view), name="ai_prompt_lab_result_body"),
+        # «Пакетный поиск ошибок»: канонический URL — рядом с /arm/solve/.
+        path("arm/find-error/", ai_admin_site.admin_view(admin_prompt_lab_view), name="ai_arm_find_error"),
         path("prompts/lab/", ai_admin_site.admin_view(admin_prompt_lab_view), name="ai_prompt_lab"),
         path("check-ai/", ai_admin_site.admin_view(admin_check_ai_view), name="ai_check_ai"),
         path("check-ai/batch/", ai_admin_site.admin_view(admin_check_ai_batch_view), name="ai_check_ai_batch"),

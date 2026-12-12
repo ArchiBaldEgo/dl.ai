@@ -3272,31 +3272,30 @@ function initUserDocs() {
     }
 
     function open() {
-        modal.hidden = false;
+        if (!modal.open) modal.showModal();
         fetchDocs();
         startPolling();
     }
 
     function close() {
-        modal.hidden = true;
+        if (modal.open) modal.close();
         stopPolling();
     }
 
     btn.addEventListener('click', open);
     if (closeEl) closeEl.addEventListener('click', close);
-    // Клик по фону (не по диалогу) закрывает.
+    // Клик по backdrop (target === сам dialog) закрывает.
     modal.addEventListener('click', function(event) {
         if (event.target === modal) close();
     });
-    document.addEventListener('keydown', function(event) {
-        if (event.key === 'Escape' && !modal.hidden) close();
-    });
+    // Нативный Escape/close всегда останавливает поллинг.
+    modal.addEventListener('close', stopPolling);
     // Смена языка интерфейса: перелокализировать подсказки и перезагрузить
     // открытую модалку на выбранном языке.
     var selectLang = document.getElementById('selectLang');
     if (selectLang) selectLang.addEventListener('change', function() {
         localize();
-        if (!modal.hidden) fetchDocs();
+        if (modal.open) fetchDocs();
     });
     localize();
 }

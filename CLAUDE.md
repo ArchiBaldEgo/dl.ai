@@ -115,7 +115,7 @@ Groq and SambaNova are registered only when `AI_ENABLE_GROQ` /
   `ai/management/commands/import_find_error_cases.py` (идемпотентный, cp1251-aware),
   админка `ai/admin/find_error_cases.py`; каталог кодов — единственный
   `ai/services/find_error_catalog.py`.
-- Лаборатория промптов — `ai/prompt_lab_runner.py` (`PromptLabRun`/`PromptLabResult`,
+- Пакетный поиск ошибок (бывш. «Лаборатория промптов») — `ai/prompt_lab_runner.py` (`PromptLabRun`/`PromptLabResult`,
   ОДИН последовательный worker: detect → fix → DL; БД — source of truth, live-прогресс
   в `_LAB_JOBS`/полях run) + страница `ai/admin/prompt_lab.py`/
   `ai/templates/admin/ai/prompt_lab.html`; ZIP/DL-импорт — `ai/services/find_error_import.py`;

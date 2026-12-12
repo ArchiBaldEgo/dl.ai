@@ -1,4 +1,4 @@
-/* Лаборатория промптов: выбор кейсов, запуск, поллинг, метрики.
+/* Пакетный поиск ошибок: выбор кейсов, запуск, поллинг, метрики.
  * Без зависимостей; весь пользовательский/модельный текст экранируется
  * перед вставкой в innerHTML. */
 (function () {
@@ -153,17 +153,41 @@
         updateCounter();
     }
 
+    function selectedModelKeys() {
+        return Array.prototype.map.call(
+            document.querySelectorAll('.lab-model:checked'),
+            function (input) { return input.value; }
+        );
+    }
+
     function updateCounter() {
         var count = selected.size;
+        var models = selectedModelKeys();
+        var visible = visibleCases().length;
         $('labCaseCounter').textContent = 'выбрано: ' + count;
+        if ($('labVisibleCount')) {
+            $('labVisibleCount').textContent = 'Видимых программ: ' + visible;
+        }
+        if ($('labModelCount')) {
+            $('labModelCount').textContent = 'выбрано моделей: ' + models.length;
+        }
+        var allModels = document.querySelectorAll('.lab-model');
+        if ($('labSelectAllModels')) {
+            $('labSelectAllModels').checked = models.length > 0 && models.length === allModels.length;
+            $('labSelectAllModels').indeterminate = models.length > 0 && models.length < allModels.length;
+        }
+        $('labSelectionSummary').textContent = count
+            ? 'Выбрано программ: ' + count + ' · моделей: ' + models.length
+            : 'Ничего не выбрано';
         var warning = $('labCostWarning');
         warning.hidden = count <= 20;
         if (count > 20) {
-            var modelCount = document.querySelectorAll('.lab-model:checked').length || 1;
-            warning.textContent = 'Внимание: ' + count + ' кейсов × ' + modelCount +
-                ' модель(ей) = ' + (count * modelCount) + ' вызовов модели. Это долго и тратит токены.';
+            warning.textContent = 'Внимание: ' + count + ' программ × ' +
+                Math.max(models.length, 1) + ' модель(ей) = ' +
+                (count * Math.max(models.length, 1)) +
+                ' вызовов модели. Это долго и тратит токены.';
         }
-        $('labStartBtn').disabled = count === 0;
+        $('labStartBtn').disabled = count === 0 || models.length === 0;
     }
 
     function setSelection(ids, checked) {
@@ -174,6 +198,44 @@
     }
 
     // --- запуск и статус --------------------------------------------------
+
+    function syncSourcePanels() {
+        var checked = document.querySelector('input[name="labSource"]:checked');
+        var source = checked ? checked.value : 'dl';
+        document.querySelectorAll('.lab-source-panel').forEach(function (panel) {
+            panel.hidden = panel.dataset.source !== source;
+        });
+    }
+
+    function bindArchiveDrop() {
+        var drop = $('labArchiveDrop');
+        var input = $('labArchiveFile');
+        if (!drop || !input) return;
+        ['dragenter', 'dragover'].forEach(function (name) {
+            drop.addEventListener(name, function (event) {
+                event.preventDefault();
+                drop.classList.add('lab-dropzone-active');
+            });
+        });
+        ['dragleave', 'drop'].forEach(function (name) {
+            drop.addEventListener(name, function () {
+                drop.classList.remove('lab-dropzone-active');
+            });
+        });
+        drop.addEventListener('drop', function (event) {
+            event.preventDefault();
+            if (event.dataTransfer && event.dataTransfer.files.length) {
+                input.files = event.dataTransfer.files;
+                $('labArchiveDrop').querySelector('em').textContent =
+                    event.dataTransfer.files[0].name;
+            }
+        });
+        input.addEventListener('change', function () {
+            if (input.files && input.files.length) {
+                drop.querySelector('em').textContent = input.files[0].name;
+            }
+        });
+    }
 
     function importArchive() {
         var input = $('labArchiveFile');
@@ -219,7 +281,8 @@
             folder_node_id: $('labApiFolder').value || null,
             node_ids: nodes ? nodes.split(/[\s,]+/).filter(Boolean) : [],
             extension: $('labApiExtension').value || '.mpc',
-            limit_per_task: Number($('labApiLimit').value || 50)
+            // 0 — все программы без ограничения.
+            limit_per_task: Math.max(0, Number($('labApiLimit').value || 0))
         };
         $('labImportApiBtn').disabled = true;
         message.textContent = 'Запрашиваю задачи и посылки из DL…';
@@ -286,11 +349,12 @@
         $('labRunId').textContent = runId.slice(0, 8);
         $('labExportLink').href = root.dataset.exportUrl + '?run_id=' + encodeURIComponent(runId);
         $('labRunMessage').textContent = '';
-        $('labDetail').hidden = true;
+        var detailDialog = $('labDetail');
+        if (detailDialog.open) detailDialog.close();
         $('labSummary').querySelector('tbody').innerHTML = '';
         $('labResults').querySelector('tbody').innerHTML = '';
         $('labProgress').hidden = false;
-        $('labProgressFill').style.width = '0%';
+        $('labProgressBar').value = 0;
         $('labProgressText').textContent = 'Загрузка…';
         pollRun();
     }
@@ -333,10 +397,14 @@
         var progress = snapshot.progress || {};
         var total = progress.total || 0;
         var done = progress.done || 0;
+        $('labRunPanel').setAttribute(
+            'aria-busy',
+            snapshot.status === 'running' || snapshot.status === 'paused' ? 'true' : 'false'
+        );
         if (snapshot.status === 'running' || snapshot.status === 'paused') {
             $('labProgress').hidden = false;
             var pct = total ? Math.round(done * 100 / total) : 0;
-            $('labProgressFill').style.width = pct + '%';
+            $('labProgressBar').value = pct;
             $('labProgressText').textContent = done + ' / ' + total + ' (' + pct + '%)' +
                 (progress.errors ? ', ошибок: ' + progress.errors : '') +
                 (snapshot.status === 'paused' ? ' — пауза' : '') +
@@ -344,7 +412,7 @@
         } else {
             $('labProgress').hidden = (done === 0 && total === 0);
             if (!$('labProgress').hidden) {
-                $('labProgressFill').style.width = '100%';
+                $('labProgressBar').value = 100;
                 $('labProgressText').textContent = done + ' / ' + total;
             }
         }
@@ -407,7 +475,7 @@
                     '<td>' + escapeHtml(item.group_name) + ' / ' + escapeHtml(item.case_name) + '</td>' +
                     '<td>' + escapeHtml(item.model_title || item.model_key) + '</td>' +
                     '<td colspan="10">' + escapeHtml(item.error_message || 'Ошибка вызова') + '</td>' +
-                    '<td><button type="button" class="lab-detail-btn" data-result-id="' + item.id + '">Детали</button></td>' +
+                    '<td><button type="button" class="lab-btn lab-btn-sm lab-detail-btn" data-result-id="' + item.id + '">Детали</button></td>' +
                 '</tr>';
             }
             var exact = item.metrics_status === 'unscored'
@@ -429,7 +497,7 @@
                 '<td>' + fmtNum(item.f1) + '</td>' +
                 '<td>' + escapeHtml(item.fix_status || '—') + '</td>' +
                 '<td>' + escapeHtml(item.dl_status || '—') + '</td>' +
-                '<td><button type="button" class="lab-detail-btn" data-result-id="' + item.id + '">Детали</button></td>' +
+                '<td><button type="button" class="lab-btn lab-btn-sm lab-detail-btn" data-result-id="' + item.id + '">Детали</button></td>' +
             '</tr>';
         }).join('');
     }
@@ -439,7 +507,7 @@
             .then(function (data) {
                 if (!data.ok) throw new Error(data.error || 'Результат не найден.');
                 var r = data.result;
-                $('labDetail').hidden = false;
+                var dialog = $('labDetail');
                 $('labDetailTitle').textContent = r.group_name + ' / ' + r.case_name + ' — ' + r.model_title;
                 var metrics = 'Ожидалось: ' + codesText(r.expected_codes) +
                     ' · Найдено: ' + codesText(r.parsed_codes) +
@@ -464,24 +532,42 @@
                     extra +
                     '<h4>Отправленное сообщение</h4><pre>' + escapeHtml(r.message) + '</pre>' +
                     '<h4>Ответ модели</h4><pre>' + escapeHtml(r.raw_response || r.error_message || '') + '</pre>';
-                $('labDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+                if (!dialog.open) dialog.showModal();
             })
             .catch(function (err) {
                 $('labRunMessage').textContent = err.message;
             });
     }
 
+    function confirmDialog(message, okLabel) {
+        return new Promise(function (resolve) {
+            var dialog = $('labConfirm');
+            $('labConfirmText').textContent = message;
+            $('labConfirmOk').textContent = okLabel || 'ОК';
+            function onClose() {
+                dialog.removeEventListener('close', onClose);
+                resolve(dialog.returnValue === 'ok');
+            }
+            dialog.addEventListener('close', onClose);
+            dialog.showModal();
+        });
+    }
+
     function cancelRun() {
         if (!currentRunId) return;
-        if (!window.confirm('Прервать прогон? Уже полученные результаты сохранятся.')) return;
-        postJson(root.dataset.cancelUrl, { run_id: currentRunId })
-            .then(function (data) {
-                if (!data.ok) throw new Error(data.error || 'Не удалось прервать.');
-                pollRun();
-            })
-            .catch(function (err) {
-                $('labRunMessage').textContent = err.message;
-            });
+        confirmDialog(
+            'Прервать прогон? Уже полученные результаты сохранятся.',
+            'Прервать'
+        ).then(function (ok) {
+            if (!ok) return;
+            return postJson(root.dataset.cancelUrl, { run_id: currentRunId })
+                .then(function (data) {
+                    if (!data.ok) throw new Error(data.error || 'Не удалось прервать.');
+                    pollRun();
+                });
+        }).catch(function (err) {
+            $('labRunMessage').textContent = err.message;
+        });
     }
 
     function pauseRun() {
@@ -522,13 +608,25 @@
         row.setAttribute('data-run-id', currentRunId);
         row.innerHTML = '<td>только что</td><td>—</td><td>—</td><td>—</td>' +
             '<td><span class="lab-badge lab-status-running">выполняется</span></td>' +
-            '<td><button type="button" class="lab-show-run" data-run-id="' +
-            escapeHtml(currentRunId) + '">Показать</button></td>';
+            '<td><button type="button" class="lab-btn lab-btn-sm lab-show-run" data-run-id="' +
+            escapeHtml(currentRunId) + '">Открыть</button></td>';
         tbody.insertBefore(row, tbody.firstChild);
     }
 
     // --- события ----------------------------------------------------------
 
+    document.querySelectorAll('input[name="labSource"]').forEach(function (input) {
+        input.addEventListener('change', syncSourcePanels);
+    });
+    syncSourcePanels();
+    var runForm = $('labRunForm');
+    if (runForm) {
+        // Enter в полях формы не должен перезагружать страницу.
+        runForm.addEventListener('submit', function (event) {
+            event.preventDefault();
+            startRun();
+        });
+    }
     $('labFilterGroup').addEventListener('change', renderCases);
     $('labFilterStatus').addEventListener('change', renderCases);
     $('labFilterSearch').addEventListener('input', renderCases);
@@ -550,6 +648,15 @@
     document.querySelectorAll('.lab-model').forEach(function (input) {
         input.addEventListener('change', updateCounter);
     });
+    if ($('labSelectAllModels')) {
+        $('labSelectAllModels').addEventListener('change', function (event) {
+            document.querySelectorAll('.lab-model').forEach(function (input) {
+                input.checked = event.target.checked;
+            });
+            updateCounter();
+        });
+    }
+    bindArchiveDrop();
     $('labImportArchiveBtn').addEventListener('click', importArchive);
     $('labImportApiBtn').addEventListener('click', importApi);
     $('labStartBtn').addEventListener('click', startRun);
@@ -559,8 +666,9 @@
     $('labOnlyProblems').addEventListener('change', function () {
         if (currentSnapshot) renderResults(currentSnapshot);
     });
-    $('labDetailClose').addEventListener('click', function () {
-        $('labDetail').hidden = true;
+    // Нативный <dialog>: закрытие по Esc и по клику на backdrop.
+    $('labDetail').addEventListener('click', function (event) {
+        if (event.target === event.currentTarget) event.currentTarget.close();
     });
     $('labResults').addEventListener('click', function (event) {
         var button = event.target.closest('.lab-detail-btn');
