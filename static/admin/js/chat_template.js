@@ -28,10 +28,10 @@ function getFormCsrfToken() {
 }
 
 function currentModelSupportsVision() {
-    var select = document.getElementById('select');
-    if (!select || select.selectedIndex < 0) return false;
-    var option = select.options[select.selectedIndex];
-    return !!(option && option.getAttribute('data-vision') === '1');
+    var input = document.getElementById("model-select-popup-models").querySelector('input[type="radio"]:checked');
+    var value = input?.value;
+    if (!value) return false;
+    return !!(value && input.getAttribute('data-vision') === '1');
 }
 
 function setPdfStatus(text, isError) {
@@ -54,6 +54,7 @@ function clearPendingPdf(clearStatus) {
 function updatePdfUi() {
     var wrap = document.getElementById('pdfAttach');
     if (!wrap) return;
+    console.log('BNIGGGGA');
     var supports = currentModelSupportsVision();
     wrap.hidden = !supports;
     var btn = document.getElementById('pdfAttachBtn');
@@ -153,8 +154,8 @@ function initPdfAttach() {
     var wrap = document.getElementById('pdfAttach');
     if (!wrap) return;
     var input = document.getElementById('pdfFileInput');
-    var attachBtn = document.getElementById('pdfAttachBtn');
     var clearBtn = document.getElementById('pdfClearBtn');
+    var attachBtn = document.getElementById("pdfAttachBtn");
 
     if (attachBtn && input) {
         attachBtn.addEventListener('click', function () {
@@ -172,8 +173,9 @@ function initPdfAttach() {
     if (clearBtn) {
         clearBtn.addEventListener('click', function () { clearPendingPdf(true); });
     }
-    var select = document.getElementById('select');
-    if (select) select.addEventListener('change', updatePdfUi);
+    var selector = document.getElementById('model-select-popup-models');
+    
+    if (selector) selector.addEventListener('change', updatePdfUi);
     updatePdfUi();
 }
 
