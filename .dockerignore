@@ -57,15 +57,21 @@ WebKimi/chromium*
 # served; scripts/ and backups/ run on the host, not in the container).
 staticfiles/
 doc/
-docs/
 backups/
 scripts/
 test_db.sqlite3
+*.sqlite3
+logs/
 .tmp_*/
 *.md
 Dockerfile
 docker-compose.yml
 .dockerignore
 .github/
+
+# Legacy/runtime-каталоги: код пулов живёт в WebPools/, а эти каталоги
+# содержат только старые профили/кэши и не нужны в образе.
+WebDeepseek/
+bot/
 
 .claude/

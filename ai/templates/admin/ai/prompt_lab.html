@@ -11,8 +11,12 @@
      data-start-url="{{ start_url }}"
      data-status-url="{{ status_url }}"
      data-cancel-url="{{ cancel_url }}"
+     data-pause-url="{{ pause_url }}"
+     data-resume-url="{{ resume_url }}"
      data-body-url="{{ body_url }}"
-     data-export-url="{{ export_url }}">
+     data-export-url="{{ export_url }}"
+     data-import-archive-url="{{ import_archive_url }}"
+     data-import-api-url="{{ import_api_url }}">
   {% include "admin/ai/_ai_back_nav.html" %}
 
   <p class="lab-intro">
@@ -21,6 +25,52 @@
     строке <code>КОДЫ:</code>. Это <strong>не</strong> «Отладка промтов»:
     та правит промпт по провалам DL, эта — измеряет качество.
   </p>
+
+  <div class="lab-card">
+    <h2>Откуда взять программы</h2>
+    <p class="lab-muted">
+      Можно работать с уже загруженной базой, загрузить ZIP-архив или забрать
+      задачи и ошибочные программы из DL API. После импорта страница
+      перезагрузится — кейсы появятся в списке ниже.
+    </p>
+    <div class="lab-grid">
+      <div class="lab-field">
+        <span>ZIP-архив</span>
+        <input type="file" id="labArchiveFile" accept=".zip,application/zip">
+      </div>
+      <label class="lab-field">
+        <span>Ключ датасета (необязательно)</span>
+        <input type="text" id="labArchiveDataset" placeholder="например odnomerny_massiv">
+      </label>
+      <button type="button" id="labImportArchiveBtn">Загрузить архив</button>
+    </div>
+    <div class="lab-message" id="labImportArchiveMessage"></div>
+
+    <div class="lab-grid">
+      <label class="lab-field">
+        <span>Курс DL (courseId)</span>
+        <input type="number" id="labApiCourse" min="1" placeholder="1415">
+      </label>
+      <label class="lab-field">
+        <span>Папка DL (nodeId, необязательно)</span>
+        <input type="number" id="labApiFolder" min="1" placeholder="например 2564280">
+      </label>
+      <label class="lab-field">
+        <span>Или список nid через запятую</span>
+        <input type="text" id="labApiNodes" placeholder="2564284, 2564285">
+      </label>
+      <label class="lab-field">
+        <span>Расширение</span>
+        <input type="text" id="labApiExtension" value=".mpc">
+      </label>
+      <label class="lab-field">
+        <span>Лимит программ на задачу</span>
+        <input type="number" id="labApiLimit" min="1" max="200" value="50">
+      </label>
+      <button type="button" id="labImportApiBtn">Забрать из DL</button>
+    </div>
+    <div class="lab-message" id="labImportApiMessage"></div>
+  </div>
 
   <div class="lab-card">
     <h2>Запуск</h2>
@@ -41,7 +91,52 @@
           <option value="fr">Français</option>
         </select>
       </label>
+      <label class="lab-field">
+        <span>Режим прогона</span>
+        <select id="labPipeline">
+          <option value="detect">Только выявление ошибок</option>
+          <option value="detect_repair">Выявление + исправление</option>
+          <option value="detect_repair_test">Выявление + исправление + DL-тест</option>
+        </select>
+      </label>
+      <label class="lab-field">
+        <span>Фиксер</span>
+        <select id="labFixerMode">
+          <option value="same_model">Та же модель</option>
+          <option value="fixed_model">Отдельная модель</option>
+          <option value="oracle">Oracle: эталонные метки</option>
+        </select>
+      </label>
+      <label class="lab-field">
+        <span>Модель фиксера</span>
+        <select id="labFixerModel">
+          <option value="">— как у детектора —</option>
+          {% for model in model_options %}
+            <option value="{{ model.key }}">{{ model.title }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="lab-field">
+        <span>Попыток исправления</span>
+        <select id="labAttempts">
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+        </select>
+      </label>
+      <label class="lab-field">
+        <span>Правильная программа</span>
+        <select id="labReferenceMode">
+          <option value="auto">Если есть — использовать</option>
+          <option value="require">Только с правильной программой</option>
+          <option value="ignore">Не использовать</option>
+        </select>
+      </label>
     </div>
+    <p class="lab-muted" id="labDlHint">
+      DL-тест использует текущую сессию dl.gsu.by; если сессия истечёт,
+      выявление ошибок продолжится, а DL-этап остановится.
+    </p>
 
     <div class="lab-field">
       <span>Модели</span>
@@ -139,6 +234,8 @@
       </div>
       <div class="lab-run-actions">
         <a id="labExportLink" class="button" href="#">Экспорт CSV</a>
+        <button type="button" id="labPauseBtn">Пауза</button>
+        <button type="button" id="labResumeBtn" hidden>Продолжить</button>
         <button type="button" id="labCancelBtn" class="lab-danger">Прервать</button>
       </div>
     </div>
@@ -152,9 +249,9 @@
     <table class="lab-table" id="labSummary">
       <thead>
         <tr>
-          <th>Модель</th><th>Кейсов</th><th>Ошибок</th><th>Точных</th>
-          <th>Exact rate</th><th>Precision</th><th>Recall</th><th>F1</th>
-          <th>Ср. время</th><th>Токены</th>
+          <th>Модель</th><th>Кейсов</th><th>Ошибок</th><th>Без разметки</th>
+          <th>Точных</th><th>Exact rate</th><th>Precision</th><th>Recall</th>
+          <th>F1</th><th>Pass@1</th><th>Pass@N</th><th>Ср. время</th><th>Токены</th>
         </tr>
       </thead>
       <tbody></tbody>
@@ -170,7 +267,8 @@
         <tr>
           <th>Кейс</th><th>Модель</th><th>Ожидалось</th><th>Найдено</th>
           <th>Совпало</th><th>Пропущено</th><th>Лишние</th>
-          <th>Exact</th><th>P</th><th>R</th><th>F1</th><th></th>
+          <th>Exact</th><th>P</th><th>R</th><th>F1</th>
+          <th>Фикс</th><th>DL</th><th></th>
         </tr>
       </thead>
       <tbody></tbody>

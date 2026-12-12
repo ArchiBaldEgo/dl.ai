@@ -136,6 +136,9 @@ ASGI_APPLICATION = 'DjangoTest.asgi.application'
 
 # Cache backend: Redis when REDIS_URL is set, otherwise LocMem for development.
 REDIS_URL = os.getenv("REDIS_URL", "")
+# Channels — отдельный Redis: кэш можно вытеснять по LRU, а сообщения
+# WebSocket вытеснять нельзя. Если отдельный URL не задан — старое поведение.
+CHANNELS_REDIS_URL = os.getenv("CHANNELS_REDIS_URL", REDIS_URL)
 if REDIS_URL:
     CACHES = {
         "default": {
@@ -156,7 +159,7 @@ else:
 try:
     import channels_redis  # noqa: F401
     _CHANNELS_BACKEND = "channels_redis.core.RedisChannelLayer"
-    _CHANNELS_CONFIG = {"hosts": [REDIS_URL]} if REDIS_URL else {}
+    _CHANNELS_CONFIG = {"hosts": [CHANNELS_REDIS_URL]} if CHANNELS_REDIS_URL else {}
 except ImportError:
     _CHANNELS_BACKEND = "channels.layers.InMemoryChannelLayer"
     _CHANNELS_CONFIG = {}
@@ -328,3 +331,27 @@ AI_ENABLE_GROQ = _env_bool("AI_ENABLE_GROQ", default=False)
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 3000
 DL_CHECK_AI_TOKEN = os.getenv("DL_CHECK_AI_TOKEN", "").strip()
+
+# --- Observability (optional) -------------------------------------------------
+# Sentry активен только при явном SENTRY_DSN; без DSN пакет не инициализируется.
+SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
+SENTRY_ENVIRONMENT = os.getenv("SENTRY_ENVIRONMENT", "production" if not DEBUG else "development")
+SENTRY_TRACES_SAMPLE_RATE = float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0"))
+if SENTRY_DSN:
+    try:
+        import sentry_sdk
+        from sentry_sdk.integrations.django import DjangoIntegration
+
+        sentry_sdk.init(
+            dsn=SENTRY_DSN,
+            integrations=[DjangoIntegration()],
+            environment=SENTRY_ENVIRONMENT,
+            traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
+            send_default_pii=False,
+        )
+    except ImportError:
+        pass
+
+# /metrics с process_resident_memory_bytes и пр. Только при включении.
+PROMETHEUS_ENABLED = _env_bool("PROMETHEUS_ENABLED", default=False)
+PROMETHEUS_TOKEN = os.getenv("PROMETHEUS_TOKEN", "").strip()

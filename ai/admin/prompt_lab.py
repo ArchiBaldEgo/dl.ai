@@ -22,7 +22,14 @@ from ..prompt_lab_runner import (
     PromptLabError,
     cancel_prompt_lab_run,
     get_prompt_lab_snapshot,
+    pause_prompt_lab_run,
+    resume_prompt_lab_run,
     start_prompt_lab_run,
+)
+from ..services.find_error_import import (
+    FindErrorImportError,
+    import_archive,
+    import_from_dl_api,
 )
 from .permissions import can_access_prompt_lab
 from .site import ai_admin_site
@@ -58,6 +65,8 @@ def _case_payload(case):
         "group_id": case.group_id,
         "status": case.status,
         "has_statement": bool((case.group.statement or "").strip()),
+        "has_reference": bool((case.group.reference_code or "").strip()),
+        "labels_status": case.labels_status,
         "codes": sorted(label.code for label in case.labels.all()),
     }
 
@@ -93,9 +102,13 @@ def admin_prompt_lab_view(request):
         "cases_payload": [_case_payload(case) for case in cases],
         "recent_runs": [_run_payload(run) for run in PromptLabRun.objects.all()[:15]],
         "max_cases": PROMPT_LAB_MAX_CASES,
+        "import_archive_url": "/ai/admin/prompts/lab/import/archive/",
+        "import_api_url": "/ai/admin/prompts/lab/import/api/",
         "start_url": "/ai/admin/prompts/lab/start/",
         "status_url": "/ai/admin/prompts/lab/status/",
         "cancel_url": "/ai/admin/prompts/lab/cancel/",
+        "pause_url": "/ai/admin/prompts/lab/pause/",
+        "resume_url": "/ai/admin/prompts/lab/resume/",
         "body_url": "/ai/admin/prompts/lab/result/",
         "export_url": "/ai/admin/prompts/lab/export/",
         "cases_admin_url": "/ai/admin/ai/finderrorcasegroup/",
@@ -110,12 +123,82 @@ def _json_body(request):
         return {}
 
 
+def admin_prompt_lab_import_archive_view(request):
+    """Загрузить ZIP с задачами/программами в базу лаборатории."""
+    if not can_access_prompt_lab(request):
+        return _deny()
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    try:
+        batch = import_archive(
+            uploaded_file=request.FILES.get("archive"),
+            user=request.user,
+            dataset_key=(request.POST.get("dataset_key") or "").strip(),
+        )
+    except FindErrorImportError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=400)
+    return JsonResponse({
+        "ok": True,
+        "batch_id": batch.pk,
+        "counts": batch.counts or {},
+        "dataset_key": batch.dataset_key,
+    })
+
+
+def admin_prompt_lab_import_api_view(request):
+    """Импортировать задачи и ошибочные посылки из DL API."""
+    if not can_access_prompt_lab(request):
+        return _deny()
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    payload = _json_body(request)
+    from ..http_utils import resolve_dl_session_id
+
+    session_id = (
+        str(payload.get("session_id") or "").strip()
+        or request.session.get("external_session_id", "").strip()
+        or resolve_dl_session_id(request)
+    )
+    try:
+        course_id = int(payload.get("course_id") or 0)
+        folder_node_id = payload.get("folder_node_id") or None
+        if folder_node_id:
+            folder_node_id = int(folder_node_id)
+        node_ids = payload.get("node_ids") or []
+        if isinstance(node_ids, str):
+            node_ids = [value.strip() for value in node_ids.replace(",", " ").split() if value.strip()]
+        batch = import_from_dl_api(
+            user=request.user,
+            session_id=session_id,
+            course_id=course_id,
+            folder_node_id=folder_node_id,
+            node_ids=node_ids,
+            extension=(payload.get("extension") or ".mpc"),
+            limit_per_task=int(payload.get("limit_per_task") or 50),
+        )
+    except (FindErrorImportError, ValueError) as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=400)
+    return JsonResponse({
+        "ok": True,
+        "batch_id": batch.pk,
+        "counts": batch.counts or {},
+        "dataset_key": batch.dataset_key,
+    })
+
+
 def admin_prompt_lab_start_view(request):
     if not can_access_prompt_lab(request):
         return _deny()
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
     payload = _json_body(request)
+    from ..http_utils import resolve_dl_session_id
+
+    session_id = (
+        str(payload.get("session_id") or "").strip()
+        or request.session.get("external_session_id", "").strip()
+        or resolve_dl_session_id(request)
+    )
     try:
         run = start_prompt_lab_run(
             user=request.user,
@@ -124,7 +207,16 @@ def admin_prompt_lab_start_view(request):
             prompt_id=payload.get("prompt_id") or None,
             ui_language=payload.get("ui_language") or "ru",
             include_eval_suffix=payload.get("include_eval_suffix", True),
-            run_params={"source": "prompt_lab_page"},
+            pipeline=payload.get("pipeline") or "detect",
+            fixer_mode=payload.get("fixer_mode") or "same_model",
+            fixer_model_key=payload.get("fixer_model_key") or "",
+            max_repair_attempts=payload.get("max_repair_attempts") or 1,
+            reference_mode=payload.get("reference_mode") or "auto",
+            session_id=session_id,
+            run_params={
+                "source": "prompt_lab_page",
+                "has_dl_session": bool(session_id),
+            },
         )
     except PromptLabError as exc:
         return JsonResponse({"ok": False, "error": str(exc)}, status=400)
@@ -178,6 +270,26 @@ def admin_prompt_lab_result_body_view(request, result_id):
             "tokens_prompt": result.tokens_prompt,
             "message": result.message,
             "raw_response": result.raw_response,
+            "labels_status": result.labels_status,
+            "metrics_status": result.metrics_status,
+            "format_ok": result.format_ok,
+            "unknown_codes": result.unknown_codes,
+            "reference_used": result.reference_used,
+            "reference_source": result.reference_source,
+            "fixer_model_title": result.fixer_model_title,
+            "fix_status": result.fix_status,
+            "fix_error": result.fix_error,
+            "fixed_code": result.fixed_code,
+            "fix_attempts": result.fix_attempts,
+            "fix_duration_seconds": result.fix_duration_seconds,
+            "baseline_status": result.baseline_status,
+            "dl_status": result.dl_status,
+            "dl_comment": result.dl_comment,
+            "dl_failure_reason": result.dl_failure_reason,
+            "dl_queue_id": result.dl_queue_id,
+            "dl_tests": result.dl_tests,
+            "dl_attempts": result.dl_attempts,
+            "oracle": result.oracle,
         },
     })
 
@@ -197,6 +309,36 @@ def admin_prompt_lab_cancel_view(request):
     return JsonResponse({"ok": True})
 
 
+def admin_prompt_lab_pause_view(request):
+    if not can_access_prompt_lab(request):
+        return _deny()
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    run_id = (_json_body(request).get("run_id") or "").strip()
+    if not run_id:
+        return JsonResponse({"ok": False, "error": "Не указан run_id."}, status=400)
+    if not pause_prompt_lab_run(run_id):
+        return JsonResponse(
+            {"ok": False, "error": "Прогон не найден или уже не выполняется."}, status=404,
+        )
+    return JsonResponse({"ok": True})
+
+
+def admin_prompt_lab_resume_view(request):
+    if not can_access_prompt_lab(request):
+        return _deny()
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    run_id = (_json_body(request).get("run_id") or "").strip()
+    if not run_id:
+        return JsonResponse({"ok": False, "error": "Не указан run_id."}, status=400)
+    if not resume_prompt_lab_run(run_id):
+        return JsonResponse(
+            {"ok": False, "error": "Прогон не найден или не стоит на паузе."}, status=404,
+        )
+    return JsonResponse({"ok": True})
+
+
 def admin_prompt_lab_export_view(request):
     if not can_access_prompt_lab(request):
         return _deny()
@@ -209,9 +351,11 @@ def admin_prompt_lab_export_view(request):
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
     writer.writerow([
-        "Модель", "Группа", "Кейс", "Ожидаемые коды", "Найденные коды",
-        "Совпало", "Пропущено", "Лишние", "Точное совпадение",
-        "Precision", "Recall", "F1", "Статус", "Ошибка",
+        "Модель", "Группа", "Кейс", "Правильная программа", "Разметка",
+        "Ожидаемые коды", "Найденные коды", "Совпало", "Пропущено", "Лишние",
+        "Точное совпадение", "Precision", "Recall", "F1", "Статус", "Ошибка",
+        "Фиксер", "Статус исправления", "Baseline", "DL-статус",
+        "Причина DL", "Попыток DL", "Комментарий DL",
         "Длительность, с", "Токены", "Токены промпта",
     ])
     for result in run.results.order_by("group_name", "case_ref", "model_key"):
@@ -219,6 +363,8 @@ def admin_prompt_lab_export_view(request):
             result.model_title or result.model_key,
             result.group_name,
             result.case_name or result.case_ref,
+            result.reference_source if result.reference_used else "",
+            result.labels_status,
             ", ".join(str(code) for code in result.expected_codes),
             ", ".join(str(code) for code in result.parsed_codes),
             ", ".join(str(code) for code in result.matched_codes),
@@ -230,6 +376,13 @@ def admin_prompt_lab_export_view(request):
             "" if result.f1 is None else f"{result.f1:.3f}",
             result.status,
             result.error_message,
+            result.fixer_model_title or result.fixer_model_key,
+            result.fix_status,
+            result.baseline_status,
+            result.dl_status,
+            result.dl_failure_reason,
+            result.dl_attempts,
+            result.dl_comment,
             f"{result.duration_seconds:.2f}",
             result.tokens,
             result.tokens_prompt,

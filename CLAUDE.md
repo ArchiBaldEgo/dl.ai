@@ -5,8 +5,9 @@ DLSID cookie authentication is delegated to dl.gsu.by via `EXTERNAL_AUTH_API_URL
 (local users auto-provisioned). The default-active model catalog is **Ollama**
 (cloud models via `OLLAMA_HOST`/`OLLAMA_API_KEY`) + **OpenRouter** (`OR_*` free models
 via `OPENROUTER_API_KEY`) + the **Web DeepSeek** and **Web Kimi** Puppeteer bot-pools
-(`Web_DeepSeek[_Thinking]` / `Web_Kimi`, OpenAI-compatible pool APIs in the same container
-on :3000 / :3001). Groq and SambaNova are registered only when `AI_ENABLE_GROQ` /
+(`Web_DeepSeek[_Thinking]` / `Web_Kimi`, OpenAI-compatible pool APIs in **separate
+containers** `deepseek-pool` :3000 / `kimi-pool` :3001; internal network only).
+Groq and SambaNova are registered only when `AI_ENABLE_GROQ` /
 `AI_ENABLE_SAMBANOVA` are set (default off) — flip in `.env` to activate.
 
 > **Deep gotchas live in skill `dlai-code-map`.** Routing map + canonical docs → `SKILL.md`;
@@ -115,10 +116,14 @@ on :3000 / :3001). Groq and SambaNova are registered only when `AI_ENABLE_GROQ` 
   админка `ai/admin/find_error_cases.py`; каталог кодов — единственный
   `ai/services/find_error_catalog.py`.
 - Лаборатория промптов — `ai/prompt_lab_runner.py` (`PromptLabRun`/`PromptLabResult`,
-  потоки по моделям, live-прогресс в памяти, БД — source of truth) + страница
-  `ai/admin/prompt_lab.py`/`ai/templates/admin/ai/prompt_lab.html`; метрики кодов
-  считает `ai/grading.py` (`parse_error_codes`/`compare_error_codes`/
-  `aggregate_error_code_metrics`, детерминированно, без LLM-judge).
+  ОДИН последовательный worker: detect → fix → DL; БД — source of truth, live-прогресс
+  в `_LAB_JOBS`/полях run) + страница `ai/admin/prompt_lab.py`/
+  `ai/templates/admin/ai/prompt_lab.html`; ZIP/DL-импорт — `ai/services/find_error_import.py`;
+  промпт/разбор фиксера — `ai/services/find_error_repair.py`; метрики кодов —
+  `ai/grading.py` (`parse_error_codes`/`compare_error_codes`/`aggregate_error_code_metrics`,
+  детерминированно, без LLM-judge). Долгие прогоны уходят в Redis-очередь
+  `ai/services/job_queue.py` и контейнер `prompt-lab-worker` (`manage.py
+  run_prompt_lab_worker`); web только ставит задание и поллит прогресс из БД.
 - Журнал запросов — `ai/admin/request_logs.py` (`/ai/admin/ai/request_logs/`;
   `request_logs.html` скелет + партиал `request_logs_table.html`, AJAX меняет обёртку
   целиком; JS на делегировании).
@@ -208,13 +213,15 @@ on :3000 / :3001). Groq and SambaNova are registered only when `AI_ENABLE_GROQ` 
 
 ## Web bot-pools (ops)
 
-- Оба пула в одном контейнере (стартует Dockerfile CMD): `WebPools/api/index.js --site=deepseek`
-  :3000 и `--site=kimi` :3001 — ОТДЕЛЬНЫМИ процессами (краш одного сайта не роняет другой).
+- Два ОТДЕЛЬНЫХ контейнера из одного образа `pools` (`Dockerfile` target `pools`):
+  `deepseek-pool` :3000 и `kimi-pool` :3001 (`WebPools/api/index.js --site=…`). У каждого
+  свой `mem_limit`/`shm_size` — OOM/утечка Chromium одного пула не роняет Daphne и второй пул.
   Один общий код + один корневой `node_modules` (Node резолвит его вверх по дереву, поэтому
   `WebKimi/seed.js` работает без своих копий). Kimi login сажается вручную в persistent
   Chrome profile (`WebKimi/seed.js`) — профили DeepSeek и Kimi РАЗДЕЛЬНЫЕ
-  (`site.profileRoot`), смешивать нельзя. Держать на 127.0.0.1/internal; Docker healthcheck
-  опрашивает :8000/health И оба пула (`ready_count > 0`).
+  (`site.profileRoot`), смешивать нельзя. Порты НЕ публикуются в host-сеть — только
+  `shared-network`; healthcheck у каждого пула свой (`ready_count > 0`), web проверяет
+  только `/health`.
 - Правки пулов/воркеров живут ТОЛЬКО после рестарта контейнера. Краш рендерера — зомби-бот
   (`page.isClosed()` остаётся false!) — `_pageCrashed` + reap; конкуренция за бота ждёт до
   `queueWaitMs` (30с, env `BOT_POOL_QUEUE_WAIT_MS`/`KIMI_POOL_QUEUE_WAIT_MS`) — держать
@@ -240,6 +247,24 @@ Management-команды (см. `--help`):
 - `delete_arm_run` — удаляет один batch-прогон из БД (+вычит вклада пар из `AIModelStats`);
   `--list`, `--yes` (иначе dry-run), `--drop-solutions` (заодно решения кэша прогона).
 - `reextract_arm_codes` — ретро-переизвлечение кода старых прогонов (DL не перепроверяется).
+- `import_find_error_cases` — импорт размеченного датасета «В чём ошибка?» (идемпотентный).
+- `fetch_find_error_references` — заполнить правильные программы групп (кэш `TaskSolution` →
+  образцовое решение DL → правильные посылки DL).
+- `run_prompt_lab_worker` — worker-контейнер `prompt-lab-worker`: берёт задания
+  лаборатории из Redis-очереди (`ai/services/job_queue.py`) и выполняет
+  `_run_sequential` (detect → fix → DL).
+- `run_arm_worker` — worker-контейнер `arm-worker`: batch-прогоны ARM из
+  Redis-очереди `arm`; прогресс/пауза/отмена идут через БД (`AIModelTestRun.executor`,
+  `heartbeat_at`, `progress_*`), поэтому web поллит статус без доступа к памяти worker’а.
+- `run_check_ai_worker` — worker-контейнер `check-ai-worker`: очередь Pangram-проверки
+  исходников; в web daemon-поток отключается `AI_CHECK_AI_WORKER=1`.
+- `prune_request_logs` — retention `AIRequestLog` (`--days`, `--batch`, `--dry-run`,
+  `--yes`), не трогает закреплённые прогоны. PgBouncer — opt-in profile `pgbouncer`
+  (`DB_HOST=pgbouncer`), session pooling.
+
+Observability: Sentry включается `SENTRY_DSN`; `/ai/metrics` — `PROMETHEUS_ENABLED=1`
+(опционально `PROMETHEUS_TOKEN`), `process_resident_memory_bytes` и пр. `py-spy`
+стоит в образе: `docker exec <container> py-spy dump --pid 1`.
 
 ## Security baseline
 
@@ -248,6 +273,7 @@ Management-команды (см. `--help`):
 - No `verify=False` for HTTPS in production — `SKIP_SSL_VERIFICATION` local-dev only.
 - Admin set-password flow принимает `external_user_id` только после
   `ExternalAuthMiddleware` + `_session_matches_external_id`.
-- Не экспортировать пулы `WebPools/` (:3000 DeepSeek / :3001 Kimi) в публичные сети.
+- Не экспортировать пулы `WebPools/` (:3000 DeepSeek / :3001 Kimi) в публичные сети:
+  в compose у `deepseek-pool`/`kimi-pool` нет `ports`, только `shared-network`.
 - Промпт-листинги админки/чата: all prompts read-only всем допущенным (student content);
   правка чужого — только ключ `page.prompt_admin.edit_others`.

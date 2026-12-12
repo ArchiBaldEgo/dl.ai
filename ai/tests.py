@@ -29131,3 +29131,595 @@ class DebugFlagTests(SimpleTestCase):
             prod_fn()
             dev_fn()
         self.assertEqual(calls, ["dev"])
+
+
+class FindErrorArchiveImportTests(TestCase):
+    """ZIP-импорт базы «В чём ошибка?»: форматы A/B и защита распаковки."""
+
+    def _upload(self, files, name="dataset.zip"):
+        import io
+        import zipfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for path, content in files:
+                archive.writestr(path, content)
+        return SimpleUploadedFile(
+            name, buffer.getvalue(), content_type="application/zip",
+        )
+
+    def test_import_labeled_archive_with_reference(self):
+        from ai.services.find_error_import import import_archive
+
+        upload = self._upload([
+            ("task/info.txt", "Найти ошибки"),
+            ("task/correct.mpc", "int __bits(8) a[20];\nvoid main() {}\n"),
+            ("task/1/1.mpc", "int a;\nvoid main() {}\n"),
+            ("task/1/error_3.txt", "Переменная не инициализирована."),
+        ])
+        batch = import_archive(uploaded_file=upload, user=None, dataset_key="ds")
+        self.assertEqual(batch.status, batch.STATUS_READY)
+        self.assertEqual(batch.counts["cases"], 1)
+        self.assertEqual(batch.counts["labeled_cases"], 1)
+        self.assertEqual(batch.counts["groups_with_reference"], 1)
+        group = FindErrorCaseGroup.objects.get(source_ref="ds/task")
+        self.assertEqual(group.reference_source, "archive")
+        self.assertIn("int __bits(8)", group.reference_code)
+        case = FindErrorCase.objects.get(source_ref="ds/task/1")
+        self.assertEqual(case.labels_status, "known")
+        self.assertEqual([label.code for label in case.labels.all()], [3])
+
+    def test_unlabeled_archive_marks_labels_unknown(self):
+        from ai.services.find_error_import import import_archive
+
+        upload = self._upload([
+            ("task/info.txt", "Условие"),
+            ("task/a.mpc", "int a;\n"),
+            ("task/b.mpc", "int b;\n"),
+        ])
+        batch = import_archive(uploaded_file=upload, user=None, dataset_key="ds2")
+        self.assertEqual(batch.counts["cases"], 2)
+        self.assertEqual(batch.counts["labeled_cases"], 0)
+        cases = FindErrorCase.objects.filter(group__dataset="ds2")
+        self.assertEqual(cases.count(), 2)
+        self.assertTrue(all(case.labels_status == "unknown" for case in cases))
+
+    def test_zip_slip_rejected(self):
+        from ai.services.find_error_import import (
+            FindErrorImportError,
+            import_archive,
+        )
+
+        upload = self._upload([("../evil.txt", "x")])
+        with self.assertRaises(FindErrorImportError):
+            import_archive(uploaded_file=upload, user=None, dataset_key="ds3")
+
+    def test_unsupported_file_rejected(self):
+        from ai.services.find_error_import import (
+            FindErrorImportError,
+            import_archive,
+        )
+
+        upload = self._upload([("task/a.exe", "MZ")])
+        with self.assertRaises(FindErrorImportError):
+            import_archive(uploaded_file=upload, user=None, dataset_key="ds4")
+
+    def test_symlink_rejected(self):
+        import io
+        import zipfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from ai.services.find_error_import import (
+            FindErrorImportError,
+            import_archive,
+        )
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            info = zipfile.ZipInfo("task/link.mpc")
+            info.external_attr = (0o120777 << 16)
+            archive.writestr(info, "target")
+        upload = SimpleUploadedFile(
+            "bad.zip", buffer.getvalue(), content_type="application/zip",
+        )
+        with self.assertRaises(FindErrorImportError):
+            import_archive(uploaded_file=upload, user=None, dataset_key="ds5")
+
+
+class FindErrorPipelineMetricsTests(TestCase):
+    """Отчёт конвейера: разметка/без разметки и repair-метрики."""
+
+    def setUp(self):
+        self.language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        self.group = FindErrorCaseGroup.objects.create(
+            dataset="pipeline", name="Задача", source_ref="pipeline/task",
+            programming_language=self.language, statement="Условие",
+            file_extension=".mpc",
+        )
+        self.run = PromptLabRun.objects.create(
+            run_id=uuid.uuid4().hex, status=PromptLabRun.STATUS_COMPLETED,
+            case_count=2, model_keys=["m1"], model_titles=["M1"],
+        )
+
+    def _case(self, name, labels_status, code="int a;"):
+        case = FindErrorCase.objects.create(
+            group=self.group, name=name, source_ref=f"pipeline/task/{name}",
+            code=code, labels_status=labels_status,
+        )
+        if labels_status == "known":
+            FindErrorCaseLabel.objects.create(case=case, code=3, text="x")
+        return case
+
+    def test_unscored_cases_do_not_inflate_metrics(self):
+        from ai.prompt_lab_runner import _build_report
+
+        known = self._case("1", "known")
+        unknown = self._case("2", "unknown")
+        PromptLabResult.objects.create(
+            run=self.run, case=known, model_key="m1", model_title="M1",
+            status="ok", metrics_status="scored", labels_status="known",
+            parsed_codes=[3], expected_codes=[3], matched_codes=[3],
+            exact_match=True, precision=1.0, recall=1.0, f1=1.0,
+            baseline_status="failed", dl_status="passed", dl_attempts=1,
+        )
+        PromptLabResult.objects.create(
+            run=self.run, case=unknown, model_key="m1", model_title="M1",
+            status="ok", metrics_status="unscored", labels_status="unknown",
+            parsed_codes=[], expected_codes=[], baseline_status="failed",
+            dl_status="failed", dl_failure_reason="compile_error", dl_attempts=1,
+        )
+        report = _build_report(self.run)
+        self.assertEqual(report["overall"]["scored"], 1)
+        self.assertEqual(report["overall"]["unscored"], 1)
+        self.assertEqual(report["overall"]["exact_rate"], 1.0)
+        self.assertEqual(report["overall"]["repair"]["applicable"], 2)
+        self.assertEqual(report["overall"]["repair"]["passed_first"], 1)
+        self.assertEqual(report["overall"]["repair"]["compile_errors"], 1)
+
+
+class FindErrorDetectionMessageTests(TestCase):
+    """Правильная программа подаётся только детектору и только по режиму."""
+
+    def setUp(self):
+        self.language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        self.group = FindErrorCaseGroup.objects.create(
+            dataset="msg", name="Задача", source_ref="msg/task",
+            programming_language=self.language, statement="Условие",
+            reference_code="int correct;",
+            reference_source="manual",
+        )
+        self.case = FindErrorCase.objects.create(
+            group=self.group, name="1", source_ref="msg/task/1",
+            code="int buggy;",
+        )
+
+    def test_reference_block_added_in_auto_mode(self):
+        from ai.prompt_lab_runner import _compose_case_message
+
+        message, used = _compose_case_message(
+            self.case, "ru", None, False, reference_mode="auto",
+        )
+        self.assertTrue(used)
+        self.assertIn("Правильная программа", message)
+        self.assertIn("int correct;", message)
+
+    def test_reference_block_skipped_in_ignore_mode(self):
+        from ai.prompt_lab_runner import _compose_case_message
+
+        message, used = _compose_case_message(
+            self.case, "ru", None, False, reference_mode="ignore",
+        )
+        self.assertFalse(used)
+        self.assertNotIn("int correct;", message)
+
+
+class FindErrorPipelineRunnerTests(TransactionTestCase):
+    """Последовательный конвейер: fix и DL-этап на фейковых моделях/DL."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="pipeliner", password="x", is_staff=True,
+        )
+        self.lang = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        self.group = FindErrorCaseGroup.objects.create(
+            dataset="pipe", name="Задача", source_ref="pipe/task",
+            programming_language=self.lang, statement="Условие",
+            file_extension=".mpc", dl_node_id=123, dl_course_id=1415,
+        )
+        self.case = FindErrorCase.objects.create(
+            group=self.group, name="1", source_ref="pipe/task/1",
+            code="int a;\nvoid main() {}\n", labels_status="known",
+            baseline_status="failed",
+        )
+        FindErrorCaseLabel.objects.create(case=self.case, code=3, text="init")
+
+    def _wait(self, run, timeout=8.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            run.refresh_from_db()
+            if run.status not in (
+                PromptLabRun.STATUS_RUNNING, PromptLabRun.STATUS_PAUSED,
+            ):
+                return run
+            time.sleep(0.05)
+        self.fail("Прогон не завершился за отведённое время")
+
+    def test_detect_repair_saves_fixed_code(self):
+        from ai.prompt_lab_runner import start_prompt_lab_run
+
+        async def handler(message, client_id):
+            if "Ошибки, которые нужно исправить" in message:
+                return "CODE:\n```cmpa\nint __bits(8) a;\nvoid main() {}\n```", 5, False, False, 10
+            return "Разбор.\nКОДЫ: 3", 5, False, False, 10
+
+        models = [{"key": "Ollama_test", "title": "Test", "handler": handler}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models):
+            run = start_prompt_lab_run(
+                user=self.user, case_ids=[self.case.pk],
+                model_keys=["Ollama_test"], pipeline=PromptLabRun.PIPELINE_DETECT_REPAIR,
+            )
+            run = self._wait(run)
+        result = run.results.get()
+        self.assertEqual(result.fix_status, PromptLabResult.FIX_STATUS_OK)
+        self.assertIn("int __bits(8) a;", result.fixed_code)
+        self.assertEqual(result.dl_status, PromptLabResult.DL_STATUS_NOT_RUN)
+
+    def test_dl_stage_passed(self):
+        from ai.prompt_lab_runner import start_prompt_lab_run
+
+        async def handler(message, client_id):
+            if "Ошибки, которые нужно исправить" in message:
+                return "CODE:\n```cmpa\nint __bits(8) a;\nvoid main() {}\n```", 5, False, False, 10
+            return "Разбор.\nКОДЫ: 3", 5, False, False, 10
+
+        dl_result = {
+            "verdict": "solved", "comment": "Все тесты пройдены",
+            "submit_error": "", "queue_id": 77, "cancelled": False,
+            "unauthorized": False,
+        }
+        models = [{"key": "Ollama_test", "title": "Test", "handler": handler}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models), \
+             patch("ai.prompt_lab_runner._test_solution_on_dl", return_value=dl_result):
+            run = start_prompt_lab_run(
+                user=self.user, case_ids=[self.case.pk],
+                model_keys=["Ollama_test"],
+                pipeline=PromptLabRun.PIPELINE_DETECT_REPAIR_TEST,
+                session_id="SID",
+            )
+            run = self._wait(run)
+        result = run.results.get()
+        self.assertEqual(result.dl_status, PromptLabResult.DL_STATUS_PASSED)
+        self.assertEqual(result.dl_queue_id, 77)
+        self.assertEqual(result.baseline_status, "failed")
+        self.assertEqual(run.report["overall"]["repair"]["passed_first"], 1)
+
+    def test_oracle_without_labels_skips_fix(self):
+        from ai.prompt_lab_runner import start_prompt_lab_run
+
+        self.case.labels_status = "unknown"
+        self.case.save(update_fields=["labels_status"])
+        self.case.labels.all().delete()
+
+        async def handler(message, client_id):
+            return "Разбор.\nКОДЫ: 3", 5, False, False, 10
+
+        models = [{"key": "Ollama_test", "title": "Test", "handler": handler}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models):
+            run = start_prompt_lab_run(
+                user=self.user, case_ids=[self.case.pk],
+                model_keys=["Ollama_test"],
+                pipeline=PromptLabRun.PIPELINE_DETECT_REPAIR,
+                fixer_mode=PromptLabRun.FIXER_ORACLE,
+            )
+            run = self._wait(run)
+        result = run.results.get()
+        self.assertEqual(result.fix_status, PromptLabResult.FIX_STATUS_SKIPPED)
+        self.assertEqual(result.metrics_status, "unscored")
+
+    def test_reference_require_filters_unreferenced_cases(self):
+        from ai.prompt_lab_runner import PromptLabError, start_prompt_lab_run
+
+        models = [{"key": "Ollama_test", "title": "Test", "handler": AsyncMock()}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models):
+            with self.assertRaises(PromptLabError):
+                start_prompt_lab_run(
+                    user=self.user, case_ids=[self.case.pk],
+                    model_keys=["Ollama_test"],
+                    reference_mode=PromptLabRun.REFERENCE_REQUIRE,
+                )
+
+
+class FindErrorApiImportTests(TestCase):
+    """Импорт из DL API: ошибочные посылки без разметки + эталон."""
+
+    def test_import_from_dl_api(self):
+        from ai.models import FindErrorImportBatch
+        from ai.services.find_error_import import import_from_dl_api
+
+        with patch(
+            "ai.services.find_error_import.fetch_task_info",
+            return_value={"statement": "Условие", "name": "Задача", "taskId": 55},
+        ), patch(
+            "ai.services.find_error_import.get_solutions_from_dl",
+            return_value={"solutions": [
+                {"code": "int bad;", "isCorrect": False, "queueId": 9},
+                {"code": "int bad2;", "isCorrect": False, "queueId": 10},
+            ]},
+        ), patch(
+            "ai.services.find_error_import._api_reference",
+            return_value=("int good;", "task_solution_cache"),
+        ):
+            batch = import_from_dl_api(
+                user=None, session_id="SID", course_id=1415, node_ids=[2564284],
+            )
+        self.assertEqual(batch.status, FindErrorImportBatch.STATUS_READY)
+        self.assertEqual(batch.counts["cases"], 2)
+        group = FindErrorCaseGroup.objects.get(source_ref="dl_api_1415/2564284")
+        self.assertEqual(group.dl_task_id, 55)
+        self.assertEqual(group.reference_source, "task_solution_cache")
+        self.assertTrue(all(
+            case.labels_status == "unknown" for case in group.cases.all()
+        ))
+
+
+class FetchFindErrorReferencesTests(TestCase):
+    def test_cache_source_fills_reference(self):
+        from django.core.management import call_command
+        from io import StringIO
+
+        lang = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="refs", name="Задача", source_ref="refs/task",
+            programming_language=lang, dl_node_id=2564284,
+            file_extension=".mpc",
+        )
+        TaskSolution.objects.create(
+            task_node_id=2564284, programming_language_id=lang.pk,
+            file_extension=".mpc", code="int good;", verdict="passed",
+            queue_id=5,
+        )
+        out = StringIO()
+        call_command(
+            "fetch_find_error_references", dataset="refs", source="cache",
+            stdout=out,
+        )
+        group.refresh_from_db()
+        self.assertEqual(group.reference_code, "int good;")
+        self.assertEqual(group.reference_source, "cache")
+        self.assertTrue(group.reference_hash)
+
+
+class PromptLabWorkerQueueTests(TransactionTestCase):
+    """Worker-режим: web только ставит задание, прогресс/пауза — в БД."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="labworker", password="x", is_staff=True,
+        )
+        lang = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        self.group = FindErrorCaseGroup.objects.create(
+            dataset="wq", name="Задача", source_ref="wq/task",
+            programming_language=lang, statement="Условие",
+        )
+        self.case = FindErrorCase.objects.create(
+            group=self.group, name="1", source_ref="wq/task/1", code="int a;",
+        )
+        FindErrorCaseLabel.objects.create(case=self.case, code=3)
+
+    def test_start_enqueues_without_local_thread(self):
+        from ai.prompt_lab_runner import start_prompt_lab_run
+
+        models = [{"key": "Ollama_test", "title": "Test", "handler": AsyncMock()}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models), \
+             patch("ai.services.job_queue.enqueue", return_value=True) as enq:
+            run = start_prompt_lab_run(
+                user=self.user, case_ids=[self.case.pk],
+                model_keys=["Ollama_test"], executor="worker",
+            )
+        self.assertEqual(run.executor, PromptLabRun.EXECUTOR_WORKER)
+        self.assertEqual(run.status, PromptLabRun.STATUS_RUNNING)
+        enq.assert_called_once()
+        self.assertEqual(run.results.count(), 0)
+
+    def test_pause_resume_worker_via_db(self):
+        from ai.prompt_lab_runner import pause_prompt_lab_run, resume_prompt_lab_run
+
+        run = PromptLabRun.objects.create(
+            run_id=uuid.uuid4().hex, status=PromptLabRun.STATUS_RUNNING,
+            executor=PromptLabRun.EXECUTOR_WORKER,
+        )
+        self.assertTrue(pause_prompt_lab_run(run.run_id))
+        run.refresh_from_db()
+        self.assertEqual(run.status, PromptLabRun.STATUS_PAUSED)
+        self.assertTrue(resume_prompt_lab_run(run.run_id))
+        run.refresh_from_db()
+        self.assertEqual(run.status, PromptLabRun.STATUS_RUNNING)
+
+    def test_snapshot_progress_from_db_for_worker(self):
+        from ai.prompt_lab_runner import get_prompt_lab_snapshot
+
+        run = PromptLabRun.objects.create(
+            run_id=uuid.uuid4().hex, status=PromptLabRun.STATUS_RUNNING,
+            executor=PromptLabRun.EXECUTOR_WORKER,
+            queue_total=10, queue_done=4,
+            current_case_ref="wq/task/1", heartbeat_at=timezone.now(),
+        )
+        snap = get_prompt_lab_snapshot(run.run_id)
+        self.assertEqual(snap["progress"]["done"], 4)
+        self.assertEqual(snap["progress"]["total"], 10)
+        self.assertEqual(snap["executor"], PromptLabRun.EXECUTOR_WORKER)
+
+
+class PromptLabWorkerCommandTests(TestCase):
+    def test_once_with_empty_queue_exits(self):
+        from django.core.management import call_command
+        from io import StringIO
+
+        out = StringIO()
+        with patch(
+            "ai.management.commands.run_prompt_lab_worker.requeue_processing",
+            return_value=0,
+        ), patch(
+            "ai.management.commands.run_prompt_lab_worker.reserve",
+            return_value=None,
+        ), patch(
+            "ai.management.commands.run_prompt_lab_worker.mark_worker_alive",
+        ):
+            call_command("run_prompt_lab_worker", once=True, stdout=out)
+        self.assertIn("worker запущен", out.getvalue())
+
+
+class PromptLabExecutorFallbackTests(TransactionTestCase):
+    def test_auto_falls_back_inline_without_live_worker(self):
+        from ai.prompt_lab_runner import start_prompt_lab_run
+
+        user = get_user_model().objects.create_user(
+            username="fallback", password="x", is_staff=True,
+        )
+        lang = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="fb", name="Задача", source_ref="fb/task",
+            programming_language=lang, statement="Условие",
+        )
+        case = FindErrorCase.objects.create(
+            group=group, name="1", source_ref="fb/task/1", code="int a;",
+        )
+        models = [{"key": "Ollama_test", "title": "Test", "handler": AsyncMock()}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models), \
+             patch("ai.prompt_lab_runner._run_sequential"), \
+             patch.dict(os.environ, {"AI_PROMPT_LAB_WORKER": "1"}), \
+             patch("ai.services.job_queue.worker_alive", return_value=False):
+            run = start_prompt_lab_run(
+                user=user, case_ids=[case.pk], model_keys=["Ollama_test"],
+            )
+        self.assertEqual(run.executor, PromptLabRun.EXECUTOR_INLINE)
+
+
+class ArmWorkerQueueTests(TransactionTestCase):
+    def setUp(self):
+        from ai.models import AIModelTestRun
+
+        self.AIModelTestRun = AIModelTestRun
+        self.user = get_user_model().objects.create_user(
+            username="armworker", password="x", is_staff=True,
+        )
+        self.handlers = {
+            "Ollama_test": {"title": "Test", "handler": AsyncMock()},
+        }
+
+    def test_start_enqueues_without_local_job(self):
+        from ai import arm_runner
+
+        with patch("ai.arm_runner.get_runtime_model_handlers",
+                   return_value=self.handlers), \
+             patch("ai.arm_runner.is_arm_solve_model", return_value=True), \
+             patch("ai.services.job_queue.enqueue", return_value=True) as enq, \
+             patch("ai.services.job_queue.worker_alive", return_value=True):
+            run_id, error = arm_runner.start_batch_solve_run(
+                [101], ["Ollama_test"], self.user.pk, "SID",
+                executor="worker",
+            )
+        self.assertEqual(error, "")
+        self.assertNotIn(run_id, arm_runner._jobs)
+        run = self.AIModelTestRun.objects.get(run_id=run_id)
+        self.assertEqual(run.executor, self.AIModelTestRun.EXECUTOR_WORKER)
+        enq.assert_called_once()
+
+    def test_update_job_writes_progress_to_db(self):
+        from ai import arm_runner
+
+        run = self.AIModelTestRun.objects.create(
+            run_id=uuid.uuid4().hex, status=self.AIModelTestRun.STATUS_RUNNING,
+            executor=self.AIModelTestRun.EXECUTOR_WORKER,
+        )
+        arm_runner._jobs[run.run_id] = {
+            "run_id": run.run_id, "completed_pairs": 3, "total_pairs": 10,
+            "current_task_name": "Задача", "current_model_key": "m1",
+        }
+        try:
+            arm_runner._update_job(run.run_id, completed_pairs=3)
+        finally:
+            arm_runner._jobs.pop(run.run_id, None)
+        run.refresh_from_db()
+        self.assertEqual(run.progress_done, 3)
+        self.assertEqual(run.progress_total, 10)
+        self.assertEqual(run.current_task_name, "Задача")
+        self.assertIsNotNone(run.heartbeat_at)
+
+    def test_pause_worker_without_local_job(self):
+        from ai import arm_runner
+
+        run = self.AIModelTestRun.objects.create(
+            run_id=uuid.uuid4().hex, status=self.AIModelTestRun.STATUS_RUNNING,
+            executor=self.AIModelTestRun.EXECUTOR_WORKER,
+        )
+        self.assertTrue(arm_runner.pause_arm_run(run.run_id))
+        run.refresh_from_db()
+        self.assertEqual(run.status, self.AIModelTestRun.STATUS_PAUSED)
+        self.assertTrue(arm_runner.resume_arm_run(run.run_id))
+        run.refresh_from_db()
+        self.assertEqual(run.status, self.AIModelTestRun.STATUS_RUNNING)
+
+
+class ArmWorkerCommandTests(TestCase):
+    def test_once_with_empty_queue_exits(self):
+        from django.core.management import call_command
+        from io import StringIO
+
+        out = StringIO()
+        with patch(
+            "ai.management.commands.run_arm_worker.requeue_processing",
+            return_value=0,
+        ), patch(
+            "ai.management.commands.run_arm_worker.reserve",
+            return_value=None,
+        ), patch(
+            "ai.management.commands.run_arm_worker.mark_worker_alive",
+        ):
+            call_command("run_arm_worker", once=True, stdout=out)
+        self.assertIn("ARM worker запущен", out.getvalue())
+
+
+class MetricsViewTests(TestCase):
+    def _get(self, **kwargs):
+        from django.test import RequestFactory
+        from ai.metrics import metrics_view
+
+        return metrics_view(RequestFactory().get("/ai/metrics", **kwargs))
+
+    def test_metrics_disabled(self):
+        from django.test import override_settings
+
+        with override_settings(PROMETHEUS_ENABLED=False):
+            response = self._get()
+        self.assertEqual(response.status_code, 404)
+
+    def test_metrics_enabled_and_token(self):
+        from django.test import override_settings
+
+        with override_settings(PROMETHEUS_ENABLED=True, PROMETHEUS_TOKEN=""):
+            response = self._get()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"process_resident_memory_bytes", response.content)
+
+        with override_settings(PROMETHEUS_ENABLED=True, PROMETHEUS_TOKEN="secret"):
+            self.assertEqual(self._get().status_code, 403)
+            self.assertEqual(
+                self._get(HTTP_AUTHORIZATION="Bearer secret").status_code,
+                200,
+            )
+
+
+class CheckAiWorkerCommandTests(TestCase):
+    def test_once_processes_one_and_exits(self):
+        from django.core.management import call_command
+        from io import StringIO
+
+        out = StringIO()
+        with patch(
+            "ai.management.commands.run_check_ai_worker.process_next_file",
+            return_value=False,
+        ) as process:
+            call_command("run_check_ai_worker", once=True, stdout=out)
+        process.assert_called_once()
+        self.assertIn("Check-AI worker запущен", out.getvalue())

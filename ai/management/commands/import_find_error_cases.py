@@ -19,7 +19,6 @@ BOM-aware UTF-8 с фолбэком). Команда идемпотентна: �
 
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 
@@ -37,31 +36,12 @@ from ai.models import (
     Topic,
 )
 from ai.services.find_error_catalog import VALID_ERROR_CODES
+from ai.services.find_error_import import read_text as _read_text
+from ai.services.find_error_import import source_hash as _source_hash
 
 _URL_NID_RE = re.compile(r"nid=(\d+)", re.IGNORECASE)
 _URL_CID_RE = re.compile(r"cid=(\d+)", re.IGNORECASE)
 _ERROR_FILE_RE = re.compile(r"^error_(\d+)\.txt$", re.IGNORECASE)
-
-
-def _read_text(path: Path) -> str:
-    """UTF-8 (BOM-aware) с фолбэком на cp1251 — датасет смешанный."""
-    raw = path.read_bytes()
-    for encoding in ("utf-8-sig", "utf-8", "cp1251"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("cp1251", errors="replace")
-
-
-def _source_hash(code: str, labels) -> str:
-    """sha256 кода и отсортированных пар (код, текст) — ключ идемпотентности."""
-    digest = hashlib.sha256()
-    digest.update(code.strip().encode("utf-8"))
-    for code_num, text in sorted(labels, key=lambda pair: int(pair[0])):
-        digest.update(b"\x00")
-        digest.update(f"{code_num}\x00{text.strip()}".encode("utf-8"))
-    return digest.hexdigest()
 
 
 class Command(BaseCommand):
@@ -95,6 +75,10 @@ class Command(BaseCommand):
             help="DLSID для запросов к DL (обязателен вместе с --fetch-statements).",
         )
         parser.add_argument("--force", action="store_true", help="Перезаписать существующие кейсы.")
+        parser.add_argument(
+            "--source-kind", choices=("archive", "manual"), default="archive",
+            help="Происхождение групп для аудита (по умолчанию archive).",
+        )
         parser.add_argument("--dry-run", action="store_true", help="Только показать план.")
 
     # --- резолв языка/темы ------------------------------------------------
@@ -133,12 +117,17 @@ class Command(BaseCommand):
 
     # --- условие ----------------------------------------------------------
 
-    def _statement_for_group(self, *, node_id, course_id, info_text, options) -> tuple[str, str]:
+    def _statement_for_group(self, *, node_id, course_id, info_text, options) -> tuple[str, str, int | None]:
+        """(statement, source, dl_task_id).
+
+        ``taskId`` из get-task-info сохраняется на группе — он нужен
+        ``fetch_task_solution`` для правильной программы.
+        """
         source = options["statement_source"]
         if source in ("auto", "task") and node_id:
             task = Task.objects.filter(node_id=node_id).exclude(statement="").first()
             if task is not None:
-                return task.statement.strip(), "task"
+                return task.statement.strip(), "task", task.task_id
             if source == "task":
                 self.stdout.write(self.style.WARNING(
                     f"  Условие: локальная Task для nid={node_id} не найдена."
@@ -152,19 +141,23 @@ class Command(BaseCommand):
             else:
                 try:
                     data = fetch_task_info(node_id, session_id, course_id=course_id)
+                    task_id = data.get("taskId")
+                    task_id = int(task_id) if task_id else None
                     statement = (data.get("statement") or "").strip()
                     if statement:
-                        return statement, "dl"
+                        return statement, "dl", task_id
                     self.stdout.write(self.style.WARNING(
                         f"  Условие: DL вернул пустое условие для nid={node_id}."
                     ))
+                    if task_id:
+                        return "", "dl", task_id
                 except DLApiError as exc:
                     self.stdout.write(self.style.WARNING(
                         f"  Условие: DL недоступен для nid={node_id} ({exc}); беру info.txt."
                     ))
         if info_text.strip():
-            return info_text.strip(), "info_txt"
-        return "", ""
+            return info_text.strip(), "info_txt", None
+        return "", "", None
 
     # --- основная логика --------------------------------------------------
 
@@ -195,16 +188,22 @@ class Command(BaseCommand):
                 node_id = int(_URL_NID_RE.search(url_text).group(1)) if _URL_NID_RE.search(url_text) else None
                 course_id = int(_URL_CID_RE.search(url_text).group(1)) if _URL_CID_RE.search(url_text) else None
                 info_text = _read_text(info_path) if info_path.is_file() else ""
-                statement, statement_source = self._statement_for_group(
+                statement, statement_source, dl_task_id = self._statement_for_group(
                     node_id=node_id, course_id=course_id, info_text=info_text, options=options,
                 )
 
                 source_ref = f"{options['dataset']}/{group_dir.name}"
+                file_extension = (
+                    case_dirs[0].joinpath("1.mpc").suffix if case_dirs else ".mpc"
+                ) or ".mpc"
                 defaults = {
                     "dataset": options["dataset"],
                     "name": group_dir.name,
                     "dl_node_id": node_id,
                     "dl_course_id": course_id,
+                    "dl_task_id": dl_task_id,
+                    "file_extension": file_extension,
+                    "source_kind": options.get("source_kind") or "archive",
                     "statement": statement,
                     "statement_source": statement_source,
                     "statement_updated_at": timezone.now() if statement else None,
@@ -276,6 +275,7 @@ class Command(BaseCommand):
                             code=code,
                             status=FindErrorCase.STATUS_READY if statement else FindErrorCase.STATUS_DRAFT,
                             source_hash=digest,
+                            labels_status="known",
                         )
                         created_cases += 1
                     else:
@@ -283,7 +283,11 @@ class Command(BaseCommand):
                         case.name = case_dir.name
                         case.code = code
                         case.source_hash = digest
-                        case.save(update_fields=["group", "name", "code", "source_hash", "updated_at"])
+                        case.labels_status = "known"
+                        case.save(update_fields=[
+                            "group", "name", "code", "source_hash",
+                            "labels_status", "updated_at",
+                        ])
                         case.labels.all().delete()
                         updated_cases += 1
                     FindErrorCaseLabel.objects.bulk_create([

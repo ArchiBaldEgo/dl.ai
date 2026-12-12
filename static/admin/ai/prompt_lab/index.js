@@ -22,6 +22,7 @@
 
     var STATUS_LABELS = {
         running: 'выполняется',
+        paused: 'пауза',
         completed: 'завершён',
         failed: 'ошибка',
         cancelled: 'прерван'
@@ -73,6 +74,15 @@
 
     function getJson(url) {
         return fetch(url, { credentials: 'same-origin' }).then(parseJsonResponse);
+    }
+
+    function postForm(url, formData) {
+        return fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'X-CSRFToken': csrfToken() },
+            body: formData
+        }).then(parseJsonResponse);
     }
 
     function codesText(codes) {
@@ -131,6 +141,10 @@
                 '<span class="lab-case-codes">' + escapeHtml(codesText(item.codes)) + '</span>' +
                 '<span class="lab-case-flags">' +
                     (item.has_statement ? '' : '<em title="Условие задачи пустое">без условия</em> ') +
+                    (item.has_reference ? '<em title="Есть правильная программа">с эталоном</em> ' : '') +
+                    (item.labels_status === 'unknown'
+                        ? '<em title="Метки ошибок не загружены">без разметки</em> '
+                        : '') +
                     '<span class="lab-badge lab-status-' + escapeHtml(item.status) + '">' + escapeHtml(item.status) + '</span>' +
                 '</span>' +
             '</label>';
@@ -161,6 +175,72 @@
 
     // --- запуск и статус --------------------------------------------------
 
+    function importArchive() {
+        var input = $('labArchiveFile');
+        var message = $('labImportArchiveMessage');
+        if (!input.files || !input.files.length) {
+            message.textContent = 'Выберите ZIP-архив.';
+            return;
+        }
+        var form = new FormData();
+        form.append('archive', input.files[0]);
+        form.append('dataset_key', ($('labArchiveDataset').value || '').trim());
+        $('labImportArchiveBtn').disabled = true;
+        message.textContent = 'Распаковываю и импортирую…';
+        postForm(root.dataset.importArchiveUrl, form)
+            .then(function (data) {
+                if (!data.ok) throw new Error(data.error || 'Не удалось импортировать.');
+                var counts = data.counts || {};
+                message.textContent = 'Импортировано: задач — ' + (counts.groups || 0) +
+                    ', программ — ' + (counts.cases || 0) +
+                    ', с метками — ' + (counts.labeled_cases || 0) +
+                    ', с правильной программой — ' + (counts.groups_with_reference || 0) +
+                    '. Обновляю страницу…';
+                setTimeout(function () { window.location.reload(); }, 1200);
+            })
+            .catch(function (err) {
+                message.textContent = err.message;
+            })
+            .finally(function () {
+                $('labImportArchiveBtn').disabled = false;
+            });
+    }
+
+    function importApi() {
+        var message = $('labImportApiMessage');
+        var course = Number($('labApiCourse').value || 0);
+        if (!course) {
+            message.textContent = 'Укажите id курса DL.';
+            return;
+        }
+        var nodes = ($('labApiNodes').value || '').trim();
+        var payload = {
+            course_id: course,
+            folder_node_id: $('labApiFolder').value || null,
+            node_ids: nodes ? nodes.split(/[\s,]+/).filter(Boolean) : [],
+            extension: $('labApiExtension').value || '.mpc',
+            limit_per_task: Number($('labApiLimit').value || 50)
+        };
+        $('labImportApiBtn').disabled = true;
+        message.textContent = 'Запрашиваю задачи и посылки из DL…';
+        postJson(root.dataset.importApiUrl, payload)
+            .then(function (data) {
+                if (!data.ok) throw new Error(data.error || 'Не удалось импортировать.');
+                var counts = data.counts || {};
+                message.textContent = 'Импортировано: задач — ' + (counts.groups || 0) +
+                    ', программ — ' + (counts.cases || 0) +
+                    ' (без разметки), с правильной программой — ' +
+                    (counts.groups_with_reference || 0) + '. Обновляю страницу…';
+                setTimeout(function () { window.location.reload(); }, 1200);
+            })
+            .catch(function (err) {
+                message.textContent = err.message;
+            })
+            .finally(function () {
+                $('labImportApiBtn').disabled = false;
+            });
+    }
+
     function startRun() {
         var models = Array.prototype.map.call(
             document.querySelectorAll('.lab-model:checked'),
@@ -181,7 +261,12 @@
             model_keys: models,
             case_ids: Array.from(selected),
             ui_language: $('labUiLanguage').value,
-            include_eval_suffix: $('labEvalSuffix').checked
+            include_eval_suffix: $('labEvalSuffix').checked,
+            pipeline: $('labPipeline').value,
+            fixer_mode: $('labFixerMode').value,
+            fixer_model_key: $('labFixerModel').value || '',
+            max_repair_attempts: Number($('labAttempts').value || 1),
+            reference_mode: $('labReferenceMode').value
         }).then(function (data) {
             if (!data.ok) throw new Error(data.error || 'Не удалось запустить прогон.');
             $('labStartMessage').textContent = 'Прогон запущен.';
@@ -225,7 +310,8 @@
                 if (!data.ok) throw new Error(data.error || 'Прогон не найден.');
                 currentSnapshot = data.snapshot;
                 renderSnapshot(currentSnapshot);
-                if (currentSnapshot.status === 'running') {
+                if (currentSnapshot.status === 'running' ||
+                    currentSnapshot.status === 'paused') {
                     pollTimer = setTimeout(pollRun, 2000);
                 }
             })
@@ -247,12 +333,14 @@
         var progress = snapshot.progress || {};
         var total = progress.total || 0;
         var done = progress.done || 0;
-        if (snapshot.status === 'running') {
+        if (snapshot.status === 'running' || snapshot.status === 'paused') {
             $('labProgress').hidden = false;
             var pct = total ? Math.round(done * 100 / total) : 0;
             $('labProgressFill').style.width = pct + '%';
             $('labProgressText').textContent = done + ' / ' + total + ' (' + pct + '%)' +
-                (progress.errors ? ', ошибок: ' + progress.errors : '');
+                (progress.errors ? ', ошибок: ' + progress.errors : '') +
+                (snapshot.status === 'paused' ? ' — пауза' : '') +
+                (snapshot.current_case_ref ? ' · ' + snapshot.current_case_ref : '');
         } else {
             $('labProgress').hidden = (done === 0 && total === 0);
             if (!$('labProgress').hidden) {
@@ -260,8 +348,11 @@
                 $('labProgressText').textContent = done + ' / ' + total;
             }
         }
-        $('labRunMessage').textContent = snapshot.error_message || '';
-        $('labCancelBtn').hidden = snapshot.status !== 'running';
+        $('labRunMessage').textContent = snapshot.error_message || snapshot.dl_error || '';
+        var active = snapshot.status === 'running' || snapshot.status === 'paused';
+        $('labCancelBtn').hidden = !active;
+        $('labPauseBtn').hidden = snapshot.status !== 'running';
+        $('labResumeBtn').hidden = snapshot.status !== 'paused';
 
         renderSummary(snapshot.report || {});
         renderResults(snapshot);
@@ -275,19 +366,23 @@
         var tbody = $('labSummary').querySelector('tbody');
         var models = report.models || [];
         if (!models.length) {
-            tbody.innerHTML = '<tr><td colspan="10" class="lab-muted">Пока нет завершённых пар.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="13" class="lab-muted">Пока нет завершённых пар.</td></tr>';
             return;
         }
         tbody.innerHTML = models.map(function (item) {
+            var repair = item.repair || {};
             return '<tr>' +
                 '<td>' + escapeHtml(item.model_title || item.model_key) + '</td>' +
                 '<td>' + item.cases + '</td>' +
                 '<td>' + item.errors + '</td>' +
+                '<td>' + (item.unscored || 0) + '</td>' +
                 '<td>' + item.exact + '</td>' +
                 '<td>' + fmtPercent(item.exact_rate) + '</td>' +
                 '<td>' + fmtNum(item.precision) + '</td>' +
                 '<td>' + fmtNum(item.recall) + '</td>' +
                 '<td>' + fmtNum(item.f1) + '</td>' +
+                '<td>' + fmtPercent(repair.pass_at_1) + '</td>' +
+                '<td>' + fmtPercent(repair.pass_at_n) + '</td>' +
                 '<td>' + fmtNum(item.avg_duration, 2) + ' с</td>' +
                 '<td>' + item.tokens + '</td>' +
             '</tr>';
@@ -303,7 +398,7 @@
             return item.status !== 'ok' || !item.exact_match;
         });
         if (!rows.length) {
-            tbody.innerHTML = '<tr><td colspan="12" class="lab-muted">Нет строк по текущему фильтру.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="14" class="lab-muted">Нет строк по текущему фильтру.</td></tr>';
             return;
         }
         tbody.innerHTML = rows.map(function (item) {
@@ -311,13 +406,15 @@
                 return '<tr class="lab-row-error">' +
                     '<td>' + escapeHtml(item.group_name) + ' / ' + escapeHtml(item.case_name) + '</td>' +
                     '<td>' + escapeHtml(item.model_title || item.model_key) + '</td>' +
-                    '<td colspan="8">' + escapeHtml(item.error_message || 'Ошибка вызова') + '</td>' +
+                    '<td colspan="10">' + escapeHtml(item.error_message || 'Ошибка вызова') + '</td>' +
                     '<td><button type="button" class="lab-detail-btn" data-result-id="' + item.id + '">Детали</button></td>' +
                 '</tr>';
             }
-            var exact = item.exact_match
-                ? '<span class="lab-badge lab-exact">exact</span>'
-                : '<span class="lab-badge lab-partial">partial</span>';
+            var exact = item.metrics_status === 'unscored'
+                ? '<span class="lab-badge lab-partial">без разметки</span>'
+                : (item.exact_match
+                    ? '<span class="lab-badge lab-exact">exact</span>'
+                    : '<span class="lab-badge lab-partial">partial</span>');
             return '<tr>' +
                 '<td>' + escapeHtml(item.group_name) + ' / ' + escapeHtml(item.case_name) + '</td>' +
                 '<td>' + escapeHtml(item.model_title || item.model_key) + '</td>' +
@@ -330,6 +427,8 @@
                 '<td>' + fmtNum(item.precision) + '</td>' +
                 '<td>' + fmtNum(item.recall) + '</td>' +
                 '<td>' + fmtNum(item.f1) + '</td>' +
+                '<td>' + escapeHtml(item.fix_status || '—') + '</td>' +
+                '<td>' + escapeHtml(item.dl_status || '—') + '</td>' +
                 '<td><button type="button" class="lab-detail-btn" data-result-id="' + item.id + '">Детали</button></td>' +
             '</tr>';
         }).join('');
@@ -347,8 +446,22 @@
                     ' · Пропущено: ' + codesText(r.missed_codes) +
                     ' · Лишние: ' + codesText(r.extra_codes) +
                     ' · P=' + fmtNum(r.precision) + ' R=' + fmtNum(r.recall) + ' F1=' + fmtNum(r.f1);
+                var extra = '';
+                if (r.reference_used) {
+                    extra += '<div class="lab-muted">Подана правильная программа (' +
+                        escapeHtml(r.reference_source || '—') + ').</div>';
+                }
+                if (r.fix_status && r.fix_status !== 'skipped') {
+                    extra += '<h4>Исправленный код (' + escapeHtml(r.fix_status) + ')</h4>' +
+                        '<pre>' + escapeHtml(r.fixed_code || r.fix_error || '') + '</pre>';
+                }
+                if (r.dl_status && r.dl_status !== 'not_run') {
+                    extra += '<h4>DL: ' + escapeHtml(r.dl_status) + '</h4>' +
+                        '<pre>' + escapeHtml(r.dl_comment || '') + '</pre>';
+                }
                 $('labDetailBody').innerHTML =
                     '<div class="lab-detail-metrics">' + escapeHtml(metrics) + '</div>' +
+                    extra +
                     '<h4>Отправленное сообщение</h4><pre>' + escapeHtml(r.message) + '</pre>' +
                     '<h4>Ответ модели</h4><pre>' + escapeHtml(r.raw_response || r.error_message || '') + '</pre>';
                 $('labDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -364,6 +477,30 @@
         postJson(root.dataset.cancelUrl, { run_id: currentRunId })
             .then(function (data) {
                 if (!data.ok) throw new Error(data.error || 'Не удалось прервать.');
+                pollRun();
+            })
+            .catch(function (err) {
+                $('labRunMessage').textContent = err.message;
+            });
+    }
+
+    function pauseRun() {
+        if (!currentRunId) return;
+        postJson(root.dataset.pauseUrl, { run_id: currentRunId })
+            .then(function (data) {
+                if (!data.ok) throw new Error(data.error || 'Не удалось поставить на паузу.');
+                pollRun();
+            })
+            .catch(function (err) {
+                $('labRunMessage').textContent = err.message;
+            });
+    }
+
+    function resumeRun() {
+        if (!currentRunId) return;
+        postJson(root.dataset.resumeUrl, { run_id: currentRunId })
+            .then(function (data) {
+                if (!data.ok) throw new Error(data.error || 'Не удалось продолжить.');
                 pollRun();
             })
             .catch(function (err) {
@@ -413,8 +550,12 @@
     document.querySelectorAll('.lab-model').forEach(function (input) {
         input.addEventListener('change', updateCounter);
     });
+    $('labImportArchiveBtn').addEventListener('click', importArchive);
+    $('labImportApiBtn').addEventListener('click', importApi);
     $('labStartBtn').addEventListener('click', startRun);
     $('labCancelBtn').addEventListener('click', cancelRun);
+    $('labPauseBtn').addEventListener('click', pauseRun);
+    $('labResumeBtn').addEventListener('click', resumeRun);
     $('labOnlyProblems').addEventListener('change', function () {
         if (currentSnapshot) renderResults(currentSnapshot);
     });

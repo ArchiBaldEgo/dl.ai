@@ -21,7 +21,12 @@ from django.utils.html import format_html
 
 from ..dl_api_client import DLApiError, fetch_task_info
 from ..http_utils import resolve_dl_session_id
-from ..models import FindErrorCase, FindErrorCaseGroup, FindErrorCaseLabel
+from ..models import (
+    FindErrorCase,
+    FindErrorCaseGroup,
+    FindErrorCaseLabel,
+    FindErrorImportBatch,
+)
 from ..services.find_error_catalog import ERROR_CATALOG
 from ..services.task_registry import dl_task_url
 from .changelist import FastChangelistAdminMixin
@@ -81,11 +86,14 @@ class FindErrorCaseGroupAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, ad
 
     list_display = (
         "name", "dataset", "language_column", "node_column", "statement_source",
-        "cases_count", "updated_at",
+        "reference_column", "cases_count", "updated_at",
     )
-    list_filter = ("dataset", "programming_language", "statement_source")
+    list_filter = ("dataset", "programming_language", "statement_source", "source_kind")
     search_fields = ("name", "statement", "topic_name", "source_ref")
-    readonly_fields = ("created_at", "updated_at", "statement_updated_at")
+    readonly_fields = (
+        "created_at", "updated_at", "statement_updated_at",
+        "reference_hash", "reference_updated_at", "reference_meta",
+    )
     list_per_page = 50
     show_facets = admin.ShowFacets.NEVER
     actions = ("fetch_statement_from_dl", "mark_verified")
@@ -103,10 +111,20 @@ class FindErrorCaseGroupAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, ad
                 "Условие можно вставить вручную или обновить из DL действием "
                 "«Загрузить условие из DL» в списке групп."
             ),
-            "fields": ("dl_node_id", "dl_course_id"),
+            "fields": ("dl_node_id", "dl_course_id", "dl_task_id", "file_extension"),
         }),
         ("Условие", {"fields": ("statement", "statement_source", "statement_updated_at")}),
-        ("Импорт", {"fields": ("dataset", "source_ref")}),
+        ("Правильная программа", {
+            "description": (
+                "Подаётся модели для сравнения. Это ориентир, а не разметка "
+                "ошибок; фиксеру она не передаётся."
+            ),
+            "fields": (
+                "reference_code", "reference_source", "reference_updated_at",
+                "reference_hash", "reference_meta",
+            ),
+        }),
+        ("Импорт", {"fields": ("dataset", "source_ref", "source_kind", "import_batch")}),
         ("Служебное", {"fields": ("created_at", "updated_at")}),
     )
 
@@ -145,6 +163,12 @@ class FindErrorCaseGroupAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, ad
     @admin.display(description="Язык")
     def language_column(self, obj):
         return obj.programming_language.language_name if obj.programming_language_id else "—"
+
+    @admin.display(description="Эталон")
+    def reference_column(self, obj):
+        if not (obj.reference_code or "").strip():
+            return "—"
+        return obj.get_reference_source_display() or "есть"
 
     @admin.display(description="DL")
     def node_column(self, obj):
@@ -197,11 +221,18 @@ class FindErrorCaseGroupAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, ad
 class FindErrorCaseAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, admin.ModelAdmin):
     ACCESS_KEY = "page.prompt_lab"
 
-    list_display = ("name", "group", "status", "codes_column", "updated_at")
-    list_filter = ("status", "group__programming_language", "group", "labels__code")
+    list_display = ("name", "group", "status", "labels_status", "codes_column", "updated_at")
+    list_filter = (
+        "status", "labels_status", "baseline_status",
+        "group__programming_language", "group", "labels__code",
+    )
     search_fields = ("name", "source_ref", "code", "group__name", "group__statement")
     autocomplete_fields = ("group",)
-    readonly_fields = ("source_hash", "created_by", "created_at", "updated_at")
+    readonly_fields = (
+        "source_hash", "created_by", "created_at", "updated_at",
+        "labels_status", "baseline_status", "baseline_reason", "baseline_comment",
+        "baseline_queue_id", "baseline_checked_at", "is_behavioral",
+    )
     inlines = [FindErrorCaseLabelInline]
     list_per_page = 50
     show_facets = admin.ShowFacets.NEVER
@@ -213,6 +244,13 @@ class FindErrorCaseAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, admin.M
     fieldsets = (
         (None, {"fields": ("group", "name", "status", "notes")}),
         ("Код", {"fields": ("code",)}),
+        ("Разметка и baseline", {
+            "fields": (
+                "labels_status", "baseline_status", "baseline_reason",
+                "baseline_comment", "baseline_queue_id", "baseline_checked_at",
+                "is_behavioral",
+            ),
+        }),
         ("Импорт", {"fields": ("source_ref",)}),
         ("Служебное", {"fields": ("source_hash", "created_by", "created_at", "updated_at")}),
     )
@@ -287,6 +325,30 @@ class FindErrorCaseAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, admin.M
             self.message_user(
                 request, f"Условие обновлено для групп: {ok}.", level=messages.SUCCESS,
             )
+
+    def has_delete_permission(self, request, obj=None):
+        return is_staff_or_superuser(request.user)
+
+
+class FindErrorImportBatchAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, admin.ModelAdmin):
+    ACCESS_KEY = "page.prompt_lab"
+
+    list_display = (
+        "id", "source_kind", "status", "dataset_key", "original_filename",
+        "created_at", "finished_at",
+    )
+    list_filter = ("source_kind", "status")
+    search_fields = ("dataset_key", "original_filename", "error_message")
+    readonly_fields = (
+        "user", "source_kind", "status", "dataset_key", "original_filename",
+        "file_size", "file_hash", "params", "counts", "error_message",
+        "created_at", "finished_at",
+    )
+    list_per_page = 50
+    show_facets = admin.ShowFacets.NEVER
+
+    def has_add_permission(self, request):
+        return False
 
     def has_delete_permission(self, request, obj=None):
         return is_staff_or_superuser(request.user)

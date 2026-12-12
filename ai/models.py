@@ -659,6 +659,70 @@ class ArmPromptBinding(models.Model):
         return f"{self.get_mode_display()}: {self.programming_language} / {topic} → {self.prompt}"
 
 
+class FindErrorImportBatch(models.Model):
+    """Один импорт базы ошибочных программ: ZIP-архив или выборка из DL API.
+
+    Хранит происхождение и итоги импорта, чтобы страница лаборатории могла
+    показать предпросмотр («задач/программ/с метками/с эталоном») и чтобы
+    кейсы можно было удалить/переимпортировать пачкой. Сам архив не хранится:
+    после безопасной распаковки и импорта временный каталог удаляется.
+    """
+
+    SOURCE_ARCHIVE = "archive"
+    SOURCE_DL_API = "dl_api"
+    SOURCE_MANUAL = "manual"
+    SOURCE_CHOICES = (
+        (SOURCE_ARCHIVE, "ZIP-архив"),
+        (SOURCE_DL_API, "DL API"),
+        (SOURCE_MANUAL, "Вручную"),
+    )
+
+    STATUS_IMPORTING = "importing"
+    STATUS_READY = "ready"
+    STATUS_FAILED = "failed"
+    STATUS_CHOICES = (
+        (STATUS_IMPORTING, "Импортируется"),
+        (STATUS_READY, "Готов"),
+        (STATUS_FAILED, "Ошибка"),
+    )
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="find_error_import_batches", verbose_name="Кто импортировал",
+    )
+    source_kind = models.CharField(
+        max_length=16, choices=SOURCE_CHOICES, default=SOURCE_ARCHIVE,
+        db_index=True, verbose_name="Источник",
+    )
+    status = models.CharField(
+        max_length=16, choices=STATUS_CHOICES, default=STATUS_IMPORTING,
+        db_index=True, verbose_name="Статус",
+    )
+    dataset_key = models.CharField(
+        max_length=128, blank=True, default="", db_index=True,
+        verbose_name="Ключ датасета",
+    )
+    original_filename = models.CharField(
+        max_length=255, blank=True, default="", verbose_name="Имя архива",
+    )
+    file_size = models.PositiveBigIntegerField(default=0, verbose_name="Размер архива, байт")
+    file_hash = models.CharField(max_length=64, blank=True, default="", verbose_name="SHA-256 архива")
+    params = models.JSONField(default=dict, blank=True, verbose_name="Параметры импорта")
+    counts = models.JSONField(default=dict, blank=True, verbose_name="Итоги импорта")
+    error_message = models.TextField(blank=True, default="", verbose_name="Ошибка")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Создан")
+    finished_at = models.DateTimeField(null=True, blank=True, verbose_name="Завершён")
+
+    class Meta:
+        db_table = "ai_find_error_import_batch"
+        verbose_name = "Импорт базы ошибочных программ"
+        verbose_name_plural = "Импорты базы ошибочных программ"
+        ordering = ("-created_at",)
+
+    def __str__(self):
+        return f"{self.get_source_kind_display()} #{self.pk} ({self.status})"
+
+
 class FindErrorCaseGroup(models.Model):
     """Группа ошибочных программ: одна задача/папка датасета «В чём ошибка».
 
@@ -677,6 +741,47 @@ class FindErrorCaseGroup(models.Model):
     source_ref = models.CharField(
         max_length=512, unique=True, verbose_name="Ссылка в датасете",
         help_text="Например: odnomerny_massiv/1. Отчисление",
+    )
+    source_kind = models.CharField(
+        max_length=16, default=FindErrorImportBatch.SOURCE_MANUAL,
+        choices=FindErrorImportBatch.SOURCE_CHOICES, db_index=True,
+        verbose_name="Источник",
+    )
+    import_batch = models.ForeignKey(
+        FindErrorImportBatch, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="groups", verbose_name="Импорт",
+    )
+    file_extension = models.CharField(
+        max_length=16, default=".mpc", verbose_name="Расширение файла",
+        help_text="Например .mpc — используется при отправке исправленного кода в DL.",
+    )
+    dl_task_id = models.PositiveBigIntegerField(
+        null=True, blank=True, db_index=True, verbose_name="ID задачи DL (taskId)",
+        help_text="Заполняется из get-task-info; нужен для fetch-task-solution.",
+    )
+    reference_code = models.TextField(
+        blank=True, default="", verbose_name="Правильная программа",
+        help_text="Эталонная реализация для сравнения (не является разметкой ошибок).",
+    )
+    reference_source = models.CharField(
+        max_length=32, blank=True, default="",
+        choices=(
+            ("", "—"),
+            ("dl_task", "Образцовое решение DL"),
+            ("dl_solution", "Правильная посылка DL"),
+            ("task_solution_cache", "Кэш решённых задач (dl.ai)"),
+            ("archive", "Из архива"),
+            ("manual", "Вручную"),
+        ),
+        verbose_name="Источник правильной программы",
+    )
+    reference_meta = models.JSONField(default=dict, blank=True, verbose_name="Метаданные эталона")
+    reference_hash = models.CharField(
+        max_length=64, blank=True, default="", db_index=True,
+        verbose_name="Хэш эталона",
+    )
+    reference_updated_at = models.DateTimeField(
+        null=True, blank=True, verbose_name="Эталон обновлён",
     )
     programming_language = models.ForeignKey(
         ProgrammingLanguage, on_delete=models.SET_NULL, null=True, blank=True,
@@ -755,6 +860,40 @@ class FindErrorCase(models.Model):
         max_length=16, choices=STATUS_CHOICES, default=STATUS_READY,
         db_index=True, verbose_name="Статус",
     )
+    # «known» — метки известны (в т.ч. законный пустой набор); «unknown» —
+    # метки не загружены (API/архив без error_N.txt). Второй случай нельзя
+    # считать «ошибок нет»: detection-метрики для него не считаются.
+    labels_status = models.CharField(
+        max_length=16, default="known", db_index=True,
+        choices=(("known", "Известны"), ("unknown", "Не размечены")),
+        verbose_name="Разметка",
+    )
+    # Baseline исходной программы в DL: один раз на кейс. Если исходник
+    # проходит тесты, это «не поведенческая» программа — repair-pass по ней
+    # не считается, чтобы не штрафовать промпт за шумные метки.
+    baseline_status = models.CharField(
+        max_length=16, default="unknown", db_index=True,
+        choices=(
+            ("unknown", "Не проверялась"),
+            ("passed", "Прошла DL"),
+            ("failed", "Не прошла DL"),
+            ("error", "Ошибка проверки"),
+        ),
+        verbose_name="Baseline",
+    )
+    baseline_reason = models.CharField(
+        max_length=32, blank=True, default="", verbose_name="Причина baseline",
+    )
+    baseline_comment = models.TextField(blank=True, default="", verbose_name="Комментарий baseline")
+    baseline_queue_id = models.PositiveIntegerField(
+        null=True, blank=True, verbose_name="Baseline queueId",
+    )
+    baseline_checked_at = models.DateTimeField(
+        null=True, blank=True, verbose_name="Baseline проверен",
+    )
+    is_behavioral = models.BooleanField(
+        null=True, blank=True, verbose_name="Поведенческая ошибка",
+    )
     source_hash = models.CharField(
         max_length=64, blank=True, default="", db_index=True,
         verbose_name="Хэш исходников",
@@ -811,16 +950,20 @@ class PromptLabRun(models.Model):
     """Прогон лаборатории промптов: промпт × модели × набор кейсов.
 
     Отдельная от ``AIModelTestRun`` сущность: «Отладка промтов» правит промпт
-    по провалам DL, а лаборатория измеряет промпт на размеченной базе
-    ошибочных программ. Смешивать статистику нельзя.
+    по провалам DL, а лаборатория измеряет промпт на базе ошибочных программ.
+    Обрабатывается последовательно (задача → программа → модель); ступени
+    ``detect → fix → DL`` включаются полем ``pipeline``. Смешивать статистику
+    с ARM нельзя.
     """
 
     STATUS_RUNNING = "running"
+    STATUS_PAUSED = "paused"
     STATUS_COMPLETED = "completed"
     STATUS_FAILED = "failed"
     STATUS_CANCELLED = "cancelled"
     STATUS_CHOICES = (
         (STATUS_RUNNING, "Выполняется"),
+        (STATUS_PAUSED, "Пауза"),
         (STATUS_COMPLETED, "Завершён"),
         (STATUS_FAILED, "Ошибка"),
         (STATUS_CANCELLED, "Прерван"),
@@ -851,6 +994,76 @@ class PromptLabRun(models.Model):
     case_count = models.PositiveIntegerField(default=0, verbose_name="Кейсов")
     ui_language = models.CharField(max_length=8, default="ru", verbose_name="Язык интерфейса")
     include_eval_suffix = models.BooleanField(default=True, verbose_name="Добавлять строку КОДЫ")
+    # --- Пакетный конвейер detect → fix → DL ---
+    PIPELINE_DETECT = "detect"
+    PIPELINE_DETECT_REPAIR = "detect_repair"
+    PIPELINE_DETECT_REPAIR_TEST = "detect_repair_test"
+    PIPELINE_CHOICES = (
+        (PIPELINE_DETECT, "Только выявление ошибок"),
+        (PIPELINE_DETECT_REPAIR, "Выявление + исправление"),
+        (PIPELINE_DETECT_REPAIR_TEST, "Выявление + исправление + DL-тест"),
+    )
+    pipeline = models.CharField(
+        max_length=24, choices=PIPELINE_CHOICES, default=PIPELINE_DETECT,
+        db_index=True, verbose_name="Режим прогона",
+    )
+    FIXER_SAME = "same_model"
+    FIXER_FIXED = "fixed_model"
+    FIXER_ORACLE = "oracle"
+    FIXER_MODE_CHOICES = (
+        (FIXER_SAME, "Та же модель, что и детектор"),
+        (FIXER_FIXED, "Отдельная модель"),
+        (FIXER_ORACLE, "Oracle: эталонные метки"),
+    )
+    fixer_mode = models.CharField(
+        max_length=16, choices=FIXER_MODE_CHOICES, default=FIXER_SAME,
+        verbose_name="Режим фиксера",
+    )
+    fixer_model_key = models.CharField(max_length=128, blank=True, default="", verbose_name="Модель фиксера")
+    fixer_model_title = models.CharField(max_length=255, blank=True, default="", verbose_name="Модель фиксера (подпись)")
+    fixer_prompt_text = models.TextField(blank=True, default="", verbose_name="Промпт фиксера (снимок)")
+    max_repair_attempts = models.PositiveSmallIntegerField(default=1, verbose_name="Попыток исправления")
+    REFERENCE_AUTO = "auto"
+    REFERENCE_REQUIRE = "require"
+    REFERENCE_IGNORE = "ignore"
+    REFERENCE_MODE_CHOICES = (
+        (REFERENCE_AUTO, "Если есть — использовать"),
+        (REFERENCE_REQUIRE, "Только с правильной программой"),
+        (REFERENCE_IGNORE, "Не использовать"),
+    )
+    reference_mode = models.CharField(
+        max_length=16, choices=REFERENCE_MODE_CHOICES, default=REFERENCE_AUTO,
+        verbose_name="Правильная программа",
+    )
+    EXECUTOR_INLINE = "inline"
+    EXECUTOR_WORKER = "worker"
+    EXECUTOR_CHOICES = (
+        (EXECUTOR_INLINE, "В процессе web"),
+        (EXECUTOR_WORKER, "Worker-контейнер"),
+    )
+    executor = models.CharField(
+        max_length=16, choices=EXECUTOR_CHOICES, default=EXECUTOR_INLINE,
+        db_index=True, verbose_name="Исполнитель",
+    )
+    heartbeat_at = models.DateTimeField(
+        null=True, blank=True, verbose_name="Heartbeat worker",
+    )
+    source_kind = models.CharField(
+        max_length=16, choices=FindErrorImportBatch.SOURCE_CHOICES,
+        default=FindErrorImportBatch.SOURCE_MANUAL, verbose_name="Источник кейсов",
+    )
+    import_batch = models.ForeignKey(
+        FindErrorImportBatch, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="lab_runs", verbose_name="Импорт",
+    )
+    dl_session_fingerprint = models.CharField(
+        max_length=64, blank=True, default="", verbose_name="Отпечаток DLSID",
+    )
+    dl_error = models.TextField(blank=True, default="", verbose_name="Ошибка DL-этапа")
+    queue_total = models.PositiveIntegerField(default=0, verbose_name="Всего шагов")
+    queue_done = models.PositiveIntegerField(default=0, verbose_name="Выполнено шагов")
+    current_case_ref = models.CharField(max_length=512, blank=True, default="", verbose_name="Текущий кейс")
+    current_model_key = models.CharField(max_length=128, blank=True, default="", verbose_name="Текущая модель")
     started_at = models.DateTimeField(auto_now_add=True, verbose_name="Начат")
     finished_at = models.DateTimeField(null=True, blank=True, verbose_name="Завершён")
     error_message = models.TextField(blank=True, default="", verbose_name="Ошибка")
@@ -908,6 +1121,82 @@ class PromptLabResult(models.Model):
     duration_seconds = models.FloatField(default=0.0, verbose_name="Длительность, с")
     tokens = models.PositiveIntegerField(default=0, verbose_name="Токены")
     tokens_prompt = models.PositiveIntegerField(default=0, verbose_name="Токены промпта")
+    # --- Пакетный конвейер ---
+    labels_status = models.CharField(
+        max_length=16, default="known",
+        choices=(("known", "Известны"), ("unknown", "Не размечены")),
+        verbose_name="Разметка (снимок)",
+    )
+    metrics_status = models.CharField(
+        max_length=16, default="scored",
+        choices=(("scored", "Оценено"), ("unscored", "Нет разметки")),
+        verbose_name="Статус метрик",
+    )
+    format_ok = models.BooleanField(default=False, verbose_name="Строка КОДЫ найдена")
+    unknown_codes = models.JSONField(default=list, blank=True, verbose_name="Коды вне каталога")
+    reference_used = models.BooleanField(default=False, verbose_name="Подана правильная программа")
+    reference_source = models.CharField(
+        max_length=32, blank=True, default="", verbose_name="Источник правильной программы",
+    )
+    fixer_model_key = models.CharField(max_length=128, blank=True, default="", verbose_name="Модель фиксера")
+    fixer_model_title = models.CharField(max_length=255, blank=True, default="", verbose_name="Модель фиксера (подпись)")
+    FIX_STATUS_SKIPPED = "skipped"
+    FIX_STATUS_OK = "ok"
+    FIX_STATUS_ERROR = "error"
+    FIX_STATUS_NO_ERRORS = "no_errors"
+    FIX_STATUS_NO_OP = "no_op"
+    FIX_STATUS_CHOICES = (
+        (FIX_STATUS_SKIPPED, "Не запускался"),
+        (FIX_STATUS_OK, "Исправлен"),
+        (FIX_STATUS_ERROR, "Ошибка фиксера"),
+        (FIX_STATUS_NO_ERRORS, "Детектор не нашёл ошибок"),
+        (FIX_STATUS_NO_OP, "Код не изменился"),
+    )
+    fix_status = models.CharField(
+        max_length=16, choices=FIX_STATUS_CHOICES, default=FIX_STATUS_SKIPPED,
+        db_index=True, verbose_name="Статус исправления",
+    )
+    fix_error = models.TextField(blank=True, default="", verbose_name="Ошибка фиксера")
+    fixed_code = models.TextField(blank=True, default="", verbose_name="Исправленный код")
+    fix_attempts = models.PositiveSmallIntegerField(default=0, verbose_name="Попыток исправления")
+    fix_duration_seconds = models.FloatField(default=0.0, verbose_name="Длительность фиксера, с")
+    fix_tokens = models.PositiveIntegerField(default=0, verbose_name="Токены фиксера")
+    baseline_status = models.CharField(
+        max_length=16, default="unknown",
+        choices=(
+            ("unknown", "Не проверялась"),
+            ("passed", "Прошла DL"),
+            ("failed", "Не прошла DL"),
+            ("error", "Ошибка проверки"),
+        ),
+        verbose_name="Baseline (снимок)",
+    )
+    DL_STATUS_NOT_RUN = "not_run"
+    DL_STATUS_SKIPPED = "skipped"
+    DL_STATUS_PASSED = "passed"
+    DL_STATUS_FAILED = "failed"
+    DL_STATUS_ERROR = "error"
+    DL_STATUS_TIMEOUT = "timeout"
+    DL_STATUS_UNAUTHORIZED = "unauthorized"
+    DL_STATUS_CHOICES = (
+        (DL_STATUS_NOT_RUN, "Не запускался"),
+        (DL_STATUS_SKIPPED, "Пропущен"),
+        (DL_STATUS_PASSED, "Прошёл"),
+        (DL_STATUS_FAILED, "Не прошёл"),
+        (DL_STATUS_ERROR, "Ошибка"),
+        (DL_STATUS_TIMEOUT, "Таймаут"),
+        (DL_STATUS_UNAUTHORIZED, "Нет сессии DL"),
+    )
+    dl_status = models.CharField(
+        max_length=16, choices=DL_STATUS_CHOICES, default=DL_STATUS_NOT_RUN,
+        db_index=True, verbose_name="DL-тест",
+    )
+    dl_comment = models.TextField(blank=True, default="", verbose_name="Комментарий DL")
+    dl_failure_reason = models.CharField(max_length=32, blank=True, default="", verbose_name="Причина провала DL")
+    dl_queue_id = models.PositiveIntegerField(null=True, blank=True, verbose_name="DL queueId")
+    dl_tests = models.JSONField(default=list, blank=True, verbose_name="Проваленные тесты")
+    dl_attempts = models.PositiveSmallIntegerField(default=0, verbose_name="Попыток DL")
+    oracle = models.BooleanField(default=False, verbose_name="Oracle-режим")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Создан")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Обновлён")
 
@@ -1711,6 +2000,28 @@ class AIModelTestRun(models.Model):
     # на самом прогоне — журнал и таблица «Последние пакетные решения» читают
     # его без дополнительных связок.
     run_name = models.CharField(max_length=255, blank=True, default="", verbose_name="Название прогона")
+    # --- Исполнитель и live-прогресс для worker-контейнера ---
+    EXECUTOR_INLINE = "inline"
+    EXECUTOR_WORKER = "worker"
+    EXECUTOR_CHOICES = (
+        (EXECUTOR_INLINE, "В процессе web"),
+        (EXECUTOR_WORKER, "Worker-контейнер"),
+    )
+    executor = models.CharField(
+        max_length=16, choices=EXECUTOR_CHOICES, default=EXECUTOR_INLINE,
+        db_index=True, verbose_name="Исполнитель",
+    )
+    heartbeat_at = models.DateTimeField(
+        null=True, blank=True, verbose_name="Heartbeat worker",
+    )
+    progress_done = models.PositiveIntegerField(default=0, verbose_name="Выполнено пар")
+    progress_total = models.PositiveIntegerField(default=0, verbose_name="Всего пар")
+    current_task_name = models.CharField(
+        max_length=512, blank=True, default="", verbose_name="Текущая задача",
+    )
+    current_model_key = models.CharField(
+        max_length=128, blank=True, default="", verbose_name="Текущая модель",
+    )
 
     class Meta:
         db_table = "ai_ai_model_test_run"
