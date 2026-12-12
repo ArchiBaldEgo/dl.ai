@@ -60,7 +60,6 @@ WebPools/worker/.chrome-profiles/
 WebPools/worker/.chrome-profiles/*
 
 # Claude
-.claude/
 .claude/backups/
 backups/
 
