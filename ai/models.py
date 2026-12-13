@@ -130,7 +130,7 @@ class ExternalDLAccount(models.Model):
         help_text="Фамилия из dl.gsu.by",
         verbose_name="Фамилия",
     )
-    # Учебные данные студента из post/get-user-info (dl-rest-api.json): top-level
+    # Учебные данные студента из post/get-user-info (docs/dl-rest-api.json): top-level
     # email + вложенный блок education. Обновляются при каждом входе
     # пользователя; массовый бэкфилл невозможен — endpoint требует sessionId
     # самого пользователя.
@@ -184,7 +184,7 @@ class ExternalDLAccount(models.Model):
         verbose_name="Класс (буква)",
     )
     # Названия учебного заведения и группы присылает сам DL
-    # (dl-rest-api.json, EducationInfo.schoolName/formName/groupName) —
+    # (docs/dl-rest-api.json, EducationInfo.schoolName/formName/groupName) —
     # с версии 1.4.2 REST API отдаёт их вместе с ID. Раньше названий в API
     # не было, поэтому их вели вручную в справочнике DLEducationName.
     education_school_name = models.CharField(
@@ -819,11 +819,9 @@ class FindErrorCaseGroup(models.Model):
         verbose_name = "Группа ошибочных программ"
         verbose_name_plural = "Группы ошибочных программ"
         ordering = ("dataset", "name")
-        constraints = [
-            models.UniqueConstraint(
-                fields=("dataset", "name"), name="ai_find_error_group_dataset_name_uniq",
-            ),
-        ]
+        # Уникальность группы — по source_ref (dataset/<node>): имена задач
+        # в разных папках курса могут совпадать («Меньше» и т. п.), поэтому
+        # UNIQUE(dataset, name) ломал импорт дерева из DL.
         indexes = [
             models.Index(fields=["programming_language", "topic_name"], name="ai_fe_group_lang_topic_idx"),
         ]
@@ -1539,6 +1537,7 @@ class AIRequestLog(models.Model):
     MODE_ARM = "arm"
     MODE_BATCH_SOLVE = "batch_solve"
     MODE_PROMPT_DEBUG = "prompt_debug"
+    MODE_FIND_ERROR_BATCH = "find_error_batch"
     MODE_TESTING = "testing"
 
     MODE_CHOICES = (
@@ -1548,6 +1547,7 @@ class AIRequestLog(models.Model):
         (MODE_ARM, "ARM"),
         (MODE_BATCH_SOLVE, "Пакетное решение"),
         (MODE_PROMPT_DEBUG, "Отладка промтов"),
+        (MODE_FIND_ERROR_BATCH, "Пакетный поиск ошибок"),
         (MODE_TESTING, "Тестирование"),
     )
 
@@ -1579,6 +1579,10 @@ class AIRequestLog(models.Model):
     # ID batch-прогона для записей пакетного решения (индексированная замена
     # парсинга «Batch solve run <id>» из текста сообщения).
     batch_run_id = models.CharField(max_length=64, blank=True, default="", db_index=True, verbose_name="ID пакетного прогона")
+    # ID прогона «Пакетного поиска ошибок» (PromptLabRun.run_id). Отдельная
+    # колонка, а не batch_run_id: журнал по ней отличает строку прогона от
+    # AIModelTestRun и подтягивает статистику из PromptLabResult.
+    lab_run_id = models.CharField(max_length=32, blank=True, default="", db_index=True, verbose_name="ID прогона поиска ошибок")
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ERROR, verbose_name="Статус")
     error_message = models.TextField(blank=True, verbose_name="Текст ошибки")
 

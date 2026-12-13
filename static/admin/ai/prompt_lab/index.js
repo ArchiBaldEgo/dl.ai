@@ -15,6 +15,14 @@
         CASES = [];
     }
 
+    var ERROR_CATALOG = {};
+    try {
+        var catalogNode = document.getElementById('prompt-lab-error-catalog');
+        ERROR_CATALOG = catalogNode ? JSON.parse(catalogNode.textContent) : {};
+    } catch (err) {
+        ERROR_CATALOG = {};
+    }
+
     var selected = new Set();
     var currentRunId = '';
     var pollTimer = null;
@@ -423,6 +431,8 @@
         $('labResumeBtn').hidden = snapshot.status !== 'paused';
 
         renderSummary(snapshot.report || {});
+        renderCodeStats(snapshot.report || {});
+        renderDetectedCodes(snapshot.report || {});
         renderResults(snapshot);
     }
 
@@ -453,6 +463,97 @@
                 '<td>' + fmtPercent(repair.pass_at_n) + '</td>' +
                 '<td>' + fmtNum(item.avg_duration, 2) + ' с</td>' +
                 '<td>' + item.tokens + '</td>' +
+            '</tr>';
+        }).join('');
+    }
+
+    function renderCodeStats(report) {
+        // «Какие ошибки были»: по каждой модели — коды с ожиданием/лишними.
+        // Сортировка: сначала самые пропускаемые (missed desc), затем модель код.
+        var table = $('labCodeStats');
+        if (!table) return;
+        var tbody = table.querySelector('tbody');
+        var rows = [];
+        (report.models || []).forEach(function (model) {
+            var perCode = model.per_code || {};
+            Object.keys(perCode).forEach(function (code) {
+                var stat = perCode[code] || {};
+                var expected = stat.expected || 0;
+                var extra = stat.extra || 0;
+                if (!expected && !extra) return;  // код в прогоне не встречался
+                rows.push({
+                    model: model.model_title || model.model_key,
+                    code: Number(code),
+                    label: ERROR_CATALOG[String(code)] || '',
+                    expected: expected,
+                    found: stat.found || 0,
+                    missed: stat.missed || 0,
+                    extra: extra,
+                    recall: stat.recall
+                });
+            });
+        });
+        rows.sort(function (a, b) {
+            if (b.missed !== a.missed) return b.missed - a.missed;
+            if (a.model !== b.model) return a.model < b.model ? -1 : 1;
+            return a.code - b.code;
+        });
+        if (!rows.length) {
+            tbody.innerHTML = '<tr><td colspan="8" class="lab-muted">Нет кодов с ожиданием или лишними (нет разметки / ещё нет пар).</td></tr>';
+            return;
+        }
+        tbody.innerHTML = rows.map(function (row) {
+            return '<tr' + (row.missed ? ' class="lab-row-error"' : '') + '>' +
+                '<td>' + escapeHtml(row.model) + '</td>' +
+                '<td>' + row.code + '</td>' +
+                '<td>' + escapeHtml(row.label) + '</td>' +
+                '<td>' + row.expected + '</td>' +
+                '<td>' + row.found + '</td>' +
+                '<td>' + row.missed + '</td>' +
+                '<td>' + row.extra + '</td>' +
+                '<td>' + fmtPercent(row.recall) + '</td>' +
+            '</tr>';
+        }).join('');
+    }
+
+    function renderDetectedCodes(report) {
+        // «Что находили модели»: частота кодов в ответах; работает без
+        // разметки (detected_codes в отчёте, есть и у unscored кейсов).
+        var table = $('labDetectedCodes');
+        if (!table) return;
+        var tbody = table.querySelector('tbody');
+        var rows = [];
+        (report.models || []).forEach(function (model) {
+            var detected = model.detected_codes || {};
+            var cases = model.cases || 0;
+            Object.keys(detected).forEach(function (code) {
+                var count = detected[code] || 0;
+                if (!count) return;
+                rows.push({
+                    model: model.model_title || model.model_key,
+                    code: Number(code),
+                    label: ERROR_CATALOG[String(code)] || '',
+                    count: count,
+                    share: cases ? count / cases : null
+                });
+            });
+        });
+        rows.sort(function (a, b) {
+            if (b.count !== a.count) return b.count - a.count;
+            if (a.model !== b.model) return a.model < b.model ? -1 : 1;
+            return a.code - b.code;
+        });
+        if (!rows.length) {
+            tbody.innerHTML = '<tr><td colspan="5" class="lab-muted">Модели пока не назвали ни одного кода.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = rows.map(function (row) {
+            return '<tr>' +
+                '<td>' + escapeHtml(row.model) + '</td>' +
+                '<td>' + row.code + '</td>' +
+                '<td>' + escapeHtml(row.label) + '</td>' +
+                '<td>' + row.count + '</td>' +
+                '<td>' + fmtPercent(row.share) + '</td>' +
             '</tr>';
         }).join('');
     }

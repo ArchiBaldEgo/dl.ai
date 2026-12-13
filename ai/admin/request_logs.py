@@ -36,6 +36,8 @@ from ..models import (
     AIUserModel,
     AIPinnedBatchRun,
     ExternalDLAccount,
+    PromptLabResult,
+    PromptLabRun,
     Task,
 )
 from ..templatetags.ai_duration import format_human_duration
@@ -86,6 +88,25 @@ def _batch_run_id_from_log(log):
     return m.group(1) if m else None
 
 
+def _lab_run_id_from_log(log):
+    """Run id прогона «Пакетного поиска ошибок» или None.
+
+    Только индексная колонка ``lab_run_id``: пер-ячеечные legacy-записи
+    (mode=prompt_debug) в журнале не агрегируются — новая схема пишет ОДНУ
+    запись на прогон, как «Пакетное решение».
+    """
+    return (getattr(log, "lab_run_id", "") or "").strip() or None
+
+
+def _is_lab_run_log(log):
+    """True для записи прогона «Пакетного поиска ошибок»."""
+    return (
+        log.source == AIRequestLog.SOURCE_ARM
+        and log.mode == AIRequestLog.MODE_FIND_ERROR_BATCH
+        and _lab_run_id_from_log(log) is not None
+    )
+
+
 
 # Отображение статуса batch-прогона (AIModelTestRun.status) в журналах:
 # по требованиям только «Выполнен» / «Прерван»; running — переходное
@@ -103,6 +124,29 @@ _BATCH_RUN_STATUS_DISPLAY = {
 def batch_run_status_display(status):
     """«Выполнен» / «Прерван» (failed тоже прерван — не доведён до конца)."""
     return _BATCH_RUN_STATUS_DISPLAY.get(status, "")
+
+
+# Статус PromptLabRun в журнале: отображение и CSS-класс (живые счётчики
+# красят ячейку тем же классом, что серверный рендер строки).
+_LAB_RUN_STATUS_DISPLAY = {
+    "completed": "Выполнен",
+    "cancelled": "Прерван",
+    "failed": "Ошибка",
+    "running": "Выполняется…",
+    "paused": "Пауза",
+}
+
+
+def lab_run_status_display(status):
+    return _LAB_RUN_STATUS_DISPLAY.get(status, "")
+
+
+def lab_run_status_class(status):
+    if status in ("completed", "success"):
+        return "ai-recent-logs-ok"
+    if status in ("running", "paused"):
+        return "ai-recent-logs-neutral"
+    return "ai-recent-logs-err"
 
 
 def run_name_for(run):
@@ -366,6 +410,7 @@ def _format_moscow_datetime(value):
 _JOURNAL_ROW_DEFAULTS = {
     "id": 0,
     "is_batch": False,
+    "is_lab": False,
     "log": None,
     "external_user_id": "",
     "sender_display": "—",
@@ -402,6 +447,13 @@ _JOURNAL_ROW_DEFAULTS = {
     "is_own": False,
     "pin_authors": "",
     "run_id": "",
+    "lab_run_id": "",
+    "lab_page_url": "",
+    "cases_total": 0,
+    "cases_done": 0,
+    "cases_exact": 0,
+    "cases_errors": 0,
+    "cases_unscored": 0,
     "topics": [],
     "topics_display": "—",
 }
@@ -505,6 +557,11 @@ def build_journal_rows(request, logs, batch_contexts=None):
         row["id"]: row
         for row in (build_batch_rows_for_logs(request, batch_logs) if batch_logs else [])
     }
+    lab_logs = [log for log in logs if _is_lab_run_log(log)]
+    lab_by_log = {
+        row["id"]: row
+        for row in (build_lab_rows_for_logs(request, lab_logs) if lab_logs else [])
+    }
     # Один запрос на всю страницу: сырые ключи User_<pk> → «Название — ФИО
     # (личная)». Иначе журнал показывал технический ключ в каждой строке.
     user_model_labels = user_model_labels_for_names(
@@ -523,6 +580,11 @@ def build_journal_rows(request, logs, batch_contexts=None):
             row.setdefault("tasks_solved_count", batch.get("tasks_solved_count", 0))
             row.setdefault("tasks_unsolved_count", batch.get("tasks_unsolved_count", 0))
             entries.append({"log": log, "batch": batch, "row": row, "is_batch": True})
+        elif log.pk in lab_by_log:
+            entries.append({
+                "log": log, "batch": None, "lab": True,
+                "row": lab_by_log[log.pk], "is_batch": False, "is_lab": True,
+            })
         else:
             entries.append({
                 "log": log, "batch": None,
@@ -712,6 +774,117 @@ def build_batch_rows_for_logs(request, logs, pinned_log_ids=None):
     return rows
 
 
+def build_lab_rows_for_logs(request, logs):
+    """Лёгкие строки прогонов «Пакетного поиска ошибок» для журнала.
+
+    Одна запись журнала = один прогон (как у «Пакетного решения»). Цифры —
+    count-агрегат PromptLabResult без текстов; развёртка (сводка по моделям,
+    статистика кодов ошибок и сетка кейсов) — лениво по ``snapshot_url``.
+
+    Колонка «Кейсы/Пары» показывает «точных/всего»; title поясняет состав.
+    """
+    run_ids = {}
+    for log in logs:
+        run_id = _lab_run_id_from_log(log)
+        if run_id:
+            run_ids[log.pk] = run_id
+    if not run_ids:
+        return []
+
+    runs = {
+        run.run_id: run
+        for run in PromptLabRun.objects
+        .filter(run_id__in=set(run_ids.values()))
+        .select_related("import_batch")
+    }
+    counters = {}
+    for row in (
+        PromptLabResult.objects
+        .filter(run__run_id__in=set(run_ids.values()))
+        .values("run__run_id")
+        .annotate(
+            total=Count("pk"),
+            errors=Count("pk", filter=Q(status=PromptLabResult.STATUS_ERROR)),
+            exact=Count("pk", filter=Q(exact_match=True)),
+            scored=Count("pk", filter=Q(metrics_status="scored")),
+            unscored=Count("pk", filter=Q(metrics_status="unscored")),
+        )
+    ):
+        counters[row["run__run_id"]] = row
+
+    rows = []
+    for log in logs:
+        run_hex = run_ids.get(log.pk)
+        if not run_hex:
+            continue
+        run = runs.get(run_hex)
+        counter = counters.get(run_hex, {})
+        run_status = run.status if run else ""
+        finish_meta = run_finish_meta(run)
+        course_id = None
+        if run is not None and run.import_batch is not None:
+            try:
+                course_id = int((run.import_batch.params or {}).get("course_id") or 0) or None
+            except (TypeError, ValueError):
+                course_id = None
+        prompt_name = ((run.prompt_name if run else log.prompt_name) or "по умолчанию")
+        model_titles = (
+            list(run.model_titles or []) if run is not None
+            else list(log.model_names or [])
+        )
+        prompt_id = run.prompt_id_snapshot if run is not None else log.prompt_id
+        prompt_entries = (
+            [{"id": prompt_id, "name": prompt_name}]
+            if prompt_id and prompt_name else []
+        )
+        cases_total = run.case_count if run is not None else (counter.get("total") or 0)
+        rows.append(_journal_row({
+            "id": log.id,
+            "is_lab": True,
+            "log": log,
+            "sent_at": log.sent_at,
+            "received_at": (
+                timezone.localtime(log.received_at, MOSCOW_TZ).strftime("%d.%m.%Y %H:%M:%S")
+                if log.received_at else "—"
+            ),
+            "sender_display": log.user_full_name or log.username or "—",
+            "external_user_id": log.external_user_id or "",
+            "status": log.status,
+            "run_status": run_status or log.status,
+            "run_status_display": lab_run_status_display(run_status) or log.get_status_display(),
+            "status_display": lab_run_status_display(run_status) or log.get_status_display(),
+            "run_name": f"Поиск ошибок: {prompt_name}",
+            "run_id": run_hex,
+            "lab_run_id": run_hex,
+            "course_id": course_id,
+            "file_extension": "",
+            **finish_meta,
+            "time_display": finish_meta.get("run_duration_display") or "—",
+            "mode_display": log.get_mode_display() or "—",
+            "programming_language_name": "—",
+            "topics_display": "—",
+            "prompt_display": prompt_name,
+            "prompt_id": prompt_id,
+            "prompts": prompt_entries,
+            "model_display": ", ".join(model_titles) or "—",
+            "models": model_titles,
+            "cases_total": cases_total,
+            "cases_done": counter.get("total") or 0,
+            "cases_exact": counter.get("exact") or 0,
+            "cases_scored": counter.get("scored") or 0,
+            "cases_errors": counter.get("errors") or 0,
+            "cases_unscored": counter.get("unscored") or 0,
+            # Совместимость с общей шапкой («Пары»): точных / всего кейсов.
+            "total_pairs": cases_total,
+            "solved": counter.get("exact") or 0,
+            "failed": max(0, cases_total - (counter.get("exact") or 0)),
+            "detail_url": f"/ai/admin/ai/request_logs/{log.id}/",
+            "snapshot_url": f"/ai/admin/ai/request_logs/{log.id}/lab-snapshot/",
+            "lab_page_url": f"/ai/admin/arm/find-error/?run_id={run_hex}",
+        }))
+    return rows
+
+
 def admin_request_log_detail_json_view(request, log_id):
     """JSON-детали записи журнала для ленивой развёртки на «Настройке ИИ».
 
@@ -866,6 +1039,110 @@ def admin_batch_snapshot_view(request, log_id):
         # Прогон стёрт из БД — развёртка недоступна (как и раньше).
         return JsonResponse({"error": "run-not-found"}, status=404)
     return JsonResponse(snapshot)
+
+
+def admin_lab_snapshot_view(request, log_id):
+    """AJAX-снапшот прогона «Пакетного поиска ошибок» для развёртки журнала.
+
+    Возвращает тот же снапшот, что поллит страница лаборатории (сводка по
+    моделям + статистика кодов + сетка кейсов), плюс каталог подписей кодов.
+    Права — как у журнала (can_access_logs + скоуп «только свои»).
+    """
+    if not can_access_logs(request):
+        return HttpResponseForbidden("Access denied")
+    log = _scope_logs_qs(AIRequestLog.objects.filter(pk=int(log_id)), request.user).first()
+    if log is None or not _is_lab_run_log(log):
+        return JsonResponse({"error": "not-found"}, status=404)
+
+    from ..prompt_lab_runner import get_prompt_lab_snapshot
+    from ..services.find_error_catalog import ERROR_CATALOG
+
+    run_hex = _lab_run_id_from_log(log)
+    # Идущий прогон: считаем отчёт по текущим результатам (клик по строке —
+    # один запрос), чтобы сводка/коды обновлялись и до финализации.
+    snapshot = get_prompt_lab_snapshot(run_hex, light=True, compute_report=True)
+    if snapshot is None:
+        return JsonResponse({"error": "run-not-found"}, status=404)
+    return JsonResponse({
+        "ok": True,
+        "snapshot": snapshot,
+        # Подписи кодов — единственный источник (services/find_error_catalog).
+        "error_catalog": {str(code): label for code, label in ERROR_CATALOG.items()},
+    })
+
+
+def admin_lab_counters_view(request):
+    """Живые счётчики строк «Пакетного поиска ошибок» в журнале.
+
+    Аналог admin_request_logs_counters_view для PromptLabRun: пока прогон
+    идёт, клиент правит ТОЛЬКО цифры уже отрисованной строки (не
+    перезапрашивает таблицу). run_ids — 32 hex через запятую.
+    """
+    if not can_access_logs(request):
+        return HttpResponseForbidden("Access denied")
+    if request.method != "GET":
+        return JsonResponse({"ok": False, "error": "Метод не поддерживается"}, status=405)
+
+    wanted = []
+    for raw in (request.GET.get("run_ids") or "").split(","):
+        run_hex = raw.strip().lower()
+        if _RUN_ID_HEX_RE.match(run_hex) and run_hex not in wanted:
+            wanted.append(run_hex)
+    wanted = wanted[:100]
+    if not wanted:
+        return JsonResponse({"ok": True, "runs": {}})
+
+    visible_logs = list(
+        _scope_logs_qs(
+            AIRequestLog.objects.filter(lab_run_id__in=wanted), request.user,
+        ).only("lab_run_id", "received_at", "status")
+    )
+    logs_by_run = {log.lab_run_id: log for log in visible_logs if log.lab_run_id}
+    visible_runs = set(logs_by_run)
+    if not visible_runs:
+        return JsonResponse({"ok": True, "runs": {}})
+
+    runs = {
+        run.run_id: run
+        for run in PromptLabRun.objects.filter(run_id__in=visible_runs)
+    }
+    counters = {}
+    for row in (
+        PromptLabResult.objects
+        .filter(run__run_id__in=visible_runs)
+        .values("run__run_id")
+        .annotate(
+            total=Count("pk"),
+            errors=Count("pk", filter=Q(status=PromptLabResult.STATUS_ERROR)),
+            exact=Count("pk", filter=Q(exact_match=True)),
+            scored=Count("pk", filter=Q(metrics_status="scored")),
+        )
+    ):
+        counters[row["run__run_id"]] = row
+
+    payload = {}
+    for run_hex, log in logs_by_run.items():
+        run = runs.get(run_hex)
+        counter = counters.get(run_hex, {})
+        run_status = run.status if run else ""
+        finish_meta = run_finish_meta(run)
+        payload[run_hex] = {
+            "total": counter.get("total") or 0,
+            "errors": counter.get("errors") or 0,
+            "exact": counter.get("exact") or 0,
+            "scored": counter.get("scored") or 0,
+            "cases_total": run.case_count if run else 0,
+            "status": run_status,
+            "status_display": lab_run_status_display(run_status) or log.get_status_display(),
+            "status_class": lab_run_status_class(run_status or log.status),
+            "received_at": (
+                timezone.localtime(log.received_at, MOSCOW_TZ).strftime("%d.%m.%Y %H:%M:%S")
+                if log.received_at else ""
+            ),
+            "time_display": finish_meta.get("run_duration_display") or "",
+            "finished": bool(run and run.finished_at),
+        }
+    return JsonResponse({"ok": True, "runs": payload})
 
 
 def admin_request_logs_counters_view(request):
@@ -1084,7 +1361,7 @@ def admin_daily_report_view(request):
 
     # === «Буквенная информация» + фильтры по группе и вузу/школе ===
     # Названия берутся из данных DL: ExternalDLAccount.education_*_name
-    # (DL сам отдаёт schoolName/groupName — dl-rest-api.json 1.4.2), а если
+    # (DL сам отдаёт schoolName/groupName — docs/dl-rest-api.json 1.4.2), а если
     # названия у конкретного студента нет — из ручного справочника
     # DLEducationName (education_directory — единственный читатель модели);
     # привязка студента → ExternalDLAccount: один запрос по внешним id дня.

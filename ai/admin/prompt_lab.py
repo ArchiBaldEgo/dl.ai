@@ -27,6 +27,7 @@ from ..prompt_lab_runner import (
     resume_prompt_lab_run,
     start_prompt_lab_run,
 )
+from ..services.find_error_catalog import ERROR_CATALOG
 from ..services.find_error_import import (
     FindErrorImportError,
     import_archive,
@@ -103,6 +104,9 @@ def admin_prompt_lab_view(request):
         "cases_payload": [_case_payload(case) for case in cases],
         "recent_runs": [_run_payload(run) for run in PromptLabRun.objects.all()[:15]],
         "max_cases": PROMPT_LAB_MAX_CASES,
+        # Подписи кодов ошибок для таблицы «Коды ошибок по моделям» —
+        # единственный источник (services/find_error_catalog).
+        "error_catalog": ERROR_CATALOG,
         "import_archive_url": "/ai/admin/prompts/lab/import/archive/",
         "import_api_url": "/ai/admin/prompts/lab/import/api/",
         "start_url": "/ai/admin/prompts/lab/start/",

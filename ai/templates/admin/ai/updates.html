@@ -65,6 +65,10 @@
         </td>
         <td style="padding: 8px; border-bottom: 1px solid #eee;">{{ row.display_author }}</td>
       </tr>
+      {% empty %}
+      <tr>
+        <td colspan="3" style="padding: 8px;">Нет записей</td>
+      </tr>
       {% endfor %}
     </tbody>
   </table>

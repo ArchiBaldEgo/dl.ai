@@ -1,11 +1,11 @@
-"""Сервис документации: главы из DOCX.md и техдока для разработчика.
+"""Сервис документации: главы из docs/DOCX.md и техдока для разработчика.
 
 Единственный источник правды о том, какие главы документации существуют,
 кому они видны и как превращаются в HTML/скачиваемый .md. Admin-вью
 (`ai/admin/docs.py`) только проверяет права и рендерит; чат-эндпоинт
 (`ai/views.py`) берёт главу `user` для модалки в шапке.
 
-Файлы читаются с диска относительно BASE_DIR. В Docker образ *.md и doc/
+Файлы читаются с диска относительно BASE_DIR. В Docker образ *.md и docs/
 исключены .dockerignore, но compose монтирует `.:/app`, поэтому файлы
 доступны в рантайме; при отсутствии файла сервис отвечает
 DocUnavailableError, вью превращает её в дружелюбную 404.
@@ -25,7 +25,7 @@ from django.utils.html import escape
 # рангов, без ветвлений по конкретным главам.
 _ROLE_RANKS = {"any": 0, "prompt_developer": 0, "staff": 1, "superuser": 2}
 
-# Разделитель глав DOCX.md — только строки «## Инструкция для …». Внутри
+# Разделитель глав docs/DOCX.md — только строки «## Инструкция для …». Внутри
 # приложений тестера/сисадмина встречаются одиночные «# …» и нумерованные
 # «## 1. …» — по ним резать нельзя.
 _DOCX_CHAPTER_RE = re.compile(r"^## Инструкция для ", re.MULTILINE)
@@ -39,7 +39,7 @@ class DocUnavailableError(Exception):
 class DocChapter:
     slug: str
     title: str
-    # ("docx", heading) — глава DOCX.md по H2-заголовку;
+    # ("docx", heading) — глава docs/DOCX.md по H2-заголовку;
     # ("file", relative_path) — отдельный файл от BASE_DIR.
     source: tuple[str, str]
     # "any" — всем в админке; "prompt_developer" — pd/staff/super или ключ
@@ -77,7 +77,7 @@ _CHAPTERS = {
     "developer": DocChapter(
         slug="developer",
         title="Документация для разработчика",
-        source=("file", "doc/Документация для разработчика.md"),
+        source=("file", "docs/Документация для разработчика.md"),
         min_role="staff",
     ),
     "superuser": DocChapter(
@@ -122,8 +122,8 @@ def _read_file(path: Path) -> str:
 
 
 def _extract_docx_chapter(heading: str) -> str:
-    """Вернуть текст главы DOCX.md от её H2-заголовка до следующего H2 «Инструкция для …»."""
-    text = _read_file(_base_dir() / "DOCX.md")
+    """Вернуть текст главы docs/DOCX.md от её H2-заголовка до следующего H2 «Инструкция для …»."""
+    text = _read_file(_base_dir() / "docs" / "DOCX.md")
     matches = list(_DOCX_CHAPTER_RE.finditer(text))
     for i, match in enumerate(matches):
         line_end = text.find("\n", match.start())
@@ -133,7 +133,7 @@ def _extract_docx_chapter(heading: str) -> str:
         if title_line == f"## {heading}":
             end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
             return text[match.start():end].rstrip() + "\n"
-    raise DocUnavailableError(f"Глава не найдена в DOCX.md: {heading}")
+    raise DocUnavailableError(f"Глава не найдена в docs/DOCX.md: {heading}")
 
 
 def _chapter_markdown(chapter: DocChapter) -> str:
@@ -153,7 +153,7 @@ def visible_chapter_slugs(*, is_superuser: bool, is_staff: bool, is_authenticate
 
 def _chapter_source_path(chapter: DocChapter) -> Path:
     kind, arg = chapter.source
-    return (_base_dir() / "DOCX.md") if kind == "docx" else (_base_dir() / arg)
+    return (_base_dir() / "docs" / "DOCX.md") if kind == "docx" else (_base_dir() / arg)
 
 
 def chapter_fingerprint(slug: str) -> tuple[int, int]:

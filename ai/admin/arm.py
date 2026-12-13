@@ -907,12 +907,25 @@ def _start_arm_run(request, *, run_type):
         body.get("save_solutions")
         or request.POST.get("save_solutions") in ("1", "true", "True", "on")
     )
+    # Учитывать ли решённые задачи/опыт прогона в промпте пары. В форме
+    # скрытый input value="0" + чекбокс value="1": снятый чекбокс → ["0"],
+    # отмеченный → ["0","1"]. Старый клиент без поля → True (прежнее поведение).
+    if "use_solution_examples" in body:
+        raw_examples = body.get("use_solution_examples")
+        use_solution_examples = (
+            raw_examples in ("1", "true", "True", "on")
+            if isinstance(raw_examples, str) else bool(raw_examples)
+        )
+    else:
+        example_values = request.POST.getlist("use_solution_examples")
+        use_solution_examples = ("1" in example_values) if example_values else True
     if is_prompt_debug:
         # Отладка промтов: промежуточный код (по ещё не сохранённому промпту)
         # в кэш «Решённых задач» не пишется, статистика моделей несопоставима
-        # (пары решались разными версиями промпта) — оба флага принудительно off.
+        # (пары решались разными версиями промпта) — все три флага off.
         record_stats = False
         save_solutions = False
+        use_solution_examples = False
     # Course ID: берём из активного курса пользователя (не из запроса).
     # Фронтенд больше не отправляет course_id — он определяется автоматически.
     course_id_from_body = body.get("course_id") or request.POST.get("course_id")
@@ -987,6 +1000,7 @@ def _start_arm_run(request, *, run_type):
         delta=delta,
         run_type=run_type,
         prompt_attempts=prompt_attempts,
+        use_solution_examples=use_solution_examples,
     )
     if not run_id:
         return JsonResponse(
@@ -1180,7 +1194,7 @@ def admin_arm_solve_result_download_view(request, result_id):
     снимка, с ведущей точкой): у одной задачи скачивают решения нескольких
     моделей, пара «модель + задача» делает имя однозначным. Если taskId не
     подтянут (старая запись Task) — fallback на node_id узла (DL REST API,
-    dl-rest-api.json). У DL API поле имени файла при отправке решения
+    docs/dl-rest-api.json). У DL API поле имени файла при отправке решения
     отсутствует — подписываем единственное, что у нас под контролем, то есть
     скачивание. Файлы на диске не хранятся — содержимое берётся прямо из БД.
     """

@@ -448,7 +448,7 @@ dialog.ai-docs-modal::backdrop { background: rgba(0, 0, 0, 0.45); }
     font-weight: 600;
 }
 
-/* Тело: рендер markdown (DOCX.md) — таблицы и код насыщенные. */
+/* Тело: рендер markdown (docs/DOCX.md) — таблицы и код насыщенные. */
 .ai-docs-modal-body {
     padding: 16px 20px;
     overflow-y: auto;

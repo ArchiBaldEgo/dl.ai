@@ -260,10 +260,14 @@
    Кликабельная строка прогона + подсветка открытой. Правила были
    продублированы в app_settings/index.css и pinned_runs/index.css —
    теперь живут здесь (файл подключён ГЛОБАЛЬНО в base_site.html). */
-.ai-batch-row-clickable { cursor: pointer; }
-.ai-batch-row-clickable:hover td { background: color-mix(in srgb, var(--body-bg) 92%, var(--hairline-color)); }
-.ai-batch-row-open td { font-weight: 600; }
-.ai-batch-detail > td { background: var(--darkened-bg); }
+.ai-batch-row-clickable,
+.ai-lab-row-clickable { cursor: pointer; }
+.ai-batch-row-clickable:hover td,
+.ai-lab-row-clickable:hover td { background: color-mix(in srgb, var(--body-bg) 92%, var(--hairline-color)); }
+.ai-batch-row-open td,
+.ai-lab-row-open td { font-weight: 600; }
+.ai-batch-detail > td,
+.ai-lab-detail > td { background: var(--darkened-bg); }
 /* Цвета статусов .ai-recent-logs-ok/err/neutral — выше, вместе с
    .ai-logs-status-* (один набор на все поверхности). */
 .ai-recent-logs-empty { color: var(--body-quiet-color); padding: 8px 0; }

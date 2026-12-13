@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 AI_WS_STATUS_MARKER = "\n[[ai-status:{status}]]"
 
 # Код закрытия WS, когда AI в текущем курсе запрещён флагом DL ``canUseAi``
-# (dl-rest-api.json, UserInfo.canUseAi). Отдельный от 4403 (не аутентифицирован):
+# (docs/dl-rest-api.json, UserInfo.canUseAi). Отдельный от 4403 (не аутентифицирован):
 # клиент по нему показывает внятное сообщение вместо «соединение закрыто».
 AI_DISABLED_CLOSE_CODE = 4404
 
@@ -382,6 +382,20 @@ class MyConsumer(AsyncWebsocketConsumer):
             if cached_solution is not None:
                 await self._serve_cached_solution(cached_solution)
                 return
+
+        # «В чём ошибка?»: если задача уже решена на этом языке — подаём
+        # принятый код как эталон («Правильная программа»), как в пакетном
+        # поиске ошибок. Нет решённой задачи — модель опирается на промпт.
+        if message_type == "3" and node_id and prog_lng_id:
+            reference = None
+            try:
+                reference = await sync_to_async(find_passed_solution)(
+                    node_id, int(prog_lng_id),
+                )
+            except (ValueError, TypeError):
+                reference = None
+            if reference is not None and (reference.code or "").strip():
+                data["reference_code"] = reference.code
 
         prog_lng_name, topic_name, prompt_name = await self.prompt_resolver.resolve_context_names(
             prog_lng_id, topic_id, prompt_id, language

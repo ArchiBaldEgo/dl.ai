@@ -38,7 +38,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
 				    <input type="radio"
 					   name="model-select-item"
 					   value="{{ model.key }}"
-					   data-vision="{% if model.capabilities.vision %}1{% else %}0{% endif %}"
+					   data-vision="{% if model.capabilities.vision or model.supports_vision %}1{% else %}0{% endif %}"
 					   data-avg-seconds=""
 					   data-percent-solved=""{% if model.key == default_model_key %} checked{% endif %}>
 				    <span>{{ model.title }}</span>
@@ -51,7 +51,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
 				    <input type="radio"
 					   name="model-select-item"
 					   value="{{ model.key }}"
-					   data-vision="{% if model.capabilities.vision %}1{% else %}0{% endif %}"
+					   data-vision="{% if model.capabilities.vision or model.supports_vision %}1{% else %}0{% endif %}"
 					   data-avg-seconds=""
 					   data-percent-solved=""{% if model.key == default_model_key %} checked{% endif %}>
 				    <span>{{ model.title }}</span>
@@ -64,7 +64,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
 				    <input type="radio"
 					   name="model-select-item"
 					   value="{{ model.key }}"
-					   data-vision="{% if model.capabilities.vision %}1{% else %}0{% endif %}"
+					   data-vision="{% if model.capabilities.vision or model.supports_vision %}1{% else %}0{% endif %}"
 					   data-avg-seconds=""
 					   data-percent-solved=""{% if model.key == default_model_key %} checked{% endif %}>
 				    <span>{{ model.title }}</span>
@@ -181,7 +181,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
             <a href="/ai/admin/" class="panel-link" id="adminPanelTopBtn">{{ t.adminPanel }}</a>
         {% endif %}
         <!-- Инструкция пользователя (иконка тетради, ai-common.js initUserDocs):
-             модалка с HTML-рендером главы DOCX.md + скачивание .md -->
+             модалка с HTML-рендером главы docs/DOCX.md + скачивание .md -->
         <button type="button"
                 class="theme-toggle doc-toggle"
                 id="userDocsBtn"

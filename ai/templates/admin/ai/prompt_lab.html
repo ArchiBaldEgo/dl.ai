@@ -349,6 +349,47 @@
 
     <div class="arm-section-head">
       <div>
+        <h3>Коды ошибок по моделям</h3>
+        <p class="arm-section-note">
+          Какие ошибки модель находила, а какие пропускала: ожидалось / найдено /
+          пропущено / лишние. Красная строка — были пропуски (код не найден).
+        </p>
+      </div>
+    </div>
+    <div class="ai-scroll">
+      <table class="lab-table arm-summary-table" id="labCodeStats">
+        <thead>
+          <tr>
+            <th>Модель</th><th>Код</th><th>Ошибка</th><th>Ожидалось</th>
+            <th>Найдено</th><th>Пропущено</th><th>Лишние</th><th>Recall</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="arm-section-head">
+      <div>
+        <h3>Что находили модели</h3>
+        <p class="arm-section-note">
+          Частота кодов в ответах моделей — считается и без разметки (DL-импорт).
+          Доля — от числа ответов модели по кейсам.
+        </p>
+      </div>
+    </div>
+    <div class="ai-scroll">
+      <table class="lab-table arm-summary-table" id="labDetectedCodes">
+        <thead>
+          <tr>
+            <th>Модель</th><th>Код</th><th>Ошибка</th><th>Найдено раз</th><th>Доля ответов</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="arm-section-head">
+      <div>
         <h3>Сетка «кейс × модель»</h3>
         <p class="arm-section-note">«Детали» — ответ детектора, исправленный код и комментарий DL.</p>
       </div>
@@ -391,5 +432,6 @@
 </div>
 
 {{ cases_payload|json_script:"prompt-lab-cases" }}
-<script src="{% static 'admin/ai/prompt_lab/index.js' %}?v=5"></script>
+{{ error_catalog|json_script:"prompt-lab-error-catalog" }}
+<script src="{% static 'admin/ai/prompt_lab/index.js' %}?v=6"></script>
 {% endblock %}

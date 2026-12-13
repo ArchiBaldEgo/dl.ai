@@ -1,0 +1,54 @@
+{% comment %}
+Строка журнала для прогона «Пакетного поиска ошибок» (PromptLabRun).
+
+ОДИН прогон = ОДНА строка журнала (как пакетное решение ARM). Колонки —
+общая шапка журнала (_ai_journal_head.html, 11 колонок); «Пары» для этого
+вида показывают «точных/всего кейсов», статус — статус прогона.
+
+Контракт строки — ai/admin/request_logs.py::build_lab_rows_for_logs.
+Развёртка — следующая строка (_ai_lab_detail.html), лениво по клику:
+static/admin/ai/prompt_lab/journal.js.
+
+data-lab-* — hooks живого обновления (lab-counters) и ленивой развёртки.
+{% endcomment %}
+<tr class="ai-lab-row{% if row.snapshot_url %} ai-lab-row-clickable{% endif %}"
+    data-lab-snapshot-url="{{ row.snapshot_url }}"
+    data-lab-run-id="{{ row.lab_run_id }}"
+    data-log-id="{{ row.id }}"
+    {% if row.run_status == 'completed' or row.run_status == 'cancelled' or row.run_status == 'failed' or row.run_status == 'success' %}data-lab-finished="1"{% endif %}
+    {% if row.snapshot_url %}title="Кликните, чтобы развернуть сводку и статистику ошибок"{% endif %}>
+  <td class="ai-log-pin-cell">—</td>
+  <td>
+    {% if row.external_user_id %}
+      <a href="https://dl.gsu.by/report.asp?id={{ row.external_user_id }}" target="_blank" rel="noopener">{{ row.sender_display }}</a>
+    {% else %}
+      {{ row.sender_display }}
+    {% endif %}
+  </td>
+  <td>
+    <span class="ai-nowrap">{{ row.sent_at|date:"d.m.Y"|default:"—" }}</span>
+    <span class="ai-nowrap">{{ row.sent_at|date:"H:i:s"|default:"—" }}</span>
+    <span class="ai-sub ai-lab-live-time">{% if row.received_at and row.received_at != "—" %}получен {{ row.received_at }}{% endif %}{% if row.time_display and row.time_display != "—" %}{% if row.received_at and row.received_at != "—" %} · {% endif %}{{ row.time_display }}{% endif %}</span>
+  </td>
+  <td>{{ row.mode_display|default:"—" }}</td>
+  <td>
+    {{ row.run_name|default:"—" }}
+    {% if row.course_id or row.cases_total %}
+      <span class="ai-sub">{% if row.course_id %}курс {{ row.course_id }}{% endif %}{% if row.course_id and row.cases_total %} · {% endif %}{% if row.cases_total %}{{ row.cases_total }} кейсов{% endif %}</span>
+    {% endif %}
+  </td>
+  <td>{{ row.programming_language_name|default:"—" }}</td>
+  <td>{{ row.topics_display|default:"—" }}</td>
+  <td>
+    {% for p in row.prompts %}
+      <span class="ai-nowrap"><a href="/ai/admin/ai/prompt/{{ p.id }}/change/" target="_blank" rel="noopener">{{ p.name }}</a>{% if not forloop.last %}, {% endif %}</span>
+    {% empty %}
+      —
+    {% endfor %}
+  </td>
+  <td>{{ row.model_display|default:"—" }}</td>
+  {# Кейсы: «точных/всего»; состав — в title. #}
+  <td class="ai-nowrap" data-lab-live-cases
+      title="Точных: {{ row.cases_exact }} · с разметкой: {{ row.cases_scored }} · ошибок вызова: {{ row.cases_errors }} · без разметки: {{ row.cases_unscored }} · всего кейсов: {{ row.cases_total }}"><span class="ai-recent-logs-ok ai-lab-live-exact">{% if row.cases_scored %}{{ row.cases_exact|default:0 }}{% else %}—{% endif %}</span>/<span class="{% if row.cases_errors %}ai-recent-logs-err{% endif %} ai-lab-live-total">{{ row.cases_total|default:0 }}</span></td>
+  <td class="ai-nowrap {% if row.run_status == 'completed' or row.run_status == 'success' %}ai-recent-logs-ok{% elif row.run_status == 'running' or row.run_status == 'paused' %}ai-recent-logs-neutral{% else %}ai-recent-logs-err{% endif %}" data-lab-live-status>{{ row.run_status_display }}</td>
+</tr>

@@ -1,0 +1,465 @@
+// =============================================================================
+// Журнал запросов: строки прогонов «Пакетного поиска ошибок».
+// =============================================================================
+// Один прогон = одна строка (как «Пакетное решение»). Клик по строке лениво
+// подтягивает снапшот (сводка по моделям, статистика кодов ошибок, сетка
+// кейсов). Пока прогон идёт, счётчики/статус обновляются точечно через
+// /ai/admin/ai/request_logs/lab-counters/ (таблица не перезапрашивается).
+//
+// Подключается ГЛОБАЛЬНО (admin/base_site.html): строки живут и в «Журнале
+// запросов», и в «Настройке ИИ-приложения». Всё на делегировании — таблица
+// журнала заменяется целиком при AJAX-фильтрах.
+// =============================================================================
+(function () {
+  'use strict';
+
+  var COUNTERS_URL = '/ai/admin/ai/request_logs/lab-counters/';
+  var COUNTERS_INTERVAL_MS = 5000;
+
+  var STATUS_LABELS = {
+    running: 'Выполняется…',
+    paused: 'Пауза',
+    completed: 'Выполнен',
+    cancelled: 'Прерван',
+    failed: 'Ошибка',
+  };
+
+  // ── helpers ────────────────────────────────────────────────────────────
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function readJson(response) {
+    return response.text().then(function (text) {
+      var data = null;
+      try { data = JSON.parse(text); } catch (err) { data = null; }
+      if (!response.ok) {
+        throw new Error((data && (data.error || data.message)) || ('HTTP ' + response.status));
+      }
+      if (!data) {
+        throw new Error('Сервер вернул не JSON (вероятно, сессия истекла)');
+      }
+      return data;
+    });
+  }
+
+  function fmtNum(value, digits) {
+    if (value === null || value === undefined || value === '') return '—';
+    var num = Number(value);
+    if (!isFinite(num)) return '—';
+    return num.toFixed(digits === undefined ? 3 : digits);
+  }
+
+  function fmtPercent(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    var num = Number(value);
+    if (!isFinite(num)) return '—';
+    return (num * 100).toFixed(1) + '%';
+  }
+
+  function codesText(codes) {
+    if (!codes || !codes.length) return '—';
+    return codes.join(', ');
+  }
+
+  function catalogLabel(catalog, code) {
+    return (catalog && catalog[String(code)]) || '';
+  }
+
+  // ── рендер развёртки ───────────────────────────────────────────────────
+  function sectionTitle(text, note) {
+    var head = el('div', 'arm-section-head');
+    var box = el('div');
+    box.appendChild(el('h3', null, text));
+    if (note) box.appendChild(el('p', 'arm-section-note', note));
+    head.appendChild(box);
+    return head;
+  }
+
+  function buildSummaryTable(models) {
+    var wrap = el('div', 'ai-scroll');
+    var table = el('table', 'lab-table arm-summary-table');
+    var thead = el('thead');
+    var hr = el('tr');
+    ['Модель', 'Кейсов', 'Ошибок', 'Без разметки', 'Точных', 'Exact rate',
+     'Precision', 'Recall', 'F1', 'Ср. время', 'Токены'].forEach(function (h) {
+      hr.appendChild(el('th', null, h));
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el('tbody');
+    if (!models.length) {
+      var empty = el('tr');
+      var td = el('td', 'lab-muted', 'Пока нет завершённых пар.');
+      td.colSpan = 11;
+      empty.appendChild(td);
+      tbody.appendChild(empty);
+    }
+    models.forEach(function (item) {
+      var tr = el('tr');
+      [
+        item.model_title || item.model_key,
+        item.cases,
+        item.errors,
+        item.unscored || 0,
+        item.exact,
+        fmtPercent(item.exact_rate),
+        fmtNum(item.precision),
+        fmtNum(item.recall),
+        fmtNum(item.f1),
+        fmtNum(item.avg_duration, 2) + ' с',
+        item.tokens,
+      ].forEach(function (value) { tr.appendChild(el('td', null, value)); });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    return wrap;
+  }
+
+  function buildCodeStats(models, catalog) {
+    // «Какие ошибки были»: по каждой модели — коды с ожиданием/лишними.
+    // Сортировка: сначала самые пропускаемые (missed desc), затем код.
+    var rows = [];
+    models.forEach(function (item) {
+      var perCode = item.per_code || {};
+      Object.keys(perCode).forEach(function (code) {
+        var stat = perCode[code] || {};
+        var expected = stat.expected || 0;
+        var extra = stat.extra || 0;
+        if (!expected && !extra) return;  // код в прогоне не встречался
+        rows.push({
+          model: item.model_title || item.model_key,
+          code: Number(code),
+          label: catalogLabel(catalog, code),
+          expected: expected,
+          found: stat.found || 0,
+          missed: stat.missed || 0,
+          extra: extra,
+          recall: stat.recall,
+        });
+      });
+    });
+    rows.sort(function (a, b) {
+      if (b.missed !== a.missed) return b.missed - a.missed;
+      if (a.model !== b.model) return a.model < b.model ? -1 : 1;
+      return a.code - b.code;
+    });
+
+    var wrap = el('div', 'ai-scroll');
+    var table = el('table', 'lab-table arm-summary-table');
+    var thead = el('thead');
+    var hr = el('tr');
+    ['Модель', 'Код', 'Ошибка', 'Ожидалось', 'Найдено', 'Пропущено', 'Лишние', 'Recall'].forEach(function (h) {
+      hr.appendChild(el('th', null, h));
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el('tbody');
+    if (!rows.length) {
+      var empty = el('tr');
+      var td = el('td', 'lab-muted', 'Нет кодов с ожиданием или лишними (нет разметки / ещё нет пар).');
+      td.colSpan = 8;
+      empty.appendChild(td);
+      tbody.appendChild(empty);
+    }
+    rows.forEach(function (row) {
+      var tr = el('tr');
+      if (row.missed) tr.className = 'lab-row-error';
+      tr.appendChild(el('td', null, row.model));
+      tr.appendChild(el('td', null, row.code));
+      tr.appendChild(el('td', null, row.label));
+      tr.appendChild(el('td', null, row.expected));
+      tr.appendChild(el('td', null, row.found));
+      tr.appendChild(el('td', null, row.missed));
+      tr.appendChild(el('td', null, row.extra));
+      tr.appendChild(el('td', null, fmtPercent(row.recall)));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    return wrap;
+  }
+
+  function buildDetectedCodes(models, catalog) {
+    // Частота кодов в ответах моделей (detected_codes) — не требует разметки.
+    var rows = [];
+    models.forEach(function (item) {
+      var detected = item.detected_codes || {};
+      var cases = item.cases || 0;
+      Object.keys(detected).forEach(function (code) {
+        var count = detected[code] || 0;
+        if (!count) return;
+        rows.push({
+          model: item.model_title || item.model_key,
+          code: Number(code),
+          label: catalogLabel(catalog, code),
+          count: count,
+          share: cases ? count / cases : null,
+        });
+      });
+    });
+    rows.sort(function (a, b) {
+      if (b.count !== a.count) return b.count - a.count;
+      if (a.model !== b.model) return a.model < b.model ? -1 : 1;
+      return a.code - b.code;
+    });
+
+    var wrap = el('div', 'ai-scroll');
+    var table = el('table', 'lab-table arm-summary-table');
+    var thead = el('thead');
+    var hr = el('tr');
+    ['Модель', 'Код', 'Ошибка', 'Найдено раз', 'Доля ответов'].forEach(function (h) {
+      hr.appendChild(el('th', null, h));
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el('tbody');
+    if (!rows.length) {
+      var empty = el('tr');
+      var td = el('td', 'lab-muted', 'Модели пока не назвали ни одного кода.');
+      td.colSpan = 5;
+      empty.appendChild(td);
+      tbody.appendChild(empty);
+    }
+    rows.forEach(function (row) {
+      var tr = el('tr');
+      tr.appendChild(el('td', null, row.model));
+      tr.appendChild(el('td', null, row.code));
+      tr.appendChild(el('td', null, row.label));
+      tr.appendChild(el('td', null, row.count));
+      tr.appendChild(el('td', null, fmtPercent(row.share)));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    return wrap;
+  }
+
+  function buildResultsTable(snapshot) {
+    var host = el('div');
+    var onlyProblemsLabel = el('label', 'lab-check');
+    var checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    var span = el('span', null, 'Только проблемные (не exact / ошибка)');
+    onlyProblemsLabel.appendChild(checkbox);
+    onlyProblemsLabel.appendChild(span);
+    host.appendChild(onlyProblemsLabel);
+
+    var wrap = el('div', 'ai-scroll');
+    var table = el('table', 'lab-table lab-grid-table arm-summary-table');
+    var thead = el('thead');
+    var hr = el('tr');
+    ['Кейс', 'Модель', 'Ожидалось', 'Найдено', 'Совпало', 'Пропущено',
+     'Лишние', 'Exact', 'P', 'R', 'F1', 'Ошибка'].forEach(function (h) {
+      hr.appendChild(el('th', null, h));
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el('tbody');
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    host.appendChild(wrap);
+
+    function render() {
+      tbody.innerHTML = '';
+      var onlyProblems = checkbox.checked;
+      var rows = (snapshot.results || []).filter(function (item) {
+        if (!onlyProblems) return true;
+        return item.status !== 'ok' || !item.exact_match;
+      });
+      if (!rows.length) {
+        var empty = el('tr');
+        var td = el('td', 'lab-muted', 'Нет строк по текущему фильтру.');
+        td.colSpan = 12;
+        empty.appendChild(td);
+        tbody.appendChild(empty);
+        return;
+      }
+      rows.forEach(function (item) {
+        var tr = el('tr');
+        if (item.status !== 'ok') tr.className = 'lab-row-error';
+        tr.appendChild(el('td', null, (item.group_name || '') + ' / ' + (item.case_name || '')));
+        tr.appendChild(el('td', null, item.model_title || item.model_key));
+        if (item.status !== 'ok') {
+          var td = el('td', null, item.error_message || 'Ошибка вызова');
+          td.colSpan = 10;
+          tr.appendChild(td);
+        } else {
+          tr.appendChild(el('td', null, codesText(item.expected_codes)));
+          tr.appendChild(el('td', null, codesText(item.parsed_codes)));
+          tr.appendChild(el('td', null, codesText(item.matched_codes)));
+          tr.appendChild(el('td', null, codesText(item.missed_codes)));
+          tr.appendChild(el('td', null, codesText(item.extra_codes)));
+          var exact = el('td');
+          exact.appendChild(el('span', 'lab-badge ' + (item.exact_match ? 'lab-exact' : 'lab-partial'),
+            item.metrics_status === 'unscored' ? 'без разметки' : (item.exact_match ? 'exact' : 'partial')));
+          tr.appendChild(exact);
+          tr.appendChild(el('td', null, fmtNum(item.precision)));
+          tr.appendChild(el('td', null, fmtNum(item.recall)));
+          tr.appendChild(el('td', null, fmtNum(item.f1)));
+          tr.appendChild(el('td', null, item.fix_status || item.dl_status || '—'));
+        }
+        tbody.appendChild(tr);
+      });
+    }
+    checkbox.addEventListener('change', render);
+    render();
+    return host;
+  }
+
+  function renderSnapshot(body, payload) {
+    var snapshot = payload.snapshot || {};
+    var catalog = payload.error_catalog || {};
+    var models = (snapshot.report && snapshot.report.models) || [];
+    body.innerHTML = '';
+
+    var meta = el('p', 'arm-section-note');
+    var parts = [
+      'Промпт: ' + (snapshot.prompt_name || 'по умолчанию'),
+      'Модели: ' + ((snapshot.model_titles || []).join(', ') || '—'),
+      'Кейсов: ' + (snapshot.case_count || 0),
+      'Режим: ' + (snapshot.pipeline || 'detect'),
+      'Статус: ' + (STATUS_LABELS[snapshot.status] || snapshot.status || '—'),
+    ];
+    if (snapshot.started_at) parts.push('начат ' + snapshot.started_at.replace('T', ' ').slice(0, 16));
+    if (snapshot.finished_at) parts.push('завершён ' + snapshot.finished_at.replace('T', ' ').slice(0, 16));
+    meta.textContent = parts.join(' · ');
+    body.appendChild(meta);
+    if (snapshot.error_message) {
+      body.appendChild(el('p', 'lab-message', snapshot.error_message));
+    }
+
+    body.appendChild(sectionTitle(
+      'Сводка по моделям',
+      'Exact — строгое совпадение набора кодов; ошибки — сбои вызова модели.',
+    ));
+    body.appendChild(buildSummaryTable(models));
+
+    body.appendChild(sectionTitle(
+      'Коды ошибок по моделям',
+      'Какие коды ожидались, найдены и пропущены (красная строка — были пропуски).',
+    ));
+    body.appendChild(buildCodeStats(models, catalog));
+
+    body.appendChild(sectionTitle(
+      'Что находили модели',
+      'Частота кодов в ответах моделей — считается и без разметки.',
+    ));
+    body.appendChild(buildDetectedCodes(models, catalog));
+
+    body.appendChild(sectionTitle(
+      'Сетка «кейс × модель»',
+      'Снимок ответа детектора: ожидаемые и найденные коды, точность по кейсу.',
+    ));
+    body.appendChild(buildResultsTable(snapshot));
+  }
+
+  // ── ленивая развёртка ──────────────────────────────────────────────────
+  function toggleLabRow(row) {
+    var detail = row.nextElementSibling;
+    if (!detail || !detail.classList.contains('ai-lab-detail')) return;
+    var willOpen = detail.hidden;
+    var body = detail.querySelector('.ai-lab-detail-body');
+    if (willOpen && body && !body.dataset.rendered && !body.dataset.loading) {
+      var url = row.getAttribute('data-lab-snapshot-url');
+      if (!url) return;
+      body.dataset.loading = '1';
+      body.innerHTML = '<p class="ai-recent-logs-empty">Загрузка результатов…</p>';
+      fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+        .then(readJson)
+        .then(function (payload) {
+          renderSnapshot(body, payload);
+          body.dataset.rendered = '1';
+          delete body.dataset.loading;
+        })
+        .catch(function (err) {
+          body.innerHTML = '';
+          body.appendChild(el(
+            'p', 'ai-recent-logs-empty',
+            'Не удалось загрузить результаты: ' + (err.message || 'ошибка'),
+          ));
+          delete body.dataset.loading;
+        });
+    }
+    detail.hidden = !willOpen;
+    row.classList.toggle('ai-lab-row-open', willOpen);
+  }
+
+  // ── живые счётчики ─────────────────────────────────────────────────────
+  var inflight = false;
+
+  function activeRows() {
+    return Array.prototype.slice.call(
+      document.querySelectorAll('.ai-lab-row[data-lab-run-id]')
+    ).filter(function (row) {
+      return row.getAttribute('data-lab-finished') !== '1';
+    });
+  }
+
+  function refreshCounters() {
+    var rows = activeRows();
+    if (!rows.length || inflight) return;
+    var ids = [];
+    rows.forEach(function (row) {
+      var id = row.getAttribute('data-lab-run-id') || '';
+      if (id && ids.indexOf(id) === -1) ids.push(id);
+    });
+    if (!ids.length) return;
+    inflight = true;
+    fetch(COUNTERS_URL + '?run_ids=' + encodeURIComponent(ids.join(',')), {
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' },
+    })
+      .then(readJson)
+      .then(function (data) {
+        var runs = (data && data.runs) || {};
+        rows.forEach(function (row) {
+          var info = runs[row.getAttribute('data-lab-run-id')];
+          if (!info) return;
+          var exactEl = row.querySelector('.ai-lab-live-exact');
+          var totalEl = row.querySelector('.ai-lab-live-total');
+          // Без разметки exact всегда 0 — не показываем его как «провал».
+          if (exactEl) exactEl.textContent = info.scored ? String(info.exact || 0) : '—';
+          if (totalEl) totalEl.textContent = String(info.cases_total || info.total || 0);
+          var statusEl = row.querySelector('[data-lab-live-status]');
+          if (statusEl) {
+            statusEl.textContent = info.status_display || '';
+            statusEl.classList.remove('ai-recent-logs-ok', 'ai-recent-logs-neutral', 'ai-recent-logs-err');
+            if (info.status_class) statusEl.classList.add(info.status_class);
+          }
+          var timeEl = row.querySelector('.ai-lab-live-time');
+          if (timeEl) {
+            var parts = [];
+            if (info.received_at) parts.push('получен ' + info.received_at);
+            if (info.time_display) parts.push(info.time_display);
+            timeEl.textContent = parts.join(' · ');
+          }
+          if (info.finished) row.setAttribute('data-lab-finished', '1');
+        });
+      })
+      .catch(function () { /* сеть/сессия — следующая попытка через интервал */ })
+      .finally(function () { inflight = false; });
+  }
+
+  setInterval(refreshCounters, COUNTERS_INTERVAL_MS);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', refreshCounters);
+  } else {
+    refreshCounters();
+  }
+
+  // ── делегирование (переживает replaceWith таблицы) ─────────────────────
+  document.addEventListener('click', function (event) {
+    var row = event.target.closest('.ai-lab-row-clickable');
+    if (!row) return;
+    if (event.target.closest('a')) return;
+    if (event.target.closest('button')) return;
+    toggleLabRow(row);
+  });
+
+  window.AiLabRows = { toggle: toggleLabRow, refreshCounters: refreshCounters };
+})();

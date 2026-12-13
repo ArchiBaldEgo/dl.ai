@@ -67,6 +67,9 @@ function sendMessage(event) {
     var payload = {
         type: '3',
         message: taskInput.value,
+        // Узел DL: по нему сервер подмешивает принятое (решённое) решение
+        // как эталон «Правильная программа»; нет решённой — только промпт.
+        nodeId: window.AI_TASK_NODE_ID || '',
         value: value,
         language: language,
         think: aiThinkEnabled(),
@@ -128,6 +131,7 @@ function simulateSend() {
     var payload = {
         type: '3',
         message: input.value,
+        nodeId: window.AI_TASK_NODE_ID || '',
         value: value,
         language: language,
         think: aiThinkEnabled(),

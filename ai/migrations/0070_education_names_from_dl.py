@@ -1,6 +1,6 @@
 """Названия вуза/школы и группы — прямо из DL (EducationInfo 1.4.2).
 
-REST API (dl-rest-api.json, версия 1.4.2) в блоке ``EducationInfo`` отдаёт
+REST API (docs/dl-rest-api.json, версия 1.4.2) в блоке ``EducationInfo`` отдаёт
 человекочитаемые ``schoolName``/``formName``/``groupName`` рядом с ID. До
 этого названий в API не было, и их вели вручную в справочнике
 ``DLEducationName``. Теперь DL-ответ сохраняется в аккаунте — рендер берёт

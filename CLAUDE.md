@@ -83,6 +83,10 @@ Groq and SambaNova are registered only when `AI_ENABLE_GROQ` /
   availability через `trigger_model_health_refresh_async()`); wizard-конфиги страниц.
 - `consumers.py` — Channels WS consumer (`/ai/chat/ws/<client_id>`, `routing.py`); thin
   orchestrator over `services/`; legacy aliases resolved in `ModelCaller`.
+  «В чём ошибка?» (type=3): если задача решена на выбранном языке, принятый код
+  из `TaskSolution` подмешивается как «Правильная программа» (эталон; страница
+  шлёт `nodeId`); нет решения — модель опирается только на промпт
+  (`FindErrorModeBuilder`).
 - `models.py` — capability-метаданные не тут (см. registry).
 - `serializers.py` / `i18n.py` — лёгкие сериализаторы + tri-язычный UI (RU/EN/FR).
 - `middleware.py` — `ExternalAuthMiddleware` (DLSID → session cache `AI_AUTH_CACHE_TTL`,
@@ -110,6 +114,9 @@ Groq and SambaNova are registered only when `AI_ENABLE_GROQ` /
   source of truth; батч-солв, перезапуски пар, карвер кода — gotchas-deep.
   Подписи модели (`Код:`, `**Код**:`, `Функция main():` и т. п.) вычищает
   `code_carver.strip_prose_heading_lines` (оба режима + финальный гейт всех языков).
+  Чекбокс «учитывать решённые задачи» (`use_solution_examples`, batch-solve) —
+  few-shot из `TaskSolution` + память прогона; снят → модель получает только
+  промпт и условие (флаг в `run_params`, переживает перезапуск нерешённых пар).
 - База ошибочных программ «В чём ошибка?» — `FindErrorCaseGroup` →
   `FindErrorCase` → `FindErrorCaseLabel` (`ai/models.py`), импорт из датасета
   `ai/management/commands/import_find_error_cases.py` (идемпотентный, cp1251-aware),
@@ -124,6 +131,12 @@ Groq and SambaNova are registered only when `AI_ENABLE_GROQ` /
   детерминированно, без LLM-judge). Долгие прогоны уходят в Redis-очередь
   `ai/services/job_queue.py` и контейнер `prompt-lab-worker` (`manage.py
   run_prompt_lab_worker`); web только ставит задание и поллит прогресс из БД.
+  В журнале прогон — ОДНА запись `AIRequestLog` (`mode=find_error_batch`,
+  `lab_run_id`), а не запись на пару: строка `_ai_lab_row.html` + ленивая
+  развёртка `_ai_lab_detail.html` (`prompt_lab/journal.js`) со сводкой по
+  моделям и статистикой кодов ошибок (`report.models[].per_code`; missed =
+  не найденные моделью коды), снапшот — `/ai/request_logs/<id>/lab-snapshot/`,
+  живые счётчики — `/ai/request_logs/lab-counters/`.
 - Журнал запросов — `ai/admin/request_logs.py` (`/ai/admin/ai/request_logs/`;
   `request_logs.html` скелет + партиал `request_logs_table.html`, AJAX меняет обёртку
   целиком; JS на делегировании).
@@ -137,8 +150,10 @@ Groq and SambaNova are registered only when `AI_ENABLE_GROQ` /
   `test_console.js`.
 - Root-level: `WebPools/` (общий код обоих пулов: `sites/deepseek.js` :3000, `sites/kimi.js`
   :3001 с отдельным `KIMI_*` env; Kimi login сажается вручную в persistent Chrome profile —
-  `WebKimi/seed.js`, НЕ ТРОГАТЬ), `dl-rest-api.json` (OpenAPI-спека DL API), `DOCX.md`, `test_arm_solve.py`,
-  `mail_bridge.py` / `backup_runner.sh` / `health_check.sh` (email→ops bridge). `bot/` —
+  `WebKimi/seed.js`, НЕ ТРОГАТЬ), `test_arm_solve.py`,
+  `health_check.sh` / `scripts/backup_runner.sh` (ops→Telegram bridge). `docs/` — вся
+  документация: `DOCX.md`, `Документация для разработчика.md`, `dl-rest-api.md`
+  (справка по DL API) + исходная OpenAPI-спека `dl-rest-api.json`. `bot/` —
   LEGACY, не референсится кодом.
 
 ## Critical gotchas (daily)

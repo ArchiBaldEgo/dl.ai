@@ -1013,7 +1013,7 @@ class UsersGroupProvisioningTests(TestCase):
 
 
 class ExternalAccountStudentInfoTests(TestCase):
-    """Email и блок education из get-user-info (dl-rest-api.json) сохраняются
+    """Email и блок education из get-user-info (docs/dl-rest-api.json) сохраняются
     в ExternalDLAccount: при создании и при повторном входе."""
 
     def setUp(self):
@@ -2512,6 +2512,34 @@ class FileComposerTests(TestCase):
         self.assertIn("FILE TEXT", find_error)
         self.assertLess(find_error.index("print(1)"), find_error.index("FILE TEXT"))
 
+    def test_find_error_includes_solved_reference(self):
+        """«В чём ошибка?»: принятый (решённый) код подаётся как эталон."""
+        from ai.services.message_composer import FindErrorModeBuilder
+
+        message = self._build(FindErrorModeBuilder, {
+            "message": "Задача",
+            "code": "print(1)",
+            "language": "Russian",
+            "programming_language_name": "Python",
+            "reference_code": "print(2)",
+        })
+        self.assertIn("правильная реализация", message)
+        self.assertIn("print(2)", message)
+        # Сначала ошибочный код, затем эталон.
+        self.assertLess(message.index("print(1)"), message.index("print(2)"))
+
+    def test_find_error_without_reference_uses_prompt_only(self):
+        """Нет решённой задачи — эталонного блока нет, опираемся на промпт."""
+        from ai.services.message_composer import FindErrorModeBuilder
+
+        message = self._build(FindErrorModeBuilder, {
+            "message": "Задача",
+            "code": "print(1)",
+            "language": "Russian",
+            "programming_language_name": "Python",
+        })
+        self.assertNotIn("правильная реализация", message)
+
     def test_empty_file_is_ignored(self):
         from ai.services.message_composer import ChatModeBuilder
 
@@ -2910,14 +2938,24 @@ class TopPanelIncludeTests(SimpleTestCase):
         return render_to_string("ai/_top_panel.html", context)
 
     def test_active_page_marks_only_its_mode(self):
-        self.assertIn('/ai/chat/" selected', self._render("chat"))
-        self.assertNotIn('/ai/solve-problem/" selected', self._render("chat"))
-        self.assertIn('/ai/solve-problem/" selected', self._render("solve"))
-        self.assertIn('/ai/find-error/" selected', self._render("find_error"))
+        import re
+
+        def selected(panel, link):
+            # Разметка может переносить строку между data-link и selected —
+            # проверяем whitespace-независимо.
+            return re.search(
+                re.escape(f'data-link="{link}"') + r'\s+selected', panel,
+            ) is not None
+
+        chat = self._render("chat")
+        self.assertTrue(selected(chat, "/ai/chat/"))
+        self.assertFalse(selected(chat, "/ai/solve-problem/"))
+        self.assertTrue(selected(self._render("solve"), "/ai/solve-problem/"))
+        self.assertTrue(selected(self._render("find_error"), "/ai/find-error/"))
         panel = self._render("my_models")
-        self.assertNotIn('/ai/chat/" selected', panel)
-        self.assertNotIn('/ai/solve-problem/" selected', panel)
-        self.assertNotIn('/ai/find-error/" selected', panel)
+        self.assertFalse(selected(panel, "/ai/chat/"))
+        self.assertFalse(selected(panel, "/ai/solve-problem/"))
+        self.assertFalse(selected(panel, "/ai/find-error/"))
 
     def test_model_option_carries_vision_flag_for_client_gate(self):
         from ai.model_clients import registry
@@ -4397,6 +4435,95 @@ class BatchSaveSolutionsTests(TestCase):
         )
 
 
+class BatchSolutionExamplesToggleTests(TestCase):
+    """Чекбокс «учитывать решённые задачи» в пакетном решении.
+
+    Отмечен (по умолчанию) — в промпт пары подмешивается пример из кэша
+    TaskSolution; снят — модель получает только промпт и условие.
+    """
+
+    def setUp(self):
+        from ai.models import Task, TaskSolution
+
+        self.user = get_user_model().objects.create_user(
+            username="examples-toggle", password="x",
+        )
+        self.lang = ProgrammingLanguage.objects.create(language_name="Pascal")
+        self.topic = Topic.objects.create(
+            topic_name_ru="Списки", programming_language=self.lang,
+        )
+        self.task = Task.objects.create(
+            node_id=7101, task_id=8101, name="A", statement="Сложите a и b",
+            topic=self.topic, programming_language=self.lang, file_extension=".pas",
+        )
+        # Пример — ДРУГАЯ задача той же темы/языка (текущая исключается).
+        TaskSolution.objects.create(
+            task_node_id=7199,
+            programming_language_id=self.lang.id,
+            topic_id=self.topic.id,
+            topic_name="Списки",
+            code="program example; begin end.",
+            file_extension=".pas",
+            verdict=TaskSolution.VERDICT_PASSED,
+        )
+
+    def _run(self, use_solution_examples):
+        import time as _t
+        from ai import arm_runner
+
+        seen = []
+
+        async def handler(messages, conv_id):
+            seen.append(messages)
+            return ("program a; begin writeln(1); end.", 12)
+
+        def dl_ok(sid, node_id, code, ext, **kw):
+            return {
+                "verdict": "solved", "comment": "Все тесты успешно пройдены",
+                "submit_error": "", "queue_id": 11, "code_sent": code,
+            }
+
+        run_id = "examples-" + uuid.uuid4().hex[:8]
+        now_ts = _t.time()
+        arm_runner._jobs[run_id] = {
+            "run_id": run_id, "run_type": "batch", "status": "running",
+            "error_message": "", "total_models": 1, "total_pairs": 1,
+            "completed_pairs": 0, "completed_models": 0,
+            "current_model_key": "FakeModel", "current_model_title": "FakeModel",
+            "current_task_node_id": "", "current_task_name": "",
+            "results": [], "report": None,
+            "created_at_ts": now_ts, "updated_at_ts": now_ts,
+        }
+        try:
+            with patch("ai.arm_runner._test_solution_on_dl", dl_ok):
+                arm_runner._run_batch_job_worker(
+                    run_id, [self.task.node_id],
+                    [{"key": "FakeModel", "title": "FakeModel", "handler": handler}],
+                    self.user.id, "DLSID-1",
+                    ui_language="Русский", dl_test=True,
+                    solve_file_extension=".pas", solve_prog_lang_name="Pascal",
+                    programming_language_id=self.lang.id,
+                    course_id=1450,
+                    run_params={"use_solution_examples": use_solution_examples},
+                    use_solution_examples=use_solution_examples,
+                )
+        finally:
+            arm_runner._jobs.pop(run_id, None)
+        self.assertTrue(seen, "модель не вызывалась")
+        return seen[0]
+
+    def test_examples_included_by_default(self):
+        message = self._run(True)
+        self.assertIn("Пример ранее принятого решения", message)
+        self.assertIn("program example; begin end.", message)
+
+    def test_prompt_only_when_examples_disabled(self):
+        message = self._run(False)
+        self.assertNotIn("Пример ранее принятого решения", message)
+        self.assertNotIn("Опыт этого прогона", message)
+        self.assertNotIn("program example; begin end.", message)
+
+
 class TaskModelTests(TestCase):
     """Task model basics (DL task reference for batch-solve ARM)."""
 
@@ -4684,7 +4811,11 @@ class OllamaNumPredictTests(SimpleTestCase):
 
     def test_default_32768_and_env_override(self):
         from ai.model_clients import ollama
-        self.assertEqual(ollama._default_num_predict(), 32768)
+        # Дефолт проверяем БЕЗ .env: локальный .env может задавать
+        # OLLAMA_NUM_PREDICT (settings читает его через load_dotenv).
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OLLAMA_NUM_PREDICT", None)
+            self.assertEqual(ollama._default_num_predict(), 32768)
         with patch.dict(os.environ, {"OLLAMA_NUM_PREDICT": "2048"}):
             self.assertEqual(ollama._default_num_predict(), 2048)
         with patch.dict(os.environ, {"OLLAMA_NUM_PREDICT": "16"}):
@@ -7117,8 +7248,12 @@ class UpdateLogAdminTests(UpdateLogAdminViewMixin, TestCase):
 
     def setUp(self):
         self.factory = RequestFactory()
-        # Очищаем данные от миграции 0026, чтобы тесты были изолированы
+        # Очищаем данные от миграции 0026, чтобы тесты были изолированы.
         UpdateLog.objects.all().delete()
+        # canonical_author_map() кэшируется в памяти процесса на 60 с —
+        # без сброса фильтр по автору видел ники из предыдущих тестов/сидов.
+        from ai.models import invalidate_canonical_author_cache
+        invalidate_canonical_author_cache()
         self.superuser = get_user_model().objects.create_superuser(
             username="upd_admin", password="***", email="admin@test.com",
         )
@@ -7235,6 +7370,8 @@ class UpdateLogDateDedupeTests(UpdateLogAdminViewMixin, TestCase):
     def setUp(self):
         self.factory = RequestFactory()
         UpdateLog.objects.all().delete()
+        from ai.models import invalidate_canonical_author_cache
+        invalidate_canonical_author_cache()
         self.superuser = get_user_model().objects.create_superuser(
             username="dedupe_admin", password="***", email="admin@test.com",
         )
@@ -7256,11 +7393,26 @@ class UpdateLogDateDedupeTests(UpdateLogAdminViewMixin, TestCase):
         )
 
     def test_same_day_date_rendered_once(self):
+        import re
+
         response = self._call_view(self._make_request(self.superuser))
         self.assertEqual(response.status_code, 200)
-        # Три записи дня 27.07 — дата в таблице только в первой из них.
-        self.assertContains(response, "27.07.2026", count=1)
-        self.assertContains(response, "22.06.2026", count=1)
+        # Три записи дня 27.07 — дата в ВИДИМОЙ ячейке только в первой.
+        # data-modal-* атрибуты строки тоже несут дату (для модалки) — их
+        # не считаем, иначе тест ловил бы каждую строку.
+        html = response.content.decode()
+        cell_dates = re.findall(
+            r'<td style="padding: 8px; border-bottom: 1px solid #eee;">\s*'
+            r'27\.07\.2026\s*</td>',
+            html,
+        )
+        self.assertEqual(len(cell_dates), 1)
+        cell_dates_22 = re.findall(
+            r'<td style="padding: 8px; border-bottom: 1px solid #eee;">\s*'
+            r'22\.06\.2026\s*</td>',
+            html,
+        )
+        self.assertEqual(len(cell_dates_22), 1)
         # Сами записи при этом все на месте (дата ≠ строка записи).
         self.assertContains(response, "первый за день")
         self.assertContains(response, "второй за день")
@@ -19201,8 +19353,13 @@ class WizardUserPageContextTests(TestCase):
         self.assertIn("async function aiLoadTaskFromUrl", common)
         fe = (base / "find_error.js").read_text(encoding="utf-8")
         self.assertIn("aiLoadTaskFromUrl(document.getElementById('taskText')", fe)
+        # «В чём ошибка?» передаёт nodeId — по нему сервер подмешивает
+        # эталон (принятое решение), если задача решена.
+        self.assertIn("nodeId: window.AI_TASK_NODE_ID", fe)
         ct = (base / "chat_template.js").read_text(encoding="utf-8")
-        self.assertIn("aiLoadTaskFromUrl(document.getElementById('messageText')", ct)
+        # Чат передаёт textarea переменной messageText (не getElementById на
+        # месте) — маркер проверяет сам вызов общего лоадера.
+        self.assertIn("aiLoadTaskFromUrl(messageText", ct)
 
 
 class AIWizardSeenAdminPermissionTests(_AdminViewRequestMixin, TestCase):
@@ -20758,10 +20915,10 @@ class RequestLogFiltersUiTests(TestCase):
     def test_table_columns_order(self):
         """Одна шапка журнала — 11 колонок (admin/ai/_ai_journal_head.html):
         ★, Кто отправлял, Отправлен, Режим, Прогон, Язык, Тема, Промпт,
-        Модель, Пары, Статус. Слитые воедино данные (получен/время,
+        Модель, Кейсы / пары, Статус. Слитые воедино данные (получен/время,
         курс/расширение, счётчики пар, «Детали») не потеряны: получен/время
-        и курс/расширение — sub-строками, пары — «решено/всего」 в «Парах»,
-        детали — по клику на строку."""
+        и курс/расширение — sub-строками, пары — «решено/всего」 в «Кейсах /
+        парах», детали — по клику на строку."""
         from django.template.loader import get_template
         head = get_template("admin/ai/_ai_journal_head.html").template.source
         order = [
@@ -20773,7 +20930,7 @@ class RequestLogFiltersUiTests(TestCase):
             "<th>Тема</th>",
             "<th>Промпт</th>",
             "<th>Модель</th>",
-            "<th title=\"Решено / всего пар\">Пары</th>",
+            "<th title=\"Пакетное решение: решено / всего пар; поиск ошибок: точных / всего кейсов\">Кейсы / пары</th>",
             "<th>Статус</th>",
         ]
         positions = [head.index(item) for item in order]
@@ -21373,7 +21530,7 @@ class TestDataGenerateTests(TestCase):
             "/ai/admin/test_data/emit_request/", HTTP_X_REQUESTED_WITH="XMLHttpRequest",
         )
         request.user = user
-        with patch("ai.admin.test_data.pick_mode", return_value=mode):
+        with patch("ai.admin.test_data.view.pick_mode", return_value=mode):
             return test_data_emit_request_view(request)
 
     def _last_log(self):
@@ -21780,7 +21937,10 @@ class SettingsPagesAlignmentTests(TestCase):
         # состав пар).
         self.assertIn('title="Отправлен; sub-строкой — получен · длительность"', src)
         self.assertIn('title="Название прогона; sub-строкой — курс · расширение"', src)
-        self.assertIn('title="Решено / всего пар">Пары</th>', src)
+        self.assertIn(
+            'title="Пакетное решение: решено / всего пар; поиск ошибок: точных / всего кейсов">Кейсы / пары</th>',
+            src,
+        )
         self.assertIn("★", src)
         # ★ — закрепление пакета; в обычной строке ячейка пустая.
         log_row = self._read("ai", "templates", "admin", "ai", "_ai_log_row.html")
@@ -24813,7 +24973,7 @@ class EducationBackfillTests(TestCase):
 # ===================================================================
 
 class CanUseAiGateTests(TestCase):
-    """Флаг DL ``canUseAi`` (dl-rest-api.json, UserInfo.canUseAi).
+    """Флаг DL ``canUseAi`` (docs/dl-rest-api.json, UserInfo.canUseAi).
 
     Правило: флага нет — разрешено («неизвестно» ≠ «запрещено»); явный
     ``False`` — запрещено. Серверный гейт — 403 на страницах чата и закрытие
@@ -25035,10 +25195,14 @@ class CanUseAiClientTests(SimpleTestCase):
 
     def test_close_handlers_show_disabled_message(self):
         sources = self._js()
-        for name, src in sources.items():
-            self.assertIn("isAiDisabledClose(event)", src, name)
-            # Событие передаётся, чтобы фронт дописал код причины из reason.
-            self.assertIn("showAiDisabledMessage(event)", src, name)
+        # Обработчик 4404 ЖИВЁТ В ОДНОМ месте — общий initWebSocket в
+        # ai-common.js (DRY); страницы лишь зовут initWebSocket().
+        common = sources["ai-common.js"]
+        self.assertIn("isAiDisabledClose(event)", common)
+        # Событие передаётся, чтобы фронт дописал код причины из reason.
+        self.assertIn("showAiDisabledMessage(event)", common)
+        for name in ("find_error.js", "decide_task.js"):
+            self.assertIn("initWebSocket(", sources[name], name)
 
     def test_disabled_close_code_matches_server(self):
         from ai.consumers import AI_DISABLED_CLOSE_CODE
@@ -25615,7 +25779,7 @@ class TokensAjaxPartialTests(_AdminViewRequestMixin, TestCase):
 class CanUseAiHttpGateTests(TestCase):
     """Гейт DL «canUseAi» на HTTP-эндпоинтах отправки/опроса решения.
 
-    Флаг запрета AI в курсе (dl-rest-api.json, UserInfo.canUseAi) должен
+    Флаг запрета AI в курсе (docs/dl-rest-api.json, UserInfo.canUseAi) должен
     закрывать не только страницу чата и WS, но и отправку решения на
     проверку: код сгенерировать нельзя, проверять нечего.
     """
@@ -28743,14 +28907,20 @@ class PromptLabRunnerTests(TransactionTestCase):
         self.assertEqual(report["models"][0]["cases"], 2)
         # JSONField отдаёт ключи словаря строками после чтения из БД.
         self.assertEqual(report["models"][0]["per_code"]["21"]["missed"], 1)
-        # Один вызов модели на каждую пару «модель × кейс».
-        self.assertEqual(AIRequestLog.objects.count(), 2)
+        # Частота найденных кодов не зависит от разметки.
+        self.assertEqual(report["models"][0]["detected_codes"], {"3": 2})
+        # Журнал: ОДНА запись на прогон (как у пакетного решения), а не на
+        # пару — пер-ячеечные данные живут в PromptLabResult.
+        self.assertEqual(AIRequestLog.objects.count(), 1)
         log = AIRequestLog.objects.first()
-        self.assertEqual(log.mode, AIRequestLog.MODE_PROMPT_DEBUG)
+        self.assertEqual(log.mode, AIRequestLog.MODE_FIND_ERROR_BATCH)
         self.assertEqual(log.source, AIRequestLog.SOURCE_ARM)
+        self.assertEqual(log.lab_run_id, run.run_id)
         self.assertEqual(log.batch_run_id, "")
-        self.assertEqual(log.tokens, 5)
-        self.assertEqual(log.tokens_prompt, 10)
+        self.assertEqual(log.status, AIRequestLog.STATUS_SUCCESS)
+        self.assertEqual(log.tokens, 10)
+        self.assertEqual(log.tokens_prompt, 20)
+        self.assertEqual(log.model_names, ["Test"])
 
     def test_validation_errors(self):
         from ai.prompt_lab_runner import PromptLabError, start_prompt_lab_run
@@ -28787,6 +28957,122 @@ class PromptLabRunnerTests(TransactionTestCase):
         run.refresh_from_db()
         self.assertEqual(run.status, PromptLabRun.STATUS_CANCELLED)
         self.assertFalse(cancel_prompt_lab_run(run.run_id))
+
+
+class PromptLabJournalTests(TestCase):
+    """Прогон «Пакетного поиска ошибок» в журнале запросов: одна строка,
+    счётчики из PromptLabResult, снапшот со статистикой кодов."""
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.user = get_user_model().objects.create_user(
+            username="labjournal", password="x", is_staff=True, is_superuser=True,
+        )
+        self.run = PromptLabRun.objects.create(
+            run_id=uuid.uuid4().hex,
+            user=self.user,
+            status=PromptLabRun.STATUS_COMPLETED,
+            prompt_name="Поиск",
+            model_titles=["Модель A"],
+            case_count=2,
+            finished_at=timezone.now(),
+            report={"models": [], "overall": {}, "results": 2, "errors": 0},
+        )
+        PromptLabResult.objects.create(
+            run=self.run, case=None, case_ref="ds/1", case_name="1",
+            group_name="Группа", model_key="M1", model_title="Модель A",
+            status=PromptLabResult.STATUS_OK, exact_match=True,
+        )
+        PromptLabResult.objects.create(
+            run=self.run, case=None, case_ref="ds/2", case_name="2",
+            group_name="Группа", model_key="M1", model_title="Модель A",
+            status=PromptLabResult.STATUS_ERROR, exact_match=False,
+        )
+        self.log = AIRequestLog.objects.create(
+            user=self.user,
+            username=self.user.username,
+            source=AIRequestLog.SOURCE_ARM,
+            mode=AIRequestLog.MODE_FIND_ERROR_BATCH,
+            lab_run_id=self.run.run_id,
+            sent_at=timezone.now() - timedelta(seconds=5),
+            received_at=timezone.now(),
+            status=AIRequestLog.STATUS_SUCCESS,
+            model_names=["Модель A"],
+            message=f"Prompt lab run {self.run.run_id}",
+            prompt_name="Поиск",
+        )
+
+    def _request(self, path="/ai/admin/ai/request_logs/", data=None):
+        request = self.factory.get(path, data or {})
+        request.user = self.user
+        return request
+
+    def test_is_lab_run_log(self):
+        from ai.admin.request_logs import _is_lab_run_log
+
+        self.assertTrue(_is_lab_run_log(self.log))
+        self.log.lab_run_id = ""
+        self.assertFalse(_is_lab_run_log(self.log))
+
+    def test_journal_row_uses_run_counters(self):
+        from ai.admin.request_logs import build_journal_rows
+
+        entries = build_journal_rows(self._request(), [self.log])
+        self.assertEqual(len(entries), 1)
+        self.assertTrue(entries[0]["is_lab"])
+        row = entries[0]["row"]
+        self.assertEqual(row["lab_run_id"], self.run.run_id)
+        self.assertEqual(row["cases_total"], 2)
+        self.assertEqual(row["cases_exact"], 1)
+        self.assertEqual(row["cases_errors"], 1)
+        self.assertEqual(row["model_display"], "Модель A")
+        self.assertIn("/lab-snapshot/", row["snapshot_url"])
+
+    def test_journal_table_renders_lab_row(self):
+        """Партиал журнала реально рендерит строку и развёртку лаборатории."""
+        from django.core.paginator import Paginator
+        from django.template.loader import render_to_string
+
+        from ai.admin.request_logs import build_journal_rows
+        from ai.constants import MOSCOW_TZ
+
+        entries = build_journal_rows(self._request(), [self.log])
+        html = render_to_string("admin/ai/request_logs_table.html", {
+            "rows": entries,
+            "filters_query": "",
+            "moscow_tz": MOSCOW_TZ,
+            "page_obj": Paginator([1], 1).get_page(1),
+        })
+        self.assertIn("ai-lab-row", html)
+        self.assertIn("ai-lab-detail", html)
+        self.assertIn("lab-snapshot", html)
+        self.assertIn("Кейсы / пары", html)
+
+    def test_snapshot_returns_report_and_catalog(self):
+        from ai.admin.request_logs import admin_lab_snapshot_view
+
+        response = admin_lab_snapshot_view(self._request(), self.log.pk)
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["snapshot"]["run_id"], self.run.run_id)
+        # Каталог кодов — из services/find_error_catalog (единственный источник).
+        self.assertEqual(data["error_catalog"]["3"], "переменная не инициализирована перед использованием")
+
+    def test_live_counters(self):
+        from ai.admin.request_logs import admin_lab_counters_view
+
+        response = admin_lab_counters_view(self._request(
+            "/ai/admin/ai/request_logs/lab-counters/",
+            {"run_ids": self.run.run_id},
+        ))
+        data = json.loads(response.content)
+        info = data["runs"][self.run.run_id]
+        self.assertEqual(info["exact"], 1)
+        self.assertEqual(info["errors"], 1)
+        self.assertEqual(info["cases_total"], 2)
+        self.assertEqual(info["status_display"], "Выполнен")
+        self.assertTrue(info["finished"])
 
 
 class PromptLabAdminTests(_AdminViewRequestMixin, TestCase):

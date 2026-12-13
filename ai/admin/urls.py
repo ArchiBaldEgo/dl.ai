@@ -59,6 +59,8 @@ from .guest_mode import admin_view_as_groups_view, admin_view_as_select_view
 from .request_logs import (
     admin_batch_snapshot_view,
     admin_daily_report_view,
+    admin_lab_counters_view,
+    admin_lab_snapshot_view,
     admin_request_log_detail_view,
     admin_request_log_task_text_view,
     admin_request_log_xlsx_view,
@@ -206,7 +208,10 @@ def get_ai_admin_urls():
         path("ai/request_logs/daily-report/", ai_admin_site.admin_view(admin_daily_report_view), name="ai_request_log_daily_report"),
         # Живые счётчики пакетных строк (AJAX: цифры «Пары»/статус/время).
         path("ai/request_logs/counters/", ai_admin_site.admin_view(admin_request_logs_counters_view), name="ai_request_logs_counters"),
+        # Счётчики и снапшот строк «Пакетного поиска ошибок» (ленивая развёртка).
+        path("ai/request_logs/lab-counters/", ai_admin_site.admin_view(admin_lab_counters_view), name="ai_request_log_lab_counters"),
         path("ai/request_logs/<int:log_id>/batch-snapshot/", ai_admin_site.admin_view(admin_batch_snapshot_view), name="ai_request_log_batch_snapshot"),
+        path("ai/request_logs/<int:log_id>/lab-snapshot/", ai_admin_site.admin_view(admin_lab_snapshot_view), name="ai_request_log_lab_snapshot"),
         path("ai/request_logs/<int:log_id>/", ai_admin_site.admin_view(admin_request_log_detail_view), name="ai_request_log_detail"),
         path("ai/request_logs/<int:log_id>/resend/", ai_admin_site.admin_view(resend_request_view), name="ai_request_log_resend"),
         path("ai/request_logs/<int:log_id>/pin/", ai_admin_site.admin_view(admin_pinned_run_toggle_view), name="ai_request_log_pin"),

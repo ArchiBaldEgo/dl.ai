@@ -2137,7 +2137,7 @@ def _test_solution_on_dl(session_id, node_id, code, file_extension, max_polls=30
         is_finished = poll_resp.get("isFinished")
         comment = poll_resp.get("comment", "") or ""
         # Машина (Дельта), на которой идёт/шла проверка: deltaId/deltaName
-        # (dl-rest-api.json, GetResultResponse). 0/"" — машина ещё не назначена.
+        # (docs/dl-rest-api.json, GetResultResponse). 0/"" — машина ещё не назначена.
         try:
             result["delta_id"] = int(poll_resp.get("deltaId") or 0)
         except (TypeError, ValueError):
@@ -2208,6 +2208,7 @@ def _prepare_batch_run(
     prompt_name, topic_id, topic_name, run_params, rerun, rerun_pairs,
     start_time, run_name="", save_solutions=False, delta="", file_name="",
     run_type=AIModelTestRun.RUN_TYPE_BATCH, prompt_attempts=0,
+    use_solution_examples=True,
 ):
     """Однопоточная подготовка batch-прогона (фаза воркера до model-потоков).
 
@@ -2470,7 +2471,9 @@ def _prepare_batch_run(
     # (не N запросов к TaskSolution). Код берётся из ранее принятого решения
     # ТОГО ЖЕ языка и темы; текущая задача исключается. «Отладка промтов»
     # примеров не получает — её промпт изменяется и проверяется отдельно.
-    if batch_snapshot:
+    # Чекбокс оператора «учитывать решённые задачи» может отключить примеры
+    # полностью — тогда модели получают только промпт и условие.
+    if batch_snapshot and use_solution_examples:
         from .services.solution_cache import find_topic_example
 
         fewshot_cache: dict = {}
@@ -2557,6 +2560,9 @@ def _prepare_batch_run(
         "ui_language": ui_language,
         "dl_test": dl_test,
         "save_solutions": bool(save_solutions),
+        # Учитывать ли решённые задачи/опыт прогона в промпте пары: False —
+        # каждая модель получает только промпт и условие задачи.
+        "use_solution_examples": bool(use_solution_examples),
         "delta": delta or "",
         "file_name": file_name or "",
         "programming_language_id": programming_language_id,
@@ -2607,6 +2613,7 @@ def _run_batch_job_worker(
     rerun_pairs=None,
     run_type=AIModelTestRun.RUN_TYPE_BATCH,
     prompt_attempts=0,
+    use_solution_examples=True,
 ):
     """Daemon worker for a batch-solve run.
 
@@ -2655,6 +2662,7 @@ def _run_batch_job_worker(
             start_time=start_time, run_name=run_name,
             save_solutions=save_solutions, delta=delta, file_name=file_name,
             run_type=run_type, prompt_attempts=prompt_attempts,
+            use_solution_examples=use_solution_examples,
         )
         if ctx is None:
             return
@@ -4421,7 +4429,12 @@ def _run_batch_model_loop(ctx, model, model_index, dl_lock):
     run_id = ctx["run_id"]
     processor = _PAIR_PROCESSORS.get(ctx.get("run_type"), _process_batch_pair)
     # Память прогона — только batch (у «Отладки промтов» свой сценарий).
-    memory_enabled = ctx.get("run_type") == AIModelTestRun.RUN_TYPE_BATCH
+    # Чекбокс «учитывать решённые задачи» снят → контекст не подмешиваем
+    # вовсе: модели получают только промпт и условие задачи.
+    memory_enabled = (
+        ctx.get("run_type") == AIModelTestRun.RUN_TYPE_BATCH
+        and ctx.get("use_solution_examples", True)
+    )
     ui_language = ctx.get("ui_language") or "Русский"
     memory_entries: list = []
     try:
@@ -4920,7 +4933,7 @@ def _make_batch_job(
     }
 
 
-def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_language="Русский", dl_test=True, prompt_id=None, course_id=None, solve_file_extension="", solve_prog_lang_name="", programming_language_id=None, programming_language_name="", prompt_name="", topic_id=None, topic_name="", record_stats=False, run_name="", save_solutions=False, delta="", file_name="", run_type=AIModelTestRun.RUN_TYPE_BATCH, prompt_attempts=0, executor="auto"):
+def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_language="Русский", dl_test=True, prompt_id=None, course_id=None, solve_file_extension="", solve_prog_lang_name="", programming_language_id=None, programming_language_name="", prompt_name="", topic_id=None, topic_name="", record_stats=False, run_name="", save_solutions=False, delta="", file_name="", run_type=AIModelTestRun.RUN_TYPE_BATCH, prompt_attempts=0, executor="auto", use_solution_examples=True):
     """Запускает batch-solve ARM: задачи из DL дерева × модели в фоновом потоке.
 
     ``run_type`` — ``batch`` (пакетное решение) или ``prompt_debug`` (отладка
@@ -4978,6 +4991,7 @@ def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_langu
         "topic_id": topic_id,
         "record_stats": bool(record_stats),
         "save_solutions": bool(save_solutions),
+        "use_solution_examples": bool(use_solution_examples),
         "run_name": (run_name or "").strip(),
         "delta": (delta or "").strip(),
         "file_name": (file_name or "").strip(),
@@ -5008,6 +5022,7 @@ def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_langu
         "record_stats": bool(record_stats),
         "run_name": (run_name or "").strip(),
         "save_solutions": bool(save_solutions),
+        "use_solution_examples": bool(use_solution_examples),
         "delta": (delta or "").strip(),
         "file_name": (file_name or "").strip(),
         "run_type": run_type,
@@ -5249,6 +5264,9 @@ def start_batch_rerun_pairs(run_id, user_id, session_id):
             "record_stats": bool(form_params.get("record_stats")),
             "run_name": rerun_run_name,
             "save_solutions": bool(form_params.get("save_solutions")),
+            # Перезапуск нерешённых пар сохраняет выбор оператора: брать ли
+            # примеры решённых задач/опыт прогона в промпт.
+            "use_solution_examples": bool(form_params.get("use_solution_examples", True)),
             # Машина проверки и имя файла — из снимка запуска: перезапуск
             # нерешённых пар идёт на той же Дельте, что и исходный прогон.
             "delta": form_params.get("delta") or "",

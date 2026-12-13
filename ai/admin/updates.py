@@ -60,7 +60,12 @@ def admin_updates_view(request):
     if selected_author:
         canon_all = canonical_author_map()
         canonical = canon_all.get(selected_author.lower(), selected_author)
-        author_variants = [n for n in canon_all if canon_all[n] == canonical] or [canonical]
+        # Варианты — СЫРЫЕ написания из БД, а не ключи карты (ключи
+        # lower-case: фильтр author__in=["archi"] не находил "Archi").
+        author_variants = [
+            nick for nick in visible.values_list("author", flat=True).distinct()
+            if canon_all.get((nick or "").lower(), nick) == canonical
+        ] or [canonical]
         queryset = queryset.filter(author__in=author_variants)
 
     # Distinct authors for filter dropdown: pairs (raw nick, display label)

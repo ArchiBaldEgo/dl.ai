@@ -396,6 +396,7 @@ def start_prompt_lab_run(
         ),
         heartbeat_at=timezone.now(),
     )
+    _start_run_log(run)
     payload = {
         "run_pk": run.pk,
         "run_id": run.run_id,
@@ -587,37 +588,62 @@ def _call_model(handler, message, client_id):
     return None, last_exc or RuntimeError("Модель вернула ошибку.")
 
 
-def _log_request(run, case, model, *, started_at, finished_at, duration, raw, tokens,
-                 prompt_tokens, status, error_message="", client_id=""):
+def _start_run_log(run):
+    """Одна запись журнала на прогон — как у «Пакетного решения» (ARM).
+
+    Пер-ячеечные тексты/токены живут в ``PromptLabResult``; журналу нужна
+    шапка прогона для нативного интерфейса и статистики. ``lab_run_id``
+    связывает строку журнала с PromptLabRun (режим — Пакетный поиск ошибок).
+    """
     identity = get_user_identity_for_log(run.user, None)
-    group = case.group
     AIRequestLog.objects.create(
         user=identity["user"],
         username=identity["username"],
         external_user_id=identity["external_user_id"],
         user_full_name=identity["user_full_name"],
-        client_id=client_id,
+        client_id=f"lab-{run.run_id}",
         source=AIRequestLog.SOURCE_ARM,
-        mode=AIRequestLog.MODE_PROMPT_DEBUG,
-        sent_at=started_at,
-        received_at=finished_at,
-        duration_seconds=duration,
-        model_names=[model["title"]],
-        message=f"Prompt lab run {run.run_id}: {case.source_ref}",
-        response_text=raw or "",
-        tokens=tokens,
-        tokens_prompt=prompt_tokens,
-        batch_run_id="",
-        status=status,
-        error_message=error_message,
-        programming_language_id=group.programming_language_id,
-        programming_language_name=(
-            group.programming_language.language_name if group.programming_language_id else ""
-        ),
-        topic_name=group.topic_name or "",
+        mode=AIRequestLog.MODE_FIND_ERROR_BATCH,
+        sent_at=run.started_at or timezone.now(),
+        model_names=list(run.model_titles or []),
+        message=f"Prompt lab run {run.run_id}",
+        lab_run_id=run.run_id,
+        status=AIRequestLog.STATUS_ERROR,  # до завершения прогона — «в работе»
         prompt_id=run.prompt_id_snapshot,
         prompt_name=run.prompt_name or "",
     )
+
+
+def _finish_run_log(run, status, error_message=""):
+    """Синхронизировать запись журнала с финальным состоянием прогона.
+
+    Best-effort: сбой журнала не должен ронять финализацию самого прогона.
+    """
+    try:
+        from django.db.models import Sum
+
+        totals = run.results.aggregate(
+            tokens=Sum("tokens"), tokens_prompt=Sum("tokens_prompt"),
+        )
+        finished_at = run.finished_at or timezone.now()
+        AIRequestLog.objects.filter(lab_run_id=run.run_id).update(
+            received_at=finished_at,
+            duration_seconds=(
+                (finished_at - run.started_at).total_seconds()
+                if run.started_at else None
+            ),
+            tokens=totals.get("tokens") or 0,
+            tokens_prompt=totals.get("tokens_prompt") or 0,
+            model_names=list(run.model_titles or []),
+            status=(
+                AIRequestLog.STATUS_SUCCESS
+                if status == PromptLabRun.STATUS_COMPLETED
+                else AIRequestLog.STATUS_ERROR
+            ),
+            error_message=error_message[:2000],
+        )
+    except Exception:  # noqa: BLE001 — журнал не должен ломать прогон
+        logger.exception("Prompt lab: failed to finalize AIRequestLog")
 
 
 def _run_cell(*, run, run_id, case, model, models, fixer_mode, fixer_model,
@@ -635,7 +661,6 @@ def _run_cell(*, run, run_id, case, model, models, fixer_mode, fixer_model,
     }
     message = ""
     cleaned = ""
-    started_at = timezone.now()
     started_monotonic = time.monotonic()
     try:
         message, reference_used = _compose_case_message(
@@ -648,19 +673,12 @@ def _run_cell(*, run, run_id, case, model, models, fixer_mode, fixer_model,
         })
         response, exc = _call_model(model["handler"], message, client_id)
         duration = round(time.monotonic() - started_monotonic, 2)
-        finished_at = timezone.now()
         if exc is not None:
             error_message = str(exc)[:2000]
             _save_result(
                 run, case, model, status=PromptLabResult.STATUS_ERROR,
                 message=message, error_message=error_message,
                 duration=duration, **result_fields,
-            )
-            _log_request(
-                run, case, model, started_at=started_at, finished_at=finished_at,
-                duration=duration, raw="", tokens=0, prompt_tokens=0,
-                status=AIRequestLog.STATUS_ERROR, error_message=error_message,
-                client_id=client_id,
             )
             return
 
@@ -712,12 +730,6 @@ def _run_cell(*, run, run_id, case, model, models, fixer_mode, fixer_model,
             message=message, raw_response=cleaned,
             duration=duration, tokens=tokens, prompt_tokens=prompt_tokens,
             **result_fields,
-        )
-        _log_request(
-            run, case, model, started_at=started_at, finished_at=finished_at,
-            duration=duration, raw=cleaned, tokens=tokens,
-            prompt_tokens=prompt_tokens, status=AIRequestLog.STATUS_SUCCESS,
-            client_id=client_id,
         )
     finally:
         try:
@@ -1136,11 +1148,16 @@ def _build_report(run: PromptLabRun) -> dict:
             "tokens": 0,
             "tokens_prompt": 0,
             "results": [],
+            # Частота кодов в ответах модели — считается и БЕЗ разметки
+            # (DL-импорт): «какие ошибки модель называет».
+            "detected": {},
         })
         bucket["results"].append(result)
         if result.status != PromptLabResult.STATUS_OK:
             bucket["errors"] += 1
             continue
+        for code in result.parsed_codes or ():
+            bucket["detected"][code] = bucket["detected"].get(code, 0) + 1
         row = _detection_row(result)
         if row is None:
             bucket["unscored"] += 1
@@ -1170,6 +1187,12 @@ def _build_report(run: PromptLabRun) -> dict:
             ),
             "tokens": bucket["tokens"],
             "tokens_prompt": bucket["tokens_prompt"],
+            # {код: сколько ответов модели его назвали} — не зависит от
+            # разметки, поэтому полезно и на DL-импорте без меток.
+            "detected_codes": {
+                str(code): count
+                for code, count in sorted(bucket["detected"].items())
+            },
             "repair": _repair_metrics(bucket["results"]),
         })
         models_report.append(metrics)
@@ -1209,6 +1232,8 @@ def _finalize_run(run_pk, run_id, status, error_message=""):
             report=report,
             error_message=error_message,
         )
+        run.refresh_from_db()
+        _finish_run_log(run, status, error_message)
         _update_job(run_id, status=status, error_message=error_message)
         with _LAB_LOCK:
             _LAB_JOBS.pop(run_id, None)
@@ -1266,8 +1291,13 @@ def resume_prompt_lab_run(run_id) -> bool:
     return bool(updated) or job is not None
 
 
-def get_prompt_lab_snapshot(run_id, light=True):
-    """Снапшот прогона для поллинга; ``None`` — прогон не найден."""
+def get_prompt_lab_snapshot(run_id, light=True, compute_report=False):
+    """Снапшот прогона для поллинга; ``None`` — прогон не найден.
+
+    ``compute_report`` — посчитать отчёт по ТЕКУЩИМ результатам идущего
+    прогона (для развёртки журнала по клику; страница лаборатории поллит
+    каждые 2 с и остаётся на дешёвом ``run.report``).
+    """
     run = PromptLabRun.objects.filter(run_id=run_id).first()
     if run is None:
         return None
@@ -1293,6 +1323,7 @@ def get_prompt_lab_snapshot(run_id, light=True):
                     report=report,
                 )
                 run.refresh_from_db()
+                _finish_run_log(run, PromptLabRun.STATUS_FAILED, run.error_message)
             finally:
                 close_old_connections()
         if is_worker and not live_job:
@@ -1306,6 +1337,14 @@ def get_prompt_lab_snapshot(run_id, light=True):
             }
     else:
         live_job = {}
+
+    report = run.report or {}
+    if compute_report and run.status in (
+        PromptLabRun.STATUS_RUNNING, PromptLabRun.STATUS_PAUSED,
+    ):
+        # Промежуточные цифры честно помечаем (как batch-снапшот ARM).
+        report = _build_report(run)
+        report["interim"] = True
 
     results = run.results.select_related("case").order_by("case_ref", "model_key")
     items = []
@@ -1384,7 +1423,7 @@ def get_prompt_lab_snapshot(run_id, light=True):
         "started_at": run.started_at.isoformat() if run.started_at else "",
         "finished_at": run.finished_at.isoformat() if run.finished_at else "",
         "error_message": run.error_message,
-        "report": run.report or {},
+        "report": report,
         "progress": live_job,
         "results": items,
     }

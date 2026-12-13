@@ -12,7 +12,7 @@
 # Запуск (рекомендуется): systemd user-юнит dlai-backup.service:
 #   systemctl --user enable --now dlai-backup.service   (логи: journalctl --user -u dlai-backup)
 # Разовый бэкап без ожидания понедельника:
-#   /home/archi/dlai/backup_runner.sh --now   (разово поднять ротацию: MAX_BACKUPS=99 ... --now)
+#   /home/archi/dlai/scripts/backup_runner.sh --now   (разово поднять ротацию: MAX_BACKUPS=99 ... --now)
 #
 # Секреты Telegram — в /home/archi/dlai/backup.env (chmod 600), в скрипте их нет.
 #
@@ -25,7 +25,7 @@ DB_CONTAINER="dl_ai_db"
 DB_NAME="dl_ai"
 DB_USER="vlad"
 # Сколько бэкапов держать в ротации; можно переопределить разово окружением:
-#   MAX_BACKUPS=99 /home/archi/dlai/backup_runner.sh --now
+#   MAX_BACKUPS=99 /home/archi/dlai/scripts/backup_runner.sh --now
 MAX_BACKUPS="${MAX_BACKUPS:-3}"
 
 # Telegram: секретов в скрипте больше нет. Юнит берёт их из /home/archi/dlai/backup.env

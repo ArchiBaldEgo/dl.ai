@@ -730,7 +730,7 @@ def admin_task_assign_view(request, task_id):
         )
         
     from ai.admin.emails.funcs import send_task_assign_notification
-    send_task_assign_notification(assignee, request.user)
+    send_task_assign_notification(task, assignee, request.user)
         
     return JsonResponse({
         "ok": True,

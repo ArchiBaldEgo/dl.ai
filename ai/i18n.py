@@ -241,7 +241,7 @@ _CLIENT_STRINGS = {
             "Collez ici votre code de la solution, pour un bon formatage, "
             "encadrez le code dans ``` (touche 'Ё' du clavier)"
         ),
-        "model": "Modèles",
+        "models": "Modèles",
         "adminPanel": "Panneau Admin",
         "myModels": "Mes modèles IA",
         "chat": "Chat avec DLAI",
