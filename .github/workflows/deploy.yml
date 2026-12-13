@@ -1,8 +1,10 @@
 name: Deploy
 
 on:
-  push:
-    branches: [main]
+  # В закрытой сети (наш случай) деплой делает systemd-таймер на сервере:
+  # GitHub-hosted runner не может достучаться до приватного 10.x.
+  # Workflow оставлен для сервера с публичным SSH/jump host — запускать
+  # вручную и только после настройки DEPLOY_* секретов.
   workflow_dispatch:
 
 permissions:

@@ -1,0 +1,11 @@
+[Unit]
+Description=dl.ai auto-deploy: check origin/main every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=15s
+Unit=dlai-deploy.service
+
+[Install]
+WantedBy=timers.target

@@ -23,10 +23,13 @@
    `UpdateLog.details`, и на странице «Обновления» при клике по записи
    появляется блок **«Описание PR»**. Иначе бот обновляет один комментарий
    в PR с причиной.
-4. **Deploy** (`.github/workflows/deploy.yml`) — на push в `main`. Заходит по
-   SSH на сервер, где ключ ограничен forced command, и запускает
-   `scripts/deploy.sh`: ff-only pull, пересборка, migrate, collectstatic,
-   `/health`, откат при провале.
+4. **Деплой на сервер**. В закрытой сети (наш случай) GitHub-hosted runner
+   не может достучаться до приватного `10.x`, поэтому деплой делает
+   **systemd-таймер на сервере** (`scripts/systemd/dlai-deploy.timer`):
+   раз в минуту проверяет `origin/main` и запускает `scripts/deploy.sh`
+   (ff-only pull, migrate, collectstatic, `/health`, откат). Если у сервера
+   есть публичный SSH/jump host, можно вместо таймера запускать workflow
+   `Deploy` вручную.
 
 ## Настройка (один раз)
 
@@ -68,9 +71,32 @@
 docker compose --env-file .env exec -T web python manage.py sync_update_log --backfill-details
 ```
 
-### 3. SSH-ключ деплоя
+### 3. Деплой на сервер
 
-На любой машине:
+**Вариант A (наш случай): systemd-таймер на сервере.** Никакого входящего
+SSH не нужно — сервер сам проверяет GitHub. Установка (от `archi`):
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp scripts/systemd/dlai-deploy.service scripts/systemd/dlai-deploy.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now dlai-deploy.timer
+systemctl --user list-timers dlai-deploy.timer
+```
+
+Проверка вручную (ничего не задеплоит, если `main` не изменился):
+
+```bash
+systemctl --user start dlai-deploy.service
+tail -n 5 backups/deploy.log
+```
+
+Таймеру нужен lingering (`loginctl enable-linger archi`), иначе он работает
+только пока пользователь залогинен; на этом сервере lingering уже включён
+для бэкапа.
+
+**Вариант B: SSH из GitHub Actions** — только если у сервера есть публичный
+SSH, проброс порта или jump host. На любой машине:
 
 ```bash
 ssh-keygen -t ed25519 -f dlai_deploy -N '' -C github-actions-deploy
@@ -129,7 +155,7 @@ docker compose --env-file .env exec -T web python manage.py link_author_aliases
 
 ## Первый запуск
 
-1. Настройте секреты и SSH (пункты 1–4 выше).
+1. Настройте секреты и деплой (пункты 1–4 выше).
 2. Выкатите код автоматизации на сервер **вручную**:
    `git pull && docker compose --env-file .env up -d --build && docker compose exec -T web python manage.py migrate`.
    Если push в `main` уже запустил workflow `Deploy`, а `scripts/deploy.sh` на

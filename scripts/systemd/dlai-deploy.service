@@ -1,0 +1,12 @@
+[Unit]
+Description=dl.ai auto-deploy: check origin/main and run scripts/deploy.sh
+Documentation=file:///home/archi/dlai/scripts/deploy_if_changed.sh
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/archi/dlai
+ExecStart=/bin/bash /home/archi/dlai/scripts/deploy_if_changed.sh
+# Прокси для git fetch на GitHub (как у dlai-backup.service).
+EnvironmentFile=/etc/environment
+TimeoutStartSec=1800
+Nice=10
