@@ -7378,6 +7378,41 @@ class UpdateLogAdminTests(UpdateLogAdminViewMixin, TestCase):
         # И автора скрытой записи нет в дропдауне.
         self.assertNotContains(response, 'value="whmi2"')
 
+    def test_superuser_sees_hide_button(self):
+        """Кнопка «Скрыть» на «Обновлениях» — только суперюзеру."""
+        response = self._call_view(self._make_request(self.superuser))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Скрыть")
+        self.assertContains(response, "csrfmiddlewaretoken")
+
+    def test_hide_view_hides_entry_and_forbids_non_superuser(self):
+        """Hide-эндпоинт: суперюзер скрывает запись, обычный — 403."""
+        request = RequestFactory().post(
+            f"/ai/admin/updates/{self.u1.id}/hide/",
+        )
+        request.user = self.superuser
+        request.session = {}
+        response = self._call_unwrapped(
+            "admin_update_hide_view", request, self.u1.id,
+        )
+        self.assertEqual(response.status_code, 302)
+        self.u1.refresh_from_db()
+        self.assertTrue(self.u1.hidden)
+
+        # Возвращаем запись в видимые и проверяем запрет.
+        UpdateLog.objects.filter(pk=self.u1.pk).update(hidden=False)
+        request = RequestFactory().post(
+            f"/ai/admin/updates/{self.u1.id}/hide/",
+        )
+        request.user = self.normal_user
+        request.session = {}
+        response = self._call_unwrapped(
+            "admin_update_hide_view", request, self.u1.id,
+        )
+        self.assertEqual(response.status_code, 403)
+        self.u1.refresh_from_db()
+        self.assertFalse(self.u1.hidden)
+
 
 class UpdateLogDateDedupeTests(UpdateLogAdminViewMixin, TestCase):
     """Дедупликация дат на «Обновлениях» (ТЗ 2026-10-19): несколько коммитов
@@ -7449,42 +7484,6 @@ class UpdateLogDateDedupeTests(UpdateLogAdminViewMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-modal-text="details"')
         self.assertContains(response, "Описание PR")
-
-    def test_superuser_sees_hide_button(self):
-        """Кнопка «Скрыть» на «Обновлениях» — только суперюзеру."""
-        response = self._call_view(self._make_request(self.superuser))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Скрыть")
-        self.assertContains(response, "csrfmiddlewaretoken")
-
-    def test_hide_view_hides_entry_and_forbids_non_superuser(self):
-        """Hide-эндпоинт: суперюзер скрывает запись, обычный — 403."""
-        request = RequestFactory().post(
-            f"/ai/admin/updates/{self.u1.id}/hide/",
-        )
-        request.user = self.superuser
-        request.session = {}
-        response = self._call_unwrapped(
-            "admin_update_hide_view", request, self.u1.id,
-        )
-        self.assertEqual(response.status_code, 302)
-        self.u1.refresh_from_db()
-        self.assertTrue(self.u1.hidden)
-
-        # Возвращаем запись в видимые и проверяем запрет.
-        UpdateLog.objects.filter(pk=self.u1.pk).update(hidden=False)
-        request = RequestFactory().post(
-            f"/ai/admin/updates/{self.u1.id}/hide/",
-        )
-        request.user = self.normal_user
-        request.session = {}
-        response = self._call_unwrapped(
-            "admin_update_hide_view", request, self.u1.id,
-        )
-        self.assertEqual(response.status_code, 403)
-        self.u1.refresh_from_db()
-        self.assertFalse(self.u1.hidden)
-
 
 class UpdateLogAdminActionTests(TestCase):
     """Действия UpdateLogAdmin: публикация скрытых и скрытие любых записей."""
