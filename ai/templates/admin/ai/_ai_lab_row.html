@@ -76,8 +76,5 @@ data-lab-* — hooks живого обновления (lab-counters) и лен�
   <td>—</td>
   <td class="ai-nowrap {% if row.run_status == 'completed' or row.run_status == 'success' %}ai-recent-logs-ok{% elif row.run_status == 'running' or row.run_status == 'paused' %}ai-recent-logs-neutral{% else %}ai-recent-logs-err{% endif %}" data-lab-live-status>
     {{ row.run_status_display }}
-    <button type="button" class="lab-btn lab-btn-sm ai-lab-details-btn"
-            data-lab-run-id="{{ row.lab_run_id }}"
-            {% if not row.snapshot_url %}disabled{% endif %}>Детали</button>
   </td>
 </tr>

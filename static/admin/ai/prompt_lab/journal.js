@@ -553,8 +553,6 @@
     }
     detail.hidden = !willOpen;
     row.classList.toggle('ai-lab-row-open', willOpen);
-    var button = row.querySelector('.ai-lab-details-btn');
-    if (button) button.textContent = willOpen ? 'Скрыть' : 'Детали';
   }
 
   // ── живые счётчики ─────────────────────────────────────────────────────
@@ -622,13 +620,6 @@
 
   // ── делегирование (переживает replaceWith таблицы) ─────────────────────
   document.addEventListener('click', function (event) {
-    var runButton = event.target.closest('.ai-lab-details-btn');
-    if (runButton) {
-      event.preventDefault();
-      var runRow = runButton.closest('.ai-lab-row-clickable');
-      if (runRow) toggleLabRow(runRow);
-      return;
-    }
     var resultButton = event.target.closest('.lab-result-detail-btn');
     if (resultButton) {
       event.preventDefault();
