@@ -34,8 +34,20 @@ def send_email_message(auth_email: str, auth_email_password: str,
     recipients = [
       # TEST_EMAIL
       # delete or comment when debug will be ready
-      get_email_of_user("Егор Беспалов")
+      get_email_of_user("Беспалов Егор")
     ]
+    # FOR TESTS UNCOMMENT
+    TESTMSG = f"""\n# <--- EMAIL --->
+    ({auth_email}->{", ".join(to_emails)})
+    \t{msg_subject}
+    {msg_body}
+    
+    # <--- EMAIL --->
+    """
+    logger.info(TESTMSG)
+    logger.info("[email]  ---> Email send")
+    logger.info(f"\t recipients=\"{", ".join(recipients)}\"")
+    
     for addr in to_emails:
         if isinstance(addr, (list, tuple)):
             recipients.extend(a for a in addr if isinstance(a, str) and a)
@@ -57,17 +69,6 @@ def send_email_message(auth_email: str, auth_email_password: str,
     msg['From'] = auth_email
     msg['To'] = ", ".join(recipients)
 
-    # FOR TESTS UNCOMMENT
-    # TESTMSG = f"""\n# <--- EMAIL --->
-    # ({auth_email}->{", ".join(to_emails)})
-    # \t{msg_subject}
-    # {msg_body}
-    #
-    # # <--- EMAIL --->
-    # """
-    # logger.info(TESTMSG)
-    logger.info("[email]  ---> Email send")
-    logger.info(f"\t recipients=\"{", ".join(recipients)}\"")
 
     try:
         with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:

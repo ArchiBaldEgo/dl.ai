@@ -20,7 +20,7 @@ def _dolinsky_email() -> str:
   Раньше вызывалось на импорте модуля, где БД ещё не готова (импорт в
   urls/signals до `django.setup`) — падало; вызов теперь ленивый, на отправке.
   """
-  return get_email_of_user("Михаил Долинский")
+  return get_email_of_user("Долинский Михаил")
 
 
 @not_debug_only
