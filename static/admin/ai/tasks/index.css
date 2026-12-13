@@ -5,6 +5,31 @@
 
 .ai-tasks-wrap { max-width: 100%; }
 
+/* Главное правило авто-мержа: заголовок PR = название таска. Крупно и
+   заметно, чтобы студенты не добавляли «fix:»/«feat:» и не промахивались. */
+.ai-tasks-pr-rule {
+  margin: 0 0 16px;
+  padding: 16px 20px;
+  border: 3px solid #d97706;
+  border-radius: 10px;
+  background: #fffbeb;
+  color: #7c2d12;
+  text-align: center;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+.ai-tasks-pr-rule-sub {
+  display: block;
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 .ai-tasks-filter {
   margin: 0 0 10px;
   display: flex;
