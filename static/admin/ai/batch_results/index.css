@@ -371,7 +371,7 @@
 /* Колонка «Промпт»: длинные имена не должны вылезать из фиксированной
    ширины колонки — переносим внутри ячейки (nowrap у ссылки отключаем). */
 .ai-logs-table--mixed .ai-log-prompt-cell {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   word-break: break-word;
 }
 .ai-logs-table--mixed .ai-log-prompt-cell .ai-nowrap { white-space: normal; }
