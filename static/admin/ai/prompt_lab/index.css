@@ -62,7 +62,14 @@
   border-radius: 4px;
   color: var(--body-fg);
 }
-.lab-message { margin: 8px 0; color: var(--error-fg); min-height: 1em; }
+/* Сообщения о ходе операции — нейтральные; красный только у ошибок,
+   которым явно назначен класс. Раньше все сообщения были красными. */
+.lab-message { margin: 8px 0; color: var(--body-quiet-color); min-height: 1em; }
+.lab-message-error { color: var(--error-fg); }
+.lab-message-success { color: var(--body-fg); }
+
+/* hidden у кнопок: .lab-btn задаёт display, который перебивает UA-стиль. */
+.lab-wrap [hidden] { display: none !important; }
 .lab-links { margin-top: 8px; }
 .lab-links a { color: var(--link-fg); }
 
@@ -79,6 +86,10 @@
 .lab-status-cancelled { background: var(--darkened-bg); color: var(--body-quiet-color); }
 .lab-exact { background: var(--message-success-bg); color: var(--body-fg); }
 .lab-partial { background: var(--message-warning-bg); color: var(--body-fg); }
+.lab-tone-good { background: var(--message-success-bg); color: var(--body-fg); }
+.lab-tone-warn { background: var(--message-warning-bg); color: var(--body-fg); }
+.lab-tone-bad { background: var(--message-error-bg); color: var(--body-fg); }
+.lab-tone-neutral { background: var(--darkened-bg); color: var(--body-quiet-color); }
 
 .lab-run-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
 .lab-run-actions { display: flex; gap: 8px; align-items: center; }
@@ -256,3 +267,79 @@ progress#labProgressBar {
   border: 1px solid var(--hairline-color); border-radius: 8px;
   background: var(--darkened-bg);
 }
+
+/* --- Дерево DL и группы кейсов --------------------------------------- */
+.lab-dl-tree {
+  margin-top: 12px;
+  max-height: 360px;
+  overflow: auto;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline-color);
+  border-radius: 8px;
+  background: var(--darkened-bg);
+}
+.lab-dl-tree:empty { display: none; }
+.lab-case-tree { margin: 0; }
+.lab-case-tree .arm-tree-task { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.lab-case-tree .arm-tree-task-name { font-size: 13px; }
+.lab-case-codes { color: var(--body-quiet-color); font-size: 12px; margin-left: auto; }
+.lab-group-count { color: var(--body-quiet-color); font-size: 12px; margin-left: auto; }
+.lab-case-flags em { color: #b54708; font-style: normal; font-size: 11px; }
+
+/* --- Блок исправления и свёрнутые детали ----------------------------- */
+.lab-repair-options {
+  margin: 16px 0;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--hairline-color);
+  border-radius: 8px;
+}
+.lab-repair-options legend { padding: 0 6px; font-weight: 600; }
+.lab-repair-options[hidden] { display: none; }
+.lab-advanced {
+  margin: 14px 0;
+  border: 1px solid var(--hairline-color);
+  border-radius: 8px;
+  padding: 10px 14px;
+  background: var(--darkened-bg);
+}
+.lab-advanced > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 15px;
+  padding: 2px 0;
+}
+.lab-advanced[open] > summary { margin-bottom: 8px; }
+
+/* --- сопоставление файлов архива задачам ------------------------------- */
+.lab-mapping {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--hairline-color);
+  border-radius: 8px;
+  background: var(--darkened-bg);
+}
+.lab-map-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(220px, 1fr);
+  gap: 10px;
+  align-items: center;
+  margin: 6px 0;
+}
+.lab-map-row select { width: 100%; }
+
+/* Строка «исходная программа проходит DL» — не ошибка модели. */
+.lab-row-invalid td { color: var(--body-quiet-color); font-style: italic; }
+
+/* Задачи без программ в базе — видимы, но не выбираются. */
+.dl-tree-task-check:disabled + .arm-tree-task-name { color: var(--body-quiet-color); }
+
+/* Компактная таблица результатов: кейс и модель широкие, «Отправлено»
+   фиксированной ширины без секунд, «Ошибки» узкие, исправления/DL широкие. */
+.lab-results-compact th:nth-child(1) { width: 30%; }
+.lab-results-compact th:nth-child(2) { width: 20%; }
+.lab-results-compact th:nth-child(3) { width: 10%; }
+.lab-results-compact th:nth-child(4) { width: 7%; text-align: center; }
+.lab-results-compact th:nth-child(5) { width: 16.5%; }
+.lab-results-compact th:nth-child(6) { width: 16.5%; }
+.lab-results-compact .lab-sent { white-space: nowrap; }
+.lab-results-compact .lab-errors-count { text-align: center; white-space: nowrap; }

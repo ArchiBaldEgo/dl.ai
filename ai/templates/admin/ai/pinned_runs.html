@@ -24,14 +24,15 @@ partial window.ArmBatchResults, что и на настройке/журнале
 
 <div class="ai-pinned-wrap">
   <p class="help">
-    Закреплённые завершённые прогоны «Пакетного решения». Закрепить (☆→★) можно
-    в «Журнале запросов» или в блоке «Последние пакетные решения» на странице
-    «Настройка ИИ-приложения»; повторный клик по ★ снимает закрепление.
-    Список общий: видны закрепления всех участников с указанием автора;
-    открепить (★) можно только своё, чужие показаны как метка ★.
+    Избранное: завершённые прогоны «Пакетного решения» и «Пакетного поиска
+    ошибок». Закрепить (☆→★) можно в «Журнале запросов» или в блоке «Последние
+    пакетные решения» на странице «Настройка ИИ-приложения»; повторный клик
+    по ★ снимает закрепление. Список общий: видны закрепления всех участников
+    с указанием автора; открепить (★) можно только своё, чужие показаны как
+    метка ★.
   </p>
 
-  {% if rows %}
+  {% if entries %}
     {% include "admin/ai/_ai_batch_results.html" %}
     <div class="ai-scroll">
     <table class="ai-pinned-table ai-logs-table ai-logs-table--mixed">
@@ -40,9 +41,14 @@ partial window.ArmBatchResults, что и на настройке/журнале
       </thead>
       <tbody>
         {% timezone moscow_tz %}
-        {% for row in rows %}
-          {% include "admin/ai/_ai_batch_row.html" with row=row %}
-          {% include "admin/ai/_ai_batch_detail.html" with row=row %}
+        {% for entry in entries %}
+          {% if entry.is_lab %}
+            {% include "admin/ai/_ai_lab_row.html" with row=entry.row %}
+            {% include "admin/ai/_ai_lab_detail.html" with row=entry.row %}
+          {% else %}
+            {% include "admin/ai/_ai_batch_row.html" with row=entry.row %}
+            {% include "admin/ai/_ai_batch_detail.html" with row=entry.row %}
+          {% endif %}
         {% endfor %}
         {% endtimezone %}
       </tbody>

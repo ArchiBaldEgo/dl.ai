@@ -40,6 +40,7 @@ from ..models import (
     PromptLabRun,
     Task,
 )
+from ..prompt_lab_runner import run_scope_names
 from ..templatetags.ai_duration import format_human_duration
 from ..model_health import get_runtime_model_handlers
 from ..services.education_backfill import schedule_education_backfill
@@ -454,6 +455,7 @@ _JOURNAL_ROW_DEFAULTS = {
     "cases_exact": 0,
     "cases_errors": 0,
     "cases_unscored": 0,
+    "cases_invalid": 0,
     "topics": [],
     "topics_display": "—",
 }
@@ -774,6 +776,12 @@ def build_batch_rows_for_logs(request, logs, pinned_log_ids=None):
     return rows
 
 
+def _pin_author_name(user) -> str:
+    """Читаемое имя автора закрепления (для метки чужого ★)."""
+    name = user.get_full_name() if hasattr(user, "get_full_name") else ""
+    return name.strip() or user.username
+
+
 def build_lab_rows_for_logs(request, logs):
     """Лёгкие строки прогонов «Пакетного поиска ошибок» для журнала.
 
@@ -782,6 +790,9 @@ def build_lab_rows_for_logs(request, logs):
     статистика кодов ошибок и сетка кейсов) — лениво по ``snapshot_url``.
 
     Колонка «Кейсы/Пары» показывает «точных/всего»; title поясняет состав.
+    ★-закрепление («Избранное») — то же, что у «Пакетного решения»:
+    AIPinnedBatchRun ссылается на запись журнала, поэтому lab-прогоны
+    закрепляются тем же переключателем.
     """
     run_ids = {}
     for log in logs:
@@ -790,6 +801,19 @@ def build_lab_rows_for_logs(request, logs):
             run_ids[log.pk] = run_id
     if not run_ids:
         return []
+
+    pins_by_log = {}
+    pinned_log_ids = set()
+    if logs:
+        pins = (
+            AIPinnedBatchRun.objects
+            .filter(log_id__in=[log.pk for log in logs])
+            .select_related("user")
+        )
+        for pin in pins:
+            pins_by_log.setdefault(pin.log_id, []).append(pin)
+            if pin.user_id == request.user.pk:
+                pinned_log_ids.add(pin.log_id)
 
     runs = {
         run.run_id: run
@@ -808,6 +832,9 @@ def build_lab_rows_for_logs(request, logs):
             exact=Count("pk", filter=Q(exact_match=True)),
             scored=Count("pk", filter=Q(metrics_status="scored")),
             unscored=Count("pk", filter=Q(metrics_status="unscored")),
+            invalid=Count(
+                "pk", filter=Q(metrics_status=PromptLabResult.METRICS_INVALID),
+            ),
         )
     ):
         counters[row["run__run_id"]] = row
@@ -828,6 +855,13 @@ def build_lab_rows_for_logs(request, logs):
             except (TypeError, ValueError):
                 course_id = None
         prompt_name = ((run.prompt_name if run else log.prompt_name) or "по умолчанию")
+        language_name, topic_name = (
+            run_scope_names(run) if run is not None else ("—", "—")
+        )
+        run_label = (
+            (run.run_name if run is not None else "")
+            or f"Поиск ошибок: {prompt_name}"
+        )
         model_titles = (
             list(run.model_titles or []) if run is not None
             else list(log.model_names or [])
@@ -853,7 +887,7 @@ def build_lab_rows_for_logs(request, logs):
             "run_status": run_status or log.status,
             "run_status_display": lab_run_status_display(run_status) or log.get_status_display(),
             "status_display": lab_run_status_display(run_status) or log.get_status_display(),
-            "run_name": f"Поиск ошибок: {prompt_name}",
+            "run_name": run_label,
             "run_id": run_hex,
             "lab_run_id": run_hex,
             "course_id": course_id,
@@ -861,8 +895,8 @@ def build_lab_rows_for_logs(request, logs):
             **finish_meta,
             "time_display": finish_meta.get("run_duration_display") or "—",
             "mode_display": log.get_mode_display() or "—",
-            "programming_language_name": "—",
-            "topics_display": "—",
+            "programming_language_name": language_name,
+            "topics_display": topic_name,
             "prompt_display": prompt_name,
             "prompt_id": prompt_id,
             "prompts": prompt_entries,
@@ -874,6 +908,7 @@ def build_lab_rows_for_logs(request, logs):
             "cases_scored": counter.get("scored") or 0,
             "cases_errors": counter.get("errors") or 0,
             "cases_unscored": counter.get("unscored") or 0,
+            "cases_invalid": counter.get("invalid") or 0,
             # Совместимость с общей шапкой («Пары»): точных / всего кейсов.
             "total_pairs": cases_total,
             "solved": counter.get("exact") or 0,
@@ -881,6 +916,14 @@ def build_lab_rows_for_logs(request, logs):
             "detail_url": f"/ai/admin/ai/request_logs/{log.id}/",
             "snapshot_url": f"/ai/admin/ai/request_logs/{log.id}/lab-snapshot/",
             "lab_page_url": f"/ai/admin/arm/find-error/?run_id={run_hex}",
+            # ★ «Избранное» — тот же контракт, что у batch-строк.
+            "is_own": log.user_id == request.user.pk,
+            "pinned": log.pk in pinned_log_ids,
+            "pin_url": f"/ai/admin/ai/request_logs/{log.id}/pin/",
+            "pin_authors": ", ".join(
+                _pin_author_name(pin.user)
+                for pin in pins_by_log.get(log.pk, ())
+            ),
         }))
     return rows
 
@@ -1055,7 +1098,7 @@ def admin_lab_snapshot_view(request, log_id):
         return JsonResponse({"error": "not-found"}, status=404)
 
     from ..prompt_lab_runner import get_prompt_lab_snapshot
-    from ..services.find_error_catalog import ERROR_CATALOG
+    from ..services.find_error_catalog import get_error_catalog
 
     run_hex = _lab_run_id_from_log(log)
     # Идущий прогон: считаем отчёт по текущим результатам (клик по строке —
@@ -1067,7 +1110,9 @@ def admin_lab_snapshot_view(request, log_id):
         "ok": True,
         "snapshot": snapshot,
         # Подписи кодов — единственный источник (services/find_error_catalog).
-        "error_catalog": {str(code): label for code, label in ERROR_CATALOG.items()},
+        "error_catalog": {
+            str(code): label for code, label in get_error_catalog().items()
+        },
     })
 
 

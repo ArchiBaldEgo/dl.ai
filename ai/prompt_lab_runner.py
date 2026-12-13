@@ -37,7 +37,14 @@ from .dl_api_client import (
     dl_verdict_from_comment,
 )
 from .grading import aggregate_error_code_metrics, compare_error_codes, parse_error_codes
-from .models import AIRequestLog, FindErrorCase, Prompt, PromptLabResult, PromptLabRun
+from .models import (
+    AIRequestLog,
+    FindErrorCase,
+    FindErrorCaseGroup,
+    Prompt,
+    PromptLabResult,
+    PromptLabRun,
+)
 from .model_clients.history import ConversationHistory
 from .model_health import get_runtime_model_handlers, is_arm_solve_model
 from .services.auth import get_user_identity_for_log
@@ -230,17 +237,46 @@ def _session_fingerprint(session_id: str) -> str:
     return hashlib.sha256((session_id or "").encode("utf-8")).hexdigest() if session_id else ""
 
 
+def run_scope_names(run: PromptLabRun) -> tuple[str, str]:
+    """(язык, тема) прогона: снимок полей, иначе — из групп его кейсов.
+
+    Нужно и странице «Процессы», и журналу запросов: старые прогоны до
+    появления полей-снимков восстанавливаются по case_ids.
+    """
+    languages = [run.language_name] if run.language_name else []
+    topics = [run.topic_name] if run.topic_name else []
+    if (not languages or not topics) and run.case_ids:
+        groups = list(
+            FindErrorCaseGroup.objects
+            .filter(cases__pk__in=run.case_ids)
+            .select_related("programming_language")
+            .distinct()
+        )
+        if not languages:
+            languages = sorted({
+                group.programming_language.language_name
+                for group in groups if group.programming_language_id
+            })
+        if not topics:
+            topics = sorted({
+                (group.topic_name or "").strip()
+                for group in groups if (group.topic_name or "").strip()
+            })
+    return ", ".join(languages) or "—", ", ".join(topics) or "Без темы"
+
+
 def _raw_unknown_codes(raw_text: str) -> list[int]:
     """Числа из последней строки КОДЫ, которых нет в каталоге."""
-    from .services.find_error_catalog import VALID_ERROR_CODES
+    from .services.find_error_catalog import valid_error_codes
 
+    allowed = valid_error_codes()
     matches = list(re.finditer(r"^\s*коды\s*:\s*(.+?)\s*$", raw_text or "", re.IGNORECASE | re.MULTILINE))
     if not matches:
         return []
     raw = matches[-1].group(1)
     return sorted({
         int(token) for token in _RAW_CODE_TOKEN_RE.findall(raw)
-        if int(token) not in VALID_ERROR_CODES
+        if int(token) not in allowed
     })
 
 
@@ -292,6 +328,7 @@ def start_prompt_lab_run(
     source_kind="manual",
     import_batch=None,
     executor="auto",
+    run_name="",
 ) -> PromptLabRun:
     """Проверить параметры, создать прогон и запустить последовательный worker."""
     ids = []
@@ -360,8 +397,22 @@ def start_prompt_lab_run(
         else:
             requested_executor = "inline"
 
+    languages = sorted({
+        case.group.programming_language.language_name
+        for case in cases
+        if case.group.programming_language_id
+    })
+    topics = sorted({
+        (case.group.topic_name or "").strip()
+        for case in cases
+        if (case.group.topic_name or "").strip()
+    })
+
     run = PromptLabRun.objects.create(
         run_id=uuid.uuid4().hex,
+        run_name=(run_name or "").strip()[:255],
+        language_name=", ".join(languages)[:255],
+        topic_name=", ".join(topics)[:255],
         user=user if getattr(user, "is_authenticated", False) else None,
         status=PromptLabRun.STATUS_RUNNING,
         prompt=prompt,
@@ -663,6 +714,31 @@ def _run_cell(*, run, run_id, case, model, models, fixer_mode, fixer_model,
     cleaned = ""
     started_monotonic = time.monotonic()
     try:
+        # Предполётная проверка: исходная программа должна действительно не
+        # проходить DL. Иначе это не ошибочная программа, и тратить вызовы
+        # моделей на неё бессмысленно. Всегда отправляем именно исходный
+        # (неправильный) код и не берём вердикт из кэша задачи.
+        if session_id and case.group.dl_node_id:
+            _ensure_baseline(case, session_id, run_id)
+        result_fields["baseline_status"] = case.baseline_status
+        if case.baseline_status == "passed":
+            result_fields.update({
+                "metrics_status": PromptLabResult.METRICS_INVALID,
+                "fix_status": PromptLabResult.FIX_STATUS_SKIPPED,
+                "dl_status": PromptLabResult.DL_STATUS_SKIPPED,
+                "dl_comment": (
+                    "Исходная программа проходит DL — не является ошибочной. "
+                    "Модель не вызывалась."
+                ),
+            })
+            _save_result(
+                run, case, model, status=PromptLabResult.STATUS_OK,
+                message="", duration=0.0, **result_fields,
+            )
+            return
+        if _is_cancel_requested(run_id):
+            return
+
         message, reference_used = _compose_case_message(
             case, run.ui_language, prompt_id, run.include_eval_suffix,
             reference_mode=run.reference_mode,
@@ -996,6 +1072,7 @@ def _save_result(run, case, model, *, status, message="", raw_response="",
         "case_name": case.name,
         "group_name": case.group.name,
         "model_title": model["title"],
+        "sent_at": timezone.now(),
         "status": status,
         "error_message": error_message,
         "message": message,
@@ -1136,6 +1213,7 @@ def _build_report(run: PromptLabRun) -> dict:
     prompt_only = []
     per_group = {}
     unscored = 0
+    invalid = 0
     for result in results:
         bucket = per_model.setdefault(result.model_key, {
             "model_key": result.model_key,
@@ -1143,6 +1221,7 @@ def _build_report(run: PromptLabRun) -> dict:
             "rows": [],
             "errors": 0,
             "unscored": 0,
+            "invalid": 0,
             "duration": 0.0,
             "duration_count": 0,
             "tokens": 0,
@@ -1155,6 +1234,11 @@ def _build_report(run: PromptLabRun) -> dict:
         bucket["results"].append(result)
         if result.status != PromptLabResult.STATUS_OK:
             bucket["errors"] += 1
+            continue
+        if result.metrics_status == PromptLabResult.METRICS_INVALID:
+            # Исходная программа прошла DL — в метрики детектора не входит.
+            bucket["invalid"] += 1
+            invalid += 1
             continue
         for code in result.parsed_codes or ():
             bucket["detected"][code] = bucket["detected"].get(code, 0) + 1
@@ -1181,6 +1265,7 @@ def _build_report(run: PromptLabRun) -> dict:
             "model_title": bucket["model_title"],
             "errors": bucket["errors"],
             "unscored": bucket["unscored"],
+            "invalid": bucket["invalid"],
             "avg_duration": (
                 bucket["duration"] / bucket["duration_count"]
                 if bucket["duration_count"] else 0.0
@@ -1201,6 +1286,7 @@ def _build_report(run: PromptLabRun) -> dict:
     overall = aggregate_error_code_metrics(all_rows)
     overall.update({
         "unscored": unscored,
+        "invalid": invalid,
         "scored": len(all_rows),
         "repair": _repair_metrics(results),
         "oracle": _oracle_metrics(results),
@@ -1356,7 +1442,9 @@ def get_prompt_lab_snapshot(run_id, light=True, compute_report=False):
             "group_name": result.group_name,
             "model_key": result.model_key,
             "model_title": result.model_title,
+            "sent_at": result.sent_at.isoformat() if result.sent_at else "",
             "status": result.status,
+            "status_display": result.get_status_display(),
             "error_message": result.error_message,
             "parsed_codes": result.parsed_codes,
             "expected_codes": result.expected_codes,
@@ -1379,12 +1467,14 @@ def get_prompt_lab_snapshot(run_id, light=True, compute_report=False):
             "fixer_model_key": result.fixer_model_key,
             "fixer_model_title": result.fixer_model_title,
             "fix_status": result.fix_status,
+            "fix_status_display": result.get_fix_status_display(),
             "fix_error": result.fix_error,
             "fix_attempts": result.fix_attempts,
             "fix_duration_seconds": result.fix_duration_seconds,
             "fix_tokens": result.fix_tokens,
             "baseline_status": result.baseline_status,
             "dl_status": result.dl_status,
+            "dl_status_display": result.get_dl_status_display(),
             "dl_comment": result.dl_comment,
             "dl_failure_reason": result.dl_failure_reason,
             "dl_queue_id": result.dl_queue_id,
@@ -1400,7 +1490,11 @@ def get_prompt_lab_snapshot(run_id, light=True, compute_report=False):
 
     return {
         "run_id": run.run_id,
+        "run_name": run.run_name,
         "status": run.status,
+        "status_display": run.get_status_display(),
+        "language_name": run.language_name,
+        "topic_name": run.topic_name,
         "prompt_name": run.prompt_name,
         "prompt_id": run.prompt_id_snapshot,
         "model_keys": run.model_keys,
@@ -1408,10 +1502,13 @@ def get_prompt_lab_snapshot(run_id, light=True, compute_report=False):
         "case_count": run.case_count,
         "include_eval_suffix": run.include_eval_suffix,
         "pipeline": run.pipeline,
+        "pipeline_display": run.get_pipeline_display(),
         "fixer_mode": run.fixer_mode,
+        "fixer_mode_display": run.get_fixer_mode_display(),
         "fixer_model_key": run.fixer_model_key,
         "fixer_model_title": run.fixer_model_title,
         "reference_mode": run.reference_mode,
+        "reference_mode_display": run.get_reference_mode_display(),
         "source_kind": run.source_kind,
         "executor": run.executor,
         "max_repair_attempts": run.max_repair_attempts,

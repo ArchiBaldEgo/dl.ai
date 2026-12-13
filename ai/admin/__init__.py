@@ -15,6 +15,7 @@ from ..models import (
     GuestAccessAccount,
     FindErrorCase,
     FindErrorCaseGroup,
+    FindErrorCode,
     FindErrorImportBatch,
     ProgrammingLanguage,
     Prompt,
@@ -46,6 +47,7 @@ from .forms import PromptForm, SharedPromptForm
 from .find_error_cases import (
     FindErrorCaseAdmin,
     FindErrorCaseGroupAdmin,
+    FindErrorCodeAdmin,
     FindErrorImportBatchAdmin,
 )
 from .request_logs import AIRequestLogAdmin, admin_request_log_detail_view, admin_request_logs_view, resend_request_view
@@ -55,6 +57,7 @@ from .arm import (
     admin_arm_solve_start_view,
     admin_arm_solve_status_view,
 )
+from .prompt_lab import admin_prompt_lab_load_tree_view
 from .model_status import (
     admin_model_status_view,
     admin_model_status_state_view,
@@ -81,6 +84,7 @@ __all__ = [
     "TaskSolutionAdmin",
     "FindErrorCaseAdmin",
     "FindErrorCaseGroupAdmin",
+    "FindErrorCodeAdmin",
     "FindErrorImportBatchAdmin",
     "UpdateLogAdmin",
     "PromptForm",
@@ -89,6 +93,7 @@ __all__ = [
     "admin_arm_solve_view",
     "admin_arm_solve_start_view",
     "admin_arm_solve_status_view",
+    "admin_prompt_lab_load_tree_view",
     "admin_model_status_view",
     "admin_model_status_state_view",
     "admin_model_status_refresh_view",
@@ -117,6 +122,7 @@ ai_admin_site.register(TaskSolution, TaskSolutionAdmin)
 # page.prompt_lab — тот же, что у лаборатории промптов).
 ai_admin_site.register(FindErrorCaseGroup, FindErrorCaseGroupAdmin)
 ai_admin_site.register(FindErrorCase, FindErrorCaseAdmin)
+ai_admin_site.register(FindErrorCode, FindErrorCodeAdmin)
 ai_admin_site.register(FindErrorImportBatch, FindErrorImportBatchAdmin)
 # NOTE: AIWizardSeen — листинг «кто видел онбординг-wizard» (только суперюзер);
 # удаление строки перезапускает тур этого scope конкретному пользователю.

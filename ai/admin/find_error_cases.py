@@ -25,9 +25,10 @@ from ..models import (
     FindErrorCase,
     FindErrorCaseGroup,
     FindErrorCaseLabel,
+    FindErrorCode,
     FindErrorImportBatch,
 )
-from ..services.find_error_catalog import ERROR_CATALOG
+from ..services.find_error_catalog import get_error_catalog
 from ..services.task_registry import dl_task_url
 from .changelist import FastChangelistAdminMixin
 from .models import _StaffOnlyAdminMixin
@@ -44,7 +45,7 @@ class FindErrorCaseLabelInline(admin.TabularInline):
         if db_field.name == "code":
             formfield.widget = forms.Select(choices=[
                 (code, f"error_{code} — {label}")
-                for code, label in sorted(ERROR_CATALOG.items())
+                for code, label in sorted(get_error_catalog().items())
             ])
         return formfield
 
@@ -216,6 +217,16 @@ class FindErrorCaseGroupAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, ad
 
     def has_delete_permission(self, request, obj=None):
         return is_staff_or_superuser(request.user)
+
+
+class FindErrorCodeAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, admin.ModelAdmin):
+    """Ошибочные коды: существующие из сид-миграции и добавленные импортом."""
+
+    ACCESS_KEY = "page.prompt_lab"
+    list_display = ("code", "label", "updated_at")
+    search_fields = ("label",)
+    list_per_page = 100
+    show_facets = admin.ShowFacets.NEVER
 
 
 class FindErrorCaseAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, admin.ModelAdmin):

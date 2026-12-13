@@ -79,9 +79,9 @@ def parse_error_codes(text: str, valid_codes: frozenset[int] | None = None) -> l
     Принимает ``3, 17``, ``3 17``, ``error_3, error_17``, ``—``/«нет».
     Коды вне каталога отбрасываются; результат отсортирован и без дублей.
     """
-    from .services.find_error_catalog import VALID_ERROR_CODES
+    from .services.find_error_catalog import valid_error_codes
 
-    allowed = VALID_ERROR_CODES if valid_codes is None else valid_codes
+    allowed = valid_error_codes() if valid_codes is None else valid_codes
     if not text:
         return []
     matches = list(_ERROR_CODES_LINE_RE.finditer(text))
@@ -138,9 +138,9 @@ def aggregate_error_code_metrics(rows, valid_codes: frozenset[int] | None = None
     (результаты ``compare_error_codes`` подходят напрямую). Строки-ошибки
     вызывающая сторона отфильтровывает сама.
     """
-    from .services.find_error_catalog import VALID_ERROR_CODES
+    from .services.find_error_catalog import valid_error_codes
 
-    allowed = VALID_ERROR_CODES if valid_codes is None else valid_codes
+    allowed = valid_error_codes() if valid_codes is None else valid_codes
     total_expected = total_parsed = total_matched = total_exact = 0
     cases = 0
     per_code = {

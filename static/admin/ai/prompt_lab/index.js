@@ -1,19 +1,11 @@
-/* Пакетный поиск ошибок: выбор кейсов, запуск, поллинг, метрики.
- * Без зависимостей; весь пользовательский/модельный текст экранируется
- * перед вставкой в innerHTML. */
+/* Пакетный поиск ошибок: выбор задач → выбор программ → запуск.
+ * Без зависимостей; пользовательский/модельный текст экранируется перед
+ * вставкой в innerHTML. */
 (function () {
     'use strict';
 
     var root = document.getElementById('promptLab');
     if (!root) return;
-
-    var CASES = [];
-    try {
-        var node = document.getElementById('prompt-lab-cases');
-        CASES = node ? JSON.parse(node.textContent) : [];
-    } catch (err) {
-        CASES = [];
-    }
 
     var ERROR_CATALOG = {};
     try {
@@ -23,10 +15,32 @@
         ERROR_CATALOG = {};
     }
 
-    var selected = new Set();
     var currentRunId = '';
     var pollTimer = null;
     var currentSnapshot = null;
+
+    // Выбор задач и программ.
+    var taskSource = 'dl';
+    var programSource = 'dl';
+    var selectedGroups = [];
+    var selectedCases = [];
+    var taskArchiveToken = '';
+    var programArchiveToken = '';
+    var taskDlTree = null;
+    var taskArchiveTree = null;
+    var taskDbTree = null;
+    var programDlTree = null;
+    var programArchiveTree = null;
+    var programDbTree = null;
+    var dbTaskMap = {};
+    var dbProgramMap = {};
+    var dbCourseTree = null;
+    var dbCourseId = 0;
+    var dlProgramMap = {};
+    var archiveTaskLeafMap = {};
+    var archiveProgramLeafMap = {};
+    var programFolderMapping = {};
+    var programSourceTouched = false;
 
     var STATUS_LABELS = {
         running: 'выполняется',
@@ -34,6 +48,20 @@
         completed: 'завершён',
         failed: 'ошибка',
         cancelled: 'прерван'
+    };
+
+    var CASE_STATUS_LABELS = {
+        draft: 'Черновик',
+        ready: 'Готова',
+        verified: 'Проверена',
+        disabled: 'Отключена'
+    };
+
+    var REFERENCE_SOURCE_LABELS = {
+        task_solution_cache: 'из кэша решённых задач',
+        dl_task: 'из эталонного решения DL',
+        dl_solution: 'из посылок DL',
+        archive: 'из архива'
     };
 
     function $(id) { return document.getElementById(id); }
@@ -80,10 +108,6 @@
         }).then(parseJsonResponse);
     }
 
-    function getJson(url) {
-        return fetch(url, { credentials: 'same-origin' }).then(parseJsonResponse);
-    }
-
     function postForm(url, formData) {
         return fetch(url, {
             method: 'POST',
@@ -91,6 +115,10 @@
             headers: { 'X-CSRFToken': csrfToken() },
             body: formData
         }).then(parseJsonResponse);
+    }
+
+    function getJson(url) {
+        return fetch(url, { credentials: 'same-origin' }).then(parseJsonResponse);
     }
 
     function codesText(codes) {
@@ -108,73 +136,794 @@
         return (Number(value) * 100).toFixed(1) + '%';
     }
 
+    function fmtSent(value) {
+        if (!value) return '—';
+        var date = new Date(value);
+        if (isNaN(date.getTime())) return '—';
+        function pad(number) { return (number < 10 ? '0' : '') + number; }
+        return pad(date.getDate()) + '.' + pad(date.getMonth() + 1) + '.' +
+            date.getFullYear() + ' ' + pad(date.getHours()) + ':' +
+            pad(date.getMinutes());
+    }
+
+    function shortText(value, limit) {
+        var text = String(value || '').replace(/\s+/g, ' ').trim();
+        if (!text) return '';
+        return text.length > limit ? text.slice(0, limit) + '…' : text;
+    }
+
     function statusBadge(status) {
         return '<span class="lab-badge lab-status-' + escapeHtml(status) + '">' +
             escapeHtml(STATUS_LABELS[status] || status) + '</span>';
     }
 
-    // --- выбор кейсов -----------------------------------------------------
+    function toneForDl(status) {
+        if (status === 'passed') return 'good';
+        if (status === 'not_run' || status === 'skipped') return 'warn';
+        if (status === 'failed' || status === 'error'
+            || status === 'timeout' || status === 'unauthorized') return 'bad';
+        return 'neutral';
+    }
 
-    function visibleCases() {
-        var groupId = $('labFilterGroup').value;
-        var status = $('labFilterStatus').value;
-        var query = ($('labFilterSearch').value || '').trim().toLowerCase();
-        var onlyStatement = $('labFilterStatement').checked;
-        return CASES.filter(function (item) {
-            if (groupId && String(item.group_id) !== String(groupId)) return false;
-            if (status && item.status !== status) return false;
-            if (onlyStatement && !item.has_statement) return false;
-            if (query) {
-                var haystack = (item.name + ' ' + item.group + ' ' + item.ref + ' ' +
-                    item.codes.map(function (c) { return 'error_' + c; }).join(' ')).toLowerCase();
-                if (haystack.indexOf(query) === -1) return false;
-            }
-            return true;
+    function toneForFix(status) {
+        if (status === 'ok') return 'good';
+        if (status === 'skipped' || status === 'no_errors' || status === 'no_op') {
+            return 'warn';
+        }
+        if (status === 'error') return 'bad';
+        return 'neutral';
+    }
+
+    function toneBadge(tone, label, title) {
+        return '<span class="lab-badge lab-tone-' + tone + '"' +
+            (title ? ' title="' + escapeHtml(title) + '"' : '') + '>' +
+            escapeHtml(label) + '</span>';
+    }
+
+    // --- язык и расширение ------------------------------------------------
+
+    function selectedLanguage() {
+        var select = $('labLanguage');
+        if (!select || !select.value) return null;
+        var option = select.options[select.selectedIndex];
+        return {
+            id: Number(select.value),
+            name: option.getAttribute('data-name') || option.textContent,
+            extension: option.getAttribute('data-ext') || ''
+        };
+    }
+
+    function updateExtensionDisplay() {
+        var language = selectedLanguage();
+        var extension = language ? language.extension : '';
+        if ($('labExtension')) $('labExtension').value = extension;
+        if ($('labProgramsArchiveExtension')) {
+            $('labProgramsArchiveExtension').value = extension;
+        }
+        return language;
+    }
+
+    function requireLanguage(messageId) {
+        var language = updateExtensionDisplay();
+        if (!language || !language.extension) {
+            setMessage(messageId || 'labTasksMessage',
+                'Сначала выберите язык программирования.');
+            return null;
+        }
+        return language;
+    }
+
+    function setMessage(id, text) {
+        var node = $(id);
+        if (node) node.textContent = text || '';
+    }
+
+    // --- источники шагов ---------------------------------------------------
+
+    function syncTaskPanels() {
+        document.querySelectorAll('[data-task-source]').forEach(function (panel) {
+            panel.hidden = panel.dataset.taskSource !== taskSource;
         });
     }
 
-    function renderCases() {
-        var items = visibleCases();
-        var box = $('labCases');
-        if (!items.length) {
-            box.innerHTML = '<div class="lab-muted">Кейсы не найдены. Заполните базу или измените фильтры.</div>';
-            updateCounter();
+    function syncProgramPanels() {
+        document.querySelectorAll('[data-program-source]').forEach(function (panel) {
+            panel.hidden = panel.dataset.programSource !== programSource;
+        });
+    }
+
+    function resetTaskSelection() {
+        selectedGroups = [];
+        selectedCases = [];
+        dbTaskMap = {};
+        updateSelectionState();
+        setMessage('labTasksSummary', 'Задачи не выбраны');
+        setMessage('labProgramsSummary', 'Программы не выбраны');
+    }
+
+    function resetProgramSelection() {
+        selectedCases = [];
+        updateSelectionState();
+        setMessage('labProgramsSummary', 'Программы не выбраны');
+    }
+
+    function buildTreeSelect(container, tree, options) {
+        if (!container) return null;
+        container.hidden = false;
+        return window.DlTreeSelect.init(container, tree, options || {});
+    }
+
+    // --- шаг 1: задачи -----------------------------------------------------
+
+    function loadTaskDlTree() {
+        var courseId = Number($('labTaskCourse').value || 0);
+        if (!courseId) {
+            setMessage('labTaskTreeMsg', 'Укажите курс DL.');
             return;
         }
-        var rows = items.map(function (item) {
-            var checked = selected.has(item.id) ? ' checked' : '';
-            return '<label class="lab-case-row">' +
-                '<input type="checkbox" class="lab-case-check" value="' + item.id + '"' + checked + '>' +
-                '<span class="lab-case-name">' + escapeHtml(item.group) + ' / ' + escapeHtml(item.name) + '</span>' +
-                '<span class="lab-case-codes">' + escapeHtml(codesText(item.codes)) + '</span>' +
-                '<span class="lab-case-flags">' +
-                    (item.has_statement ? '' : '<em title="Условие задачи пустое">без условия</em> ') +
-                    (item.has_reference ? '<em title="Есть правильная программа">с эталоном</em> ' : '') +
-                    (item.labels_status === 'unknown'
-                        ? '<em title="Метки ошибок не загружены">без разметки</em> '
-                        : '') +
-                    '<span class="lab-badge lab-status-' + escapeHtml(item.status) + '">' + escapeHtml(item.status) + '</span>' +
-                '</span>' +
-            '</label>';
+        var button = $('labTaskLoadTreeBtn');
+        button.disabled = true;
+        setMessage('labTaskTreeMsg', 'Загружаю дерево…');
+        postJson(root.dataset.treeUrl, { course_id: courseId })
+            .then(function (data) {
+                if (!data.ok) throw new Error(data.message || 'Не удалось загрузить дерево.');
+                var tree = data.tree || [];
+                taskDlTree = buildTreeSelect($('labTaskDlTree'), tree, {
+                    valueKey: 'nodeId',
+                    onChange: function () {
+                        if (!taskDlTree) return;
+                        var info = taskDlTree.count();
+                        setMessage('labTaskTreeMsg', info.checked
+                            ? 'Выбрано задач: ' + info.checked + ' из ' + info.total
+                            : 'Отметьте задачи в дереве.');
+                    }
+                });
+                setMessage('labTaskTreeMsg', 'Задач в курсе: ' + (data.task_count || 0) +
+                    '. Раскройте папки и отметьте нужные.' +
+                    (data.stale ? ' (дерево из кэша)' : ''));
+            })
+            .catch(function (err) {
+                setMessage('labTaskTreeMsg', err.message);
+            })
+            .finally(function () {
+                button.disabled = false;
+            });
+    }
+
+    function inspectTaskArchive() {
+        var input = $('labTaskArchiveFile');
+        var language = requireLanguage();
+        if (!language) return;
+        if (!input.files || !input.files.length) {
+            setMessage('labTasksMessage', 'Выберите ZIP-архив задач.');
+            return;
+        }
+        var form = new FormData();
+        form.append('archive', input.files[0]);
+        form.append('dataset_key', ($('labTaskArchiveDataset').value || '').trim());
+        var button = $('labTaskArchiveInspectBtn');
+        button.disabled = true;
+        setMessage('labTaskArchiveMsg', 'Разбираю архив…');
+        postForm(root.dataset.tasksArchiveInspectUrl, form)
+            .then(function (data) {
+                if (!data.ok) throw new Error(data.error || 'Не удалось разобрать архив.');
+                taskArchiveToken = data.token;
+                archiveTaskLeafMap = {};
+                collectTaskLeaves(data.tree || []);
+                taskArchiveTree = buildTreeSelect($('labTaskArchiveTree'), data.tree || [], {
+                    valueKey: 'path',
+                    onChange: function () {
+                        if (!taskArchiveTree) return;
+                        var info = taskArchiveTree.count();
+                        setMessage('labTaskArchiveMsg', info.checked
+                            ? 'Выбрано задач: ' + info.checked + ' из ' + info.total
+                            : 'Отметьте задачи из архива.');
+                    }
+                });
+                setMessage('labTaskArchiveMsg', 'Найдено задач: ' + ((data.counts || {}).tasks || 0) +
+                    '. Задача — .txt со ссылкой в первой строке.');
+            })
+            .catch(function (err) {
+                setMessage('labTaskArchiveMsg', err.message);
+            })
+            .finally(function () {
+                button.disabled = false;
+            });
+    }
+
+    function collectTaskLeaves(nodes) {
+        (nodes || []).forEach(function (node) {
+            if (node.is_folder || node.isFolder) {
+                collectTaskLeaves(node.children || []);
+            } else if (node.kind === 'task') {
+                archiveTaskLeafMap[node.path] = node;
+            }
         });
-        box.innerHTML = rows.join('');
-        updateCounter();
     }
 
-    function selectedModelKeys() {
-        return Array.prototype.map.call(
-            document.querySelectorAll('.lab-model:checked'),
-            function (input) { return input.value; }
-        );
+    function searchDbTasks() {
+        var language = updateExtensionDisplay();
+        var button = $('labTaskDbSearchBtn');
+        button.disabled = true;
+        setMessage('labTaskDbMsg', 'Ищу задачи…');
+        postJson(root.dataset.tasksDbUrl, {
+            language_id: language ? language.id : null,
+            dataset: $('labTaskDbDataset').value || '',
+            query: ($('labTaskDbQuery').value || '').trim(),
+            has_statement: $('labTaskDbStatement').checked,
+            has_reference: $('labTaskDbReference').checked
+        }).then(function (data) {
+            if (!data.ok) throw new Error(data.error || 'Не удалось найти задачи.');
+            dbTaskMap = {};
+            (data.groups || []).forEach(function (group) { dbTaskMap[group.id] = group; });
+            var tree = treeFromTasks(data.groups || []);
+            taskDbTree = buildTreeSelect($('labTaskDbTree'), tree, {
+                valueKey: 'nodeId',
+                onChange: function () {
+                    if (!taskDbTree) return;
+                    var info = taskDbTree.count();
+                    setMessage('labTaskDbMsg', info.checked
+                        ? 'Выбрано задач: ' + info.checked + ' из ' + info.total
+                        : 'Отметьте задачи из базы.');
+                }
+            });
+            setMessage('labTaskDbMsg', 'Найдено задач: ' + (data.total || 0) +
+                (data.truncated ? ' (показаны первые ' + (data.groups || []).length + ')' : '') +
+                '.');
+        }).catch(function (err) {
+            setMessage('labTaskDbMsg', err.message);
+        }).finally(function () {
+            button.disabled = false;
+        });
     }
 
-    function updateCounter() {
-        var count = selected.size;
+    function treeFromTasks(groups) {
+        var buckets = {};
+        var order = [];
+        (groups || []).forEach(function (group) {
+            var key = group.dataset || 'Без датасета';
+            if (!buckets[key]) {
+                buckets[key] = { name: key, isFolder: true, nodeId: key, children: [] };
+                order.push(key);
+            }
+            buckets[key].children.push({
+                nodeId: group.id,
+                name: group.name + ' · ' + (group.cases_count || 0) + ' прогр.',
+                isFolder: false
+            });
+        });
+        return order.map(function (key) { return buckets[key]; });
+    }
+
+    function confirmTasks() {
+        var language = null;
+        if (taskSource !== 'db') {
+            language = requireLanguage();
+            if (!language) return;
+        }
+        var message = $('labTasksMessage');
+        message.textContent = 'Сохраняю выбранные задачи…';
+        var request;
+        if (taskSource === 'dl') {
+            var nodeIds = taskDlTree ? taskDlTree.selectedIds() : [];
+            if (!nodeIds.length) {
+                message.textContent = 'Отметьте задачи в дереве DL.';
+                return;
+            }
+            request = postJson(root.dataset.tasksDlUrl, {
+                course_id: Number($('labTaskCourse').value || 0),
+                node_ids: nodeIds,
+                language_id: language.id
+            });
+        } else if (taskSource === 'archive') {
+            var paths = taskArchiveTree ? taskArchiveTree.selectedValues() : [];
+            if (!taskArchiveToken || !paths.length) {
+                message.textContent = 'Разберите архив и отметьте задачи.';
+                return;
+            }
+            request = postJson(root.dataset.tasksArchiveImportUrl, {
+                token: taskArchiveToken,
+                paths: paths,
+                language_id: language.id
+            });
+        } else {
+            var ids = taskDbTree ? taskDbTree.selectedIds() : [];
+            var groups = ids.map(function (id) { return dbTaskMap[id]; }).filter(Boolean);
+            if (!groups.length) {
+                message.textContent = 'Отметьте задачи из базы.';
+                return;
+            }
+            selectedGroups = groups;
+            afterTasksConfirmed();
+            message.textContent = 'Выбрано задач: ' + selectedGroups.length + '.';
+            return;
+        }
+        request.then(function (data) {
+            if (!data.ok) throw new Error(data.error || 'Не удалось сохранить задачи.');
+            selectedGroups = data.groups || [];
+            var errors = data.errors || [];
+            afterTasksConfirmed();
+            if (errors.length) {
+                message.textContent = 'Задачи сохранены, но часть не загрузилась: ' +
+                    errors.length + '. Первая ошибка: ' + (errors[0].error || '—');
+            } else {
+                message.textContent = 'Задачи сохранены: ' + selectedGroups.length + '.';
+            }
+        }).catch(function (err) {
+            message.textContent = err.message;
+        });
+    }
+
+    function afterTasksConfirmed() {
+        resetProgramSelection();
+        var courseIds = {};
+        selectedGroups.forEach(function (group) {
+            if (group.dl_course_id) courseIds[group.dl_course_id] = true;
+        });
+        var ids = Object.keys(courseIds);
+        if ($('labProgramsDbCourse')) {
+            $('labProgramsDbCourse').value = ids.length === 1 ? ids[0] : '';
+        }
+        dbCourseTree = null;
+        dbCourseId = 0;
+        setMessage('labTasksSummary', 'Выбрано задач: ' + selectedGroups.length);
+        if (!programSourceTouched) {
+            programSource = taskSource;
+            syncProgramPanels();
+            document.querySelectorAll('input[name="labProgramSource"]').forEach(function (input) {
+                input.checked = input.value === programSource;
+            });
+        }
+        $('labProgramsStep').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        updateSelectionState();
+    }
+
+    // --- шаг 2: программы --------------------------------------------------
+
+    function caseLeaf(item) {
+        return {
+            nodeId: item.id,
+            name: item.name +
+                (item.labels_status === 'unknown' ? ' · без разметки' : '') +
+                (item.codes && item.codes.length
+                    ? ' · ' + codesText(item.codes) : ''),
+            isFolder: false
+        };
+    }
+
+    function buildProgramTree(cases) {
+        var buckets = {};
+        var order = [];
+        (cases || []).forEach(function (item) {
+            var key = String(item.group_id);
+            if (!buckets[key]) {
+                buckets[key] = { name: item.group || 'Задача', isFolder: true, nodeId: key, children: [] };
+                order.push(key);
+            }
+            buckets[key].children.push(caseLeaf(item));
+        });
+        return order.map(function (key) { return buckets[key]; });
+    }
+
+    function resolveDbCourseId() {
+        var value = Number(($('labProgramsDbCourse') || {}).value || 0);
+        if (value) return value;
+        var ids = {};
+        selectedGroups.forEach(function (group) {
+            if (group.dl_course_id) ids[group.dl_course_id] = true;
+        });
+        var keys = Object.keys(ids);
+        if (keys.length === 1) {
+            $('labProgramsDbCourse').value = keys[0];
+            return Number(keys[0]);
+        }
+        return 0;
+    }
+
+    function loadDbCourseTree() {
+        var course = resolveDbCourseId();
+        if (!course) {
+            setMessage('labProgramsDbCourseMsg',
+                'Укажите courseId: у выбранных задач нет одного общего курса.');
+            return Promise.resolve(false);
+        }
+        if (dbCourseTree && dbCourseId === course) return Promise.resolve(true);
+        setMessage('labProgramsDbCourseMsg', 'Загружаю дерево курса…');
+        return postJson(root.dataset.treeUrl, { course_id: course })
+            .then(function (data) {
+                if (!data.ok) throw new Error(data.message || 'Не удалось загрузить дерево.');
+                dbCourseTree = data.tree || [];
+                dbCourseId = course;
+                setMessage('labProgramsDbCourseMsg', 'Задач в курсе: ' +
+                    (data.task_count || 0) +
+                    '. Программы будут разложены по папкам задач.');
+                return true;
+            })
+            .catch(function (err) {
+                dbCourseTree = null;
+                dbCourseId = 0;
+                setMessage('labProgramsDbCourseMsg', err.message);
+                return false;
+            });
+    }
+
+    function buildCourseProgramsTree(cases) {
+        var nodeByGroup = {};
+        selectedGroups.forEach(function (group) {
+            if (group.dl_node_id) nodeByGroup[group.id] = String(group.dl_node_id);
+        });
+        var byNode = {};
+        var unbound = [];
+        (cases || []).forEach(function (item) {
+            var nodeId = nodeByGroup[item.group_id];
+            if (nodeId) {
+                if (!byNode[nodeId]) byNode[nodeId] = [];
+                byNode[nodeId].push(item);
+            } else {
+                unbound.push(item);
+            }
+        });
+
+        function transform(nodes) {
+            return (nodes || []).map(function (node) {
+                if (node.isFolder || node.is_folder) {
+                    return {
+                        name: node.name || '(папка)',
+                        isFolder: true,
+                        children: transform(node.children || [])
+                    };
+                }
+                var nodeCases = byNode[String(node.nodeId)] || [];
+                if (nodeCases.length) {
+                    // Задача становится раскрываемой папкой с программами.
+                    return {
+                        name: node.name || ('Задача ' + node.nodeId),
+                        isFolder: true,
+                        children: nodeCases.map(caseLeaf)
+                    };
+                }
+                return {
+                    name: (node.name || ('Задача ' + node.nodeId)) + ' · нет программ в базе',
+                    isFolder: false,
+                    nodeId: 'empty-' + node.nodeId,
+                    disabled: true,
+                    disabled_reason: 'В базе нет программ этой задачи'
+                };
+            });
+        }
+
+        var tree = transform(dbCourseTree || []);
+        if (unbound.length) {
+            tree.push({
+                name: 'Без привязки к курсу',
+                isFolder: true,
+                children: unbound.map(caseLeaf)
+            });
+        }
+        return tree;
+    }
+
+    function fetchDlPrograms() {
+        var language = requireLanguage('labProgramsMessage');
+        if (!language) return;
+        if (!selectedGroups.length) {
+            setMessage('labProgramsMessage', 'Сначала подтвердите задачи на шаге 1.');
+            return;
+        }
+        var groupIds = selectedGroups
+            .filter(function (group) { return group.dl_node_id; })
+            .map(function (group) { return group.id; });
+        if (!groupIds.length) {
+            setMessage('labProgramsMessage', 'У выбранных задач нет nid/cid DL — программы из DL недоступны.');
+            return;
+        }
+        var button = $('labProgramsDlFetchBtn');
+        button.disabled = true;
+        setMessage('labProgramsDlMsg', 'Запрашиваю программы из DL…');
+        postJson(root.dataset.programsDlFetchUrl, {
+            group_ids: groupIds,
+            extension: language.extension,
+            limit_per_task: Math.max(0, Number($('labProgramLimit').value || 0))
+        }).then(function (data) {
+            if (!data.ok) throw new Error(data.error || 'Не удалось получить программы.');
+            dlProgramMap = {};
+            var treeBuckets = {};
+            var order = [];
+            (data.programs || []).forEach(function (program, index) {
+                dlProgramMap[index] = program;
+                var key = String(program.group_id);
+                if (!treeBuckets[key]) {
+                    treeBuckets[key] = {
+                        name: program.group_name || 'Задача',
+                        isFolder: true,
+                        nodeId: key,
+                        children: []
+                    };
+                    order.push(key);
+                }
+                treeBuckets[key].children.push({
+                    nodeId: index,
+                    name: program.name + (program.queue_id ? ' · очередь ' + program.queue_id : ''),
+                    isFolder: false
+                });
+            });
+            programDlTree = buildTreeSelect($('labProgramsDlTree'), order.map(function (key) {
+                return treeBuckets[key];
+            }), {
+                valueKey: 'nodeId',
+                onChange: function () {
+                    if (!programDlTree) return;
+                    var info = programDlTree.count();
+                    setMessage('labProgramsDlMsg', info.checked
+                        ? 'Выбрано программ: ' + info.checked + ' из ' + info.total
+                        : 'Отметьте программы.');
+                }
+            });
+            var errors = data.errors || [];
+            setMessage('labProgramsDlMsg', 'Получено программ: ' + (data.programs || []).length +
+                (errors.length ? '. Ошибок по задачам: ' + errors.length : '') + '.');
+        }).catch(function (err) {
+            setMessage('labProgramsDlMsg', err.message);
+        }).finally(function () {
+            button.disabled = false;
+        });
+    }
+
+    function confirmDlPrograms() {
+        var language = requireLanguage('labProgramsMessage');
+        if (!language) return;
+        var indexes = programDlTree ? programDlTree.selectedValues().map(Number) : [];
+        var programs = indexes.map(function (index) { return dlProgramMap[index]; }).filter(Boolean);
+        if (!programs.length) {
+            setMessage('labProgramsMessage', 'Отметьте программы из DL.');
+            return;
+        }
+        savePrograms(root.dataset.programsDlImportUrl, {
+            programs: programs,
+            language_id: language.id
+        });
+    }
+
+    function inspectProgramArchive() {
+        var language = requireLanguage('labProgramsMessage');
+        if (!language) return;
+        var input = $('labProgramsArchiveFile');
+        if (!input.files || !input.files.length) {
+            setMessage('labProgramsMessage', 'Выберите ZIP-архив программ.');
+            return;
+        }
+        var form = new FormData();
+        form.append('archive', input.files[0]);
+        form.append('extension', language.extension);
+        form.append('group_ids', JSON.stringify(selectedGroups.map(function (group) {
+            return group.id;
+        })));
+        var button = $('labProgramsArchiveInspectBtn');
+        button.disabled = true;
+        setMessage('labProgramsArchiveMsg', 'Разбираю архив…');
+        postForm(root.dataset.programsArchiveInspectUrl, form)
+            .then(function (data) {
+                if (!data.ok) throw new Error(data.error || 'Не удалось разобрать архив.');
+                programArchiveToken = data.token;
+                archiveProgramLeafMap = {};
+                programFolderMapping = {};
+                collectProgramLeaves(data.tree || []);
+                programArchiveTree = buildTreeSelect($('labProgramsArchiveTree'), data.tree || [], {
+                    valueKey: 'path',
+                    onChange: function () {
+                        if (!programArchiveTree) return;
+                        var info = programArchiveTree.count();
+                        setMessage('labProgramsArchiveMsg', info.checked
+                            ? 'Выбрано программ: ' + info.checked + ' из ' + info.total
+                            : 'Отметьте программы из архива.');
+                    }
+                });
+                renderProgramMapping(data.tree || []);
+                setMessage('labProgramsArchiveMsg', 'Файлов с расширением ' +
+                    language.extension + ': ' + ((data.counts || {}).files || 0) + '.');
+            })
+            .catch(function (err) {
+                setMessage('labProgramsArchiveMsg', err.message);
+            })
+            .finally(function () {
+                button.disabled = false;
+            });
+    }
+
+    function collectProgramLeaves(nodes) {
+        (nodes || []).forEach(function (node) {
+            if (node.is_folder || node.isFolder) {
+                collectProgramLeaves(node.children || []);
+            } else if (node.kind === 'program') {
+                archiveProgramLeafMap[node.path] = node;
+            }
+        });
+    }
+
+    function renderProgramMapping(tree) {
+        var panel = $('labProgramsMapping');
+        if (!panel) return;
+        var folders = {};
+        Object.keys(archiveProgramLeafMap).forEach(function (path) {
+            var leaf = archiveProgramLeafMap[path];
+            var folder = leaf.folder_path || '';
+            if (!folders[folder]) folders[folder] = leaf;
+        });
+        var folderKeys = Object.keys(folders).sort();
+        if (!folderKeys.length) {
+            panel.hidden = true;
+            panel.innerHTML = '';
+            return;
+        }
+        var rows = ['<h3 class="lab-subhead">Куда отнести программы из архива</h3>'];
+        folderKeys.forEach(function (folder) {
+            var leaf = folders[folder];
+            var suggested = leaf.suggested_group_id || '';
+            programFolderMapping[folder] = suggested ? Number(suggested) : null;
+            var options = ['<option value="">— выберите задачу —</option>'].concat(
+                selectedGroups.map(function (group) {
+                    var selected = String(group.id) === String(suggested) ? ' selected' : '';
+                    return '<option value="' + group.id + '"' + selected + '>' +
+                        escapeHtml(group.name) + '</option>';
+                })
+            );
+            rows.push(
+                '<label class="lab-field lab-map-row">' +
+                '<span>' + (folder ? 'Папка «' + escapeHtml(folder) + '»' : 'Корень архива') + '</span>' +
+                '<select class="lab-map-select" data-folder="' + escapeHtml(folder) + '">' +
+                options.join('') + '</select></label>'
+            );
+        });
+        panel.innerHTML = rows.join('');
+        panel.hidden = false;
+        panel.querySelectorAll('.lab-map-select').forEach(function (select) {
+            select.addEventListener('change', function () {
+                programFolderMapping[select.dataset.folder] = select.value
+                    ? Number(select.value) : null;
+            });
+        });
+    }
+
+    function confirmArchivePrograms() {
+        var language = requireLanguage('labProgramsMessage');
+        if (!language) return;
+        var paths = programArchiveTree ? programArchiveTree.selectedValues() : [];
+        if (!programArchiveToken || !paths.length) {
+            setMessage('labProgramsMessage', 'Разберите архив и отметьте программы.');
+            return;
+        }
+        var selections = [];
+        var missing = {};
+        paths.forEach(function (path) {
+            var leaf = archiveProgramLeafMap[path];
+            if (!leaf) return;
+            var folder = leaf.folder_path || '';
+            var groupId = programFolderMapping[folder] || leaf.suggested_group_id;
+            if (!groupId) {
+                missing[folder] = true;
+                return;
+            }
+            selections.push({ path: path, group_id: Number(groupId) });
+        });
+        var missingFolders = Object.keys(missing);
+        if (missingFolders.length) {
+            setMessage('labProgramsMessage', 'Укажите задачу для папки: ' +
+                missingFolders.map(function (folder) {
+                    return folder || 'корень архива';
+                }).join(', '));
+            return;
+        }
+        savePrograms(root.dataset.programsArchiveImportUrl, {
+            token: programArchiveToken,
+            selections: selections,
+            language_id: language.id
+        });
+    }
+
+    function searchDbPrograms() {
+        var language = updateExtensionDisplay();
+        if (!selectedGroups.length) {
+            setMessage('labProgramsMessage', 'Сначала подтвердите задачи на шаге 1.');
+            return;
+        }
+        var button = $('labProgramsDbSearchBtn');
+        button.disabled = true;
+        setMessage('labProgramsDbMsg', 'Ищу программы…');
+        var course = resolveDbCourseId();
+        var treeReady = course ? loadDbCourseTree() : Promise.resolve(false);
+        treeReady.then(function () {
+            return postJson(root.dataset.programsDbUrl, {
+                group_ids: selectedGroups.map(function (group) { return group.id; }),
+                language_id: language ? language.id : null,
+                status: $('labProgramsDbStatus').value || '',
+                labels_status: $('labProgramsDbLabels').value || '',
+                baseline_status: $('labProgramsDbBaseline').value || '',
+                code: $('labProgramsDbCode').value || null,
+                query: ($('labProgramsDbQuery').value || '').trim()
+            });
+        }).then(function (data) {
+            if (!data.ok) throw new Error(data.error || 'Не удалось найти программы.');
+            dbProgramMap = {};
+            (data.cases || []).forEach(function (item) { dbProgramMap[item.id] = item; });
+            var tree = (dbCourseTree && dbCourseId)
+                ? buildCourseProgramsTree(data.cases || [])
+                : buildProgramTree(data.cases || []);
+            programDbTree = buildTreeSelect($('labProgramsDbTree'), tree, {
+                valueKey: 'nodeId',
+                onChange: function () {
+                    if (!programDbTree) return;
+                    var info = programDbTree.count();
+                    setMessage('labProgramsDbMsg', info.checked
+                        ? 'Выбрано программ: ' + info.checked + ' из ' + info.total
+                        : 'Отметьте программы из базы.');
+                }
+            });
+            var labeled = (data.cases || []).filter(function (item) {
+                return item.labels_status !== 'unknown';
+            }).length;
+            setMessage('labProgramsDbMsg', 'Найдено программ: ' + (data.total || 0) +
+                ', с разметкой среди показанных: ' + labeled +
+                ' из ' + (data.cases || []).length +
+                (data.truncated ? ' (показаны первые ' + (data.cases || []).length + ')' : '') +
+                '. ' + ((dbCourseTree && dbCourseId)
+                    ? 'Показано полное дерево курса ' + dbCourseId + '.'
+                    : 'Дерево курса не загружено — показаны группы задач.') +
+                ' Без разметки точность/полнота не считаются.');
+        }).catch(function (err) {
+            setMessage('labProgramsDbMsg', err.message);
+        }).finally(function () {
+            button.disabled = false;
+        });
+    }
+
+    function confirmDbPrograms() {
+        var ids = programDbTree ? programDbTree.selectedIds() : [];
+        var cases = ids.map(function (id) { return dbProgramMap[id]; }).filter(Boolean);
+        if (!cases.length) {
+            setMessage('labProgramsMessage', 'Отметьте программы из базы.');
+            return;
+        }
+        selectedCases = cases;
+        afterProgramsConfirmed();
+        setMessage('labProgramsMessage', 'Выбрано программ: ' + selectedCases.length + '.');
+    }
+
+    function savePrograms(url, payload) {
+        var message = $('labProgramsMessage');
+        message.textContent = 'Сохраняю выбранные программы…';
+        postJson(url, payload).then(function (data) {
+            if (!data.ok) throw new Error(data.error || 'Не удалось сохранить программы.');
+            selectedCases = data.cases || [];
+            afterProgramsConfirmed();
+            message.textContent = 'Программы сохранены: ' + selectedCases.length + '.';
+        }).catch(function (err) {
+            message.textContent = err.message;
+        });
+    }
+
+    function afterProgramsConfirmed() {
+        setMessage('labProgramsSummary', 'Выбрано программ: ' + selectedCases.length);
+        updateSelectionState();
+        $('labRunForm').querySelector('#labPrompt').scrollIntoView({
+            behavior: 'smooth', block: 'start'
+        });
+    }
+
+    function updateSelectionState() {
+        var count = selectedCases.length;
         var models = selectedModelKeys();
-        var visible = visibleCases().length;
-        $('labCaseCounter').textContent = 'выбрано: ' + count;
-        if ($('labVisibleCount')) {
-            $('labVisibleCount').textContent = 'Видимых программ: ' + visible;
+        if ($('labProgramsCounter')) {
+            $('labProgramsCounter').textContent = 'выбрано: ' + count;
+        }
+        if ($('labProgramsSummary')) {
+            $('labProgramsSummary').textContent = count
+                ? 'Выбрано программ: ' + count
+                : 'Программы не выбраны';
+        }
+        if ($('labSelectionSummary')) {
+            $('labSelectionSummary').textContent = count
+                ? 'Выбрано программ: ' + count + ' · моделей: ' + models.length
+                : 'Ничего не выбрано';
         }
         if ($('labModelCount')) {
             $('labModelCount').textContent = 'выбрано моделей: ' + models.length;
@@ -184,169 +933,66 @@
             $('labSelectAllModels').checked = models.length > 0 && models.length === allModels.length;
             $('labSelectAllModels').indeterminate = models.length > 0 && models.length < allModels.length;
         }
-        $('labSelectionSummary').textContent = count
-            ? 'Выбрано программ: ' + count + ' · моделей: ' + models.length
-            : 'Ничего не выбрано';
         var warning = $('labCostWarning');
-        warning.hidden = count <= 20;
-        if (count > 20) {
-            warning.textContent = 'Внимание: ' + count + ' программ × ' +
-                Math.max(models.length, 1) + ' модель(ей) = ' +
-                (count * Math.max(models.length, 1)) +
-                ' вызовов модели. Это долго и тратит токены.';
+        if (warning) {
+            warning.hidden = count <= 20;
+            if (count > 20) {
+                warning.textContent = 'Внимание: ' + count + ' программ × ' +
+                    Math.max(models.length, 1) + ' модель(ей) = ' +
+                    (count * Math.max(models.length, 1)) +
+                    ' вызовов модели. Это долго и тратит токены.';
+            }
         }
-        $('labStartBtn').disabled = count === 0 || models.length === 0;
+        if ($('labStartBtn')) {
+            $('labStartBtn').disabled = count === 0 || models.length === 0;
+        }
     }
 
-    function setSelection(ids, checked) {
-        ids.forEach(function (id) {
-            if (checked) selected.add(id); else selected.delete(id);
-        });
-        renderCases();
+    function selectedModelKeys() {
+        return Array.prototype.map.call(
+            document.querySelectorAll('.lab-model:checked'),
+            function (input) { return input.value; }
+        );
     }
 
     // --- запуск и статус --------------------------------------------------
 
-    function syncSourcePanels() {
-        var checked = document.querySelector('input[name="labSource"]:checked');
-        var source = checked ? checked.value : 'dl';
-        document.querySelectorAll('.lab-source-panel').forEach(function (panel) {
-            panel.hidden = panel.dataset.source !== source;
-        });
-    }
-
-    function bindArchiveDrop() {
-        var drop = $('labArchiveDrop');
-        var input = $('labArchiveFile');
-        if (!drop || !input) return;
-        ['dragenter', 'dragover'].forEach(function (name) {
-            drop.addEventListener(name, function (event) {
-                event.preventDefault();
-                drop.classList.add('lab-dropzone-active');
-            });
-        });
-        ['dragleave', 'drop'].forEach(function (name) {
-            drop.addEventListener(name, function () {
-                drop.classList.remove('lab-dropzone-active');
-            });
-        });
-        drop.addEventListener('drop', function (event) {
-            event.preventDefault();
-            if (event.dataTransfer && event.dataTransfer.files.length) {
-                input.files = event.dataTransfer.files;
-                $('labArchiveDrop').querySelector('em').textContent =
-                    event.dataTransfer.files[0].name;
-            }
-        });
-        input.addEventListener('change', function () {
-            if (input.files && input.files.length) {
-                drop.querySelector('em').textContent = input.files[0].name;
-            }
-        });
-    }
-
-    function importArchive() {
-        var input = $('labArchiveFile');
-        var message = $('labImportArchiveMessage');
-        if (!input.files || !input.files.length) {
-            message.textContent = 'Выберите ZIP-архив.';
-            return;
-        }
-        var form = new FormData();
-        form.append('archive', input.files[0]);
-        form.append('dataset_key', ($('labArchiveDataset').value || '').trim());
-        $('labImportArchiveBtn').disabled = true;
-        message.textContent = 'Распаковываю и импортирую…';
-        postForm(root.dataset.importArchiveUrl, form)
-            .then(function (data) {
-                if (!data.ok) throw new Error(data.error || 'Не удалось импортировать.');
-                var counts = data.counts || {};
-                message.textContent = 'Импортировано: задач — ' + (counts.groups || 0) +
-                    ', программ — ' + (counts.cases || 0) +
-                    ', с метками — ' + (counts.labeled_cases || 0) +
-                    ', с правильной программой — ' + (counts.groups_with_reference || 0) +
-                    '. Обновляю страницу…';
-                setTimeout(function () { window.location.reload(); }, 1200);
-            })
-            .catch(function (err) {
-                message.textContent = err.message;
-            })
-            .finally(function () {
-                $('labImportArchiveBtn').disabled = false;
-            });
-    }
-
-    function importApi() {
-        var message = $('labImportApiMessage');
-        var course = Number($('labApiCourse').value || 0);
-        if (!course) {
-            message.textContent = 'Укажите id курса DL.';
-            return;
-        }
-        var nodes = ($('labApiNodes').value || '').trim();
-        var payload = {
-            course_id: course,
-            folder_node_id: $('labApiFolder').value || null,
-            node_ids: nodes ? nodes.split(/[\s,]+/).filter(Boolean) : [],
-            extension: $('labApiExtension').value || '.mpc',
-            // 0 — все программы без ограничения.
-            limit_per_task: Math.max(0, Number($('labApiLimit').value || 0))
-        };
-        $('labImportApiBtn').disabled = true;
-        message.textContent = 'Запрашиваю задачи и посылки из DL…';
-        postJson(root.dataset.importApiUrl, payload)
-            .then(function (data) {
-                if (!data.ok) throw new Error(data.error || 'Не удалось импортировать.');
-                var counts = data.counts || {};
-                message.textContent = 'Импортировано: задач — ' + (counts.groups || 0) +
-                    ', программ — ' + (counts.cases || 0) +
-                    ' (без разметки), с правильной программой — ' +
-                    (counts.groups_with_reference || 0) + '. Обновляю страницу…';
-                setTimeout(function () { window.location.reload(); }, 1200);
-            })
-            .catch(function (err) {
-                message.textContent = err.message;
-            })
-            .finally(function () {
-                $('labImportApiBtn').disabled = false;
-            });
+    function syncRepairOptions() {
+        // Конвейер всегда detect_repair_test; настраивается только фиксер.
+        var fixedModel = $('labFixerMode').value === 'fixed_model';
+        if ($('labFixerModelField')) $('labFixerModelField').hidden = !fixedModel;
     }
 
     function startRun() {
-        var models = Array.prototype.map.call(
-            document.querySelectorAll('.lab-model:checked'),
-            function (input) { return input.value; }
-        );
+        var models = selectedModelKeys();
         if (!models.length) {
-            $('labStartMessage').textContent = 'Выберите хотя бы одну модель.';
+            setMessage('labStartMessage', 'Выберите хотя бы одну модель.');
             return;
         }
-        if (!selected.size) {
-            $('labStartMessage').textContent = 'Выберите хотя бы один кейс.';
+        if (!selectedCases.length) {
+            setMessage('labStartMessage', 'Сначала подтвердите программы на шаге 2.');
             return;
         }
         $('labStartBtn').disabled = true;
-        $('labStartMessage').textContent = 'Запускаю…';
+        setMessage('labStartMessage', 'Запускаю…');
         postJson(root.dataset.startUrl, {
+            run_name: ($('labRunName').value || '').trim(),
             prompt_id: $('labPrompt').value || null,
             model_keys: models,
-            case_ids: Array.from(selected),
-            ui_language: $('labUiLanguage').value,
-            include_eval_suffix: $('labEvalSuffix').checked,
-            pipeline: $('labPipeline').value,
+            case_ids: selectedCases.map(function (item) { return item.id; }),
             fixer_mode: $('labFixerMode').value,
             fixer_model_key: $('labFixerModel').value || '',
             max_repair_attempts: Number($('labAttempts').value || 1),
             reference_mode: $('labReferenceMode').value
         }).then(function (data) {
             if (!data.ok) throw new Error(data.error || 'Не удалось запустить прогон.');
-            $('labStartMessage').textContent = 'Прогон запущен.';
+            setMessage('labStartMessage', 'Прогон запущен.');
             openRun(data.run_id);
             refreshRecentRuns();
         }).catch(function (err) {
-            $('labStartMessage').textContent = err.message;
+            setMessage('labStartMessage', err.message);
         }).finally(function () {
-            updateCounter();
+            updateSelectionState();
         });
     }
 
@@ -393,9 +1039,13 @@
     }
 
     function renderSnapshot(snapshot) {
-        var metaParts = [snapshot.prompt_name || 'По умолчанию'];
+        var metaParts = [snapshot.run_name || snapshot.prompt_name || 'По умолчанию'];
         if (snapshot.model_titles && snapshot.model_titles.length) {
             metaParts.push(snapshot.model_titles.join(', '));
+        }
+        if (snapshot.language_name || snapshot.topic_name) {
+            metaParts.push((snapshot.language_name || '—') + ' · ' +
+                (snapshot.topic_name || 'Без темы'));
         }
         metaParts.push(snapshot.case_count + ' кейсов');
         metaParts.push(statusText(snapshot.status));
@@ -441,25 +1091,49 @@
     }
 
     function renderSummary(report) {
-        var tbody = $('labSummary').querySelector('tbody');
         var models = report.models || [];
+        var overall = report.overall || {};
+        var note = $('labReportNote');
+        if (note) {
+            note.textContent = (overall.unscored || overall.invalid)
+                ? 'Без разметки ошибок: ' + (overall.unscored || 0) +
+                  ' · не ошибочных (прошли DL): ' + (overall.invalid || 0) +
+                  '. Для кейсов без error_N.txt точность и полнота не считаются — ' +
+                  'видны только коды, которые называла модель.'
+                : '';
+        }
+        var tbody = $('labSummary').querySelector('tbody');
         if (!models.length) {
-            tbody.innerHTML = '<tr><td colspan="13" class="lab-muted">Пока нет завершённых пар.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="lab-muted">Пока нет завершённых пар.</td></tr>';
+        } else {
+            tbody.innerHTML = models.map(function (item) {
+                var repair = item.repair || {};
+                return '<tr>' +
+                    '<td>' + escapeHtml(item.model_title || item.model_key) + '</td>' +
+                    '<td>' + item.cases + '</td>' +
+                    '<td>' + item.errors + '</td>' +
+                    '<td>' + (item.invalid || 0) + '</td>' +
+                    '<td>' + item.exact + '</td>' +
+                    '<td>' + fmtNum(item.precision) + '</td>' +
+                    '<td>' + fmtNum(item.recall) + '</td>' +
+                    '<td>' + fmtPercent(repair.pass_at_1) + '</td>' +
+                '</tr>';
+            }).join('');
+        }
+
+        var detailsBody = $('labSummaryDetails') ? $('labSummaryDetails').querySelector('tbody') : null;
+        if (!detailsBody) return;
+        if (!models.length) {
+            detailsBody.innerHTML = '<tr><td colspan="7" class="lab-muted">Пока нет завершённых пар.</td></tr>';
             return;
         }
-        tbody.innerHTML = models.map(function (item) {
+        detailsBody.innerHTML = models.map(function (item) {
             var repair = item.repair || {};
             return '<tr>' +
                 '<td>' + escapeHtml(item.model_title || item.model_key) + '</td>' +
-                '<td>' + item.cases + '</td>' +
-                '<td>' + item.errors + '</td>' +
                 '<td>' + (item.unscored || 0) + '</td>' +
-                '<td>' + item.exact + '</td>' +
                 '<td>' + fmtPercent(item.exact_rate) + '</td>' +
-                '<td>' + fmtNum(item.precision) + '</td>' +
-                '<td>' + fmtNum(item.recall) + '</td>' +
                 '<td>' + fmtNum(item.f1) + '</td>' +
-                '<td>' + fmtPercent(repair.pass_at_1) + '</td>' +
                 '<td>' + fmtPercent(repair.pass_at_n) + '</td>' +
                 '<td>' + fmtNum(item.avg_duration, 2) + ' с</td>' +
                 '<td>' + item.tokens + '</td>' +
@@ -468,8 +1142,6 @@
     }
 
     function renderCodeStats(report) {
-        // «Какие ошибки были»: по каждой модели — коды с ожиданием/лишними.
-        // Сортировка: сначала самые пропускаемые (missed desc), затем модель код.
         var table = $('labCodeStats');
         if (!table) return;
         var tbody = table.querySelector('tbody');
@@ -480,7 +1152,7 @@
                 var stat = perCode[code] || {};
                 var expected = stat.expected || 0;
                 var extra = stat.extra || 0;
-                if (!expected && !extra) return;  // код в прогоне не встречался
+                if (!expected && !extra) return;
                 rows.push({
                     model: model.model_title || model.model_key,
                     code: Number(code),
@@ -499,7 +1171,7 @@
             return a.code - b.code;
         });
         if (!rows.length) {
-            tbody.innerHTML = '<tr><td colspan="8" class="lab-muted">Нет кодов с ожиданием или лишними (нет разметки / ещё нет пар).</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="lab-muted">Пока нечего показать: нет разметки или ещё нет завершённых пар.</td></tr>';
             return;
         }
         tbody.innerHTML = rows.map(function (row) {
@@ -517,8 +1189,6 @@
     }
 
     function renderDetectedCodes(report) {
-        // «Что находили модели»: частота кодов в ответах; работает без
-        // разметки (detected_codes в отчёте, есть и у unscored кейсов).
         var table = $('labDetectedCodes');
         if (!table) return;
         var tbody = table.querySelector('tbody');
@@ -558,47 +1228,63 @@
         }).join('');
     }
 
+    function detailButton(item) {
+        return '<button type="button" class="lab-btn lab-btn-sm lab-detail-btn" data-result-id="' +
+            item.id + '">Детали</button>';
+    }
+
     function renderResults(snapshot) {
-        var onlyProblems = $('labOnlyProblems').checked;
         var results = snapshot.results || [];
         var tbody = $('labResults').querySelector('tbody');
-        var rows = results.filter(function (item) {
-            if (!onlyProblems) return true;
-            return item.status !== 'ok' || !item.exact_match;
-        });
-        if (!rows.length) {
-            tbody.innerHTML = '<tr><td colspan="14" class="lab-muted">Нет строк по текущему фильтру.</td></tr>';
+        if (!results.length) {
+            tbody.innerHTML = '<tr><td colspan="6" class="lab-muted">Результатов пока нет.</td></tr>';
             return;
         }
-        tbody.innerHTML = rows.map(function (item) {
+        tbody.innerHTML = results.map(function (item) {
+            var caseCell = escapeHtml(item.group_name) + ' / ' + escapeHtml(item.case_name);
+            var modelCell = escapeHtml(item.model_title || item.model_key);
+            var sentCell = escapeHtml(fmtSent(item.sent_at));
+
             if (item.status !== 'ok') {
                 return '<tr class="lab-row-error">' +
-                    '<td>' + escapeHtml(item.group_name) + ' / ' + escapeHtml(item.case_name) + '</td>' +
-                    '<td>' + escapeHtml(item.model_title || item.model_key) + '</td>' +
-                    '<td colspan="10">' + escapeHtml(item.error_message || 'Ошибка вызова') + '</td>' +
-                    '<td><button type="button" class="lab-btn lab-btn-sm lab-detail-btn" data-result-id="' + item.id + '">Детали</button></td>' +
+                    '<td>' + caseCell + '</td>' +
+                    '<td>' + modelCell + '</td>' +
+                    '<td class="lab-sent">' + sentCell + '</td>' +
+                    '<td class="lab-errors-count">—</td>' +
+                    '<td>' + escapeHtml(item.error_message || 'Ошибка вызова') +
+                        ' ' + detailButton(item) + '</td>' +
+                    '<td>—</td>' +
                 '</tr>';
             }
-            var exact = item.metrics_status === 'unscored'
-                ? '<span class="lab-badge lab-partial">без разметки</span>'
-                : (item.exact_match
-                    ? '<span class="lab-badge lab-exact">exact</span>'
-                    : '<span class="lab-badge lab-partial">partial</span>');
+            if (item.metrics_status === 'invalid') {
+                return '<tr class="lab-row-invalid">' +
+                    '<td>' + caseCell + '</td>' +
+                    '<td>' + modelCell + '</td>' +
+                    '<td class="lab-sent">' + sentCell + '</td>' +
+                    '<td class="lab-errors-count">—</td>' +
+                    '<td>Модель не вызывалась ' + detailButton(item) + '</td>' +
+                    '<td>' + toneBadge('neutral', 'Прошла DL — не ошибочная') + '</td>' +
+                '</tr>';
+            }
+
+            var errorsCount = (item.parsed_codes || []).length;
+            var fixBadge = toneBadge(toneForFix(item.fix_status),
+                item.fix_status_display || '—');
+            var fixNote = shortText(item.fix_error, 80);
+            var dlBadge = toneBadge(toneForDl(item.dl_status),
+                item.dl_status_display || '—');
+            var dlNote = shortText(item.dl_comment, 120);
             return '<tr>' +
-                '<td>' + escapeHtml(item.group_name) + ' / ' + escapeHtml(item.case_name) + '</td>' +
-                '<td>' + escapeHtml(item.model_title || item.model_key) + '</td>' +
-                '<td>' + escapeHtml(codesText(item.expected_codes)) + '</td>' +
-                '<td>' + escapeHtml(codesText(item.parsed_codes)) + '</td>' +
-                '<td>' + escapeHtml(codesText(item.matched_codes)) + '</td>' +
-                '<td>' + escapeHtml(codesText(item.missed_codes)) + '</td>' +
-                '<td>' + escapeHtml(codesText(item.extra_codes)) + '</td>' +
-                '<td>' + exact + '</td>' +
-                '<td>' + fmtNum(item.precision) + '</td>' +
-                '<td>' + fmtNum(item.recall) + '</td>' +
-                '<td>' + fmtNum(item.f1) + '</td>' +
-                '<td>' + escapeHtml(item.fix_status || '—') + '</td>' +
-                '<td>' + escapeHtml(item.dl_status || '—') + '</td>' +
-                '<td><button type="button" class="lab-btn lab-btn-sm lab-detail-btn" data-result-id="' + item.id + '">Детали</button></td>' +
+                '<td>' + caseCell + '</td>' +
+                '<td>' + modelCell + '</td>' +
+                '<td class="lab-sent">' + sentCell + '</td>' +
+                '<td class="lab-errors-count">' + errorsCount + '</td>' +
+                '<td>' + fixBadge +
+                    (fixNote ? ' <span class="lab-muted">' + escapeHtml(fixNote) + '</span>' : '') +
+                    ' ' + detailButton(item) + '</td>' +
+                '<td>' + dlBadge +
+                    (dlNote ? ' <span class="lab-muted">' + escapeHtml(dlNote) + '</span>' : '') +
+                '</td>' +
             '</tr>';
         }).join('');
     }
@@ -611,21 +1297,26 @@
                 var dialog = $('labDetail');
                 $('labDetailTitle').textContent = r.group_name + ' / ' + r.case_name + ' — ' + r.model_title;
                 var metrics = 'Ожидалось: ' + codesText(r.expected_codes) +
-                    ' · Найдено: ' + codesText(r.parsed_codes) +
-                    ' · Пропущено: ' + codesText(r.missed_codes) +
+                    ' · Нашла: ' + codesText(r.parsed_codes) +
+                    ' · Пропустила: ' + codesText(r.missed_codes) +
                     ' · Лишние: ' + codesText(r.extra_codes) +
-                    ' · P=' + fmtNum(r.precision) + ' R=' + fmtNum(r.recall) + ' F1=' + fmtNum(r.f1);
+                    ' · Точность: ' + fmtNum(r.precision) +
+                    ' · Полнота: ' + fmtNum(r.recall) +
+                    ' · F1: ' + fmtNum(r.f1);
                 var extra = '';
                 if (r.reference_used) {
                     extra += '<div class="lab-muted">Подана правильная программа (' +
-                        escapeHtml(r.reference_source || '—') + ').</div>';
+                        escapeHtml(REFERENCE_SOURCE_LABELS[r.reference_source] ||
+                            r.reference_source || '—') + ').</div>';
                 }
                 if (r.fix_status && r.fix_status !== 'skipped') {
-                    extra += '<h4>Исправленный код (' + escapeHtml(r.fix_status) + ')</h4>' +
+                    extra += '<h4>Исправленный код — ' +
+                        escapeHtml(r.fix_status_display || r.fix_status) + '</h4>' +
                         '<pre>' + escapeHtml(r.fixed_code || r.fix_error || '') + '</pre>';
                 }
                 if (r.dl_status && r.dl_status !== 'not_run') {
-                    extra += '<h4>DL: ' + escapeHtml(r.dl_status) + '</h4>' +
+                    extra += '<h4>Проверка DL — ' +
+                        escapeHtml(r.dl_status_display || r.dl_status) + '</h4>' +
                         '<pre>' + escapeHtml(r.dl_comment || '') + '</pre>';
                 }
                 $('labDetailBody').innerHTML =
@@ -696,9 +1387,6 @@
     }
 
     function refreshRecentRuns() {
-        // Лёгкое обновление списка «Процессы»: перезагружаем страницу нельзя —
-        // пользователь мог выбрать кейсы. Достаточно добавить строку текущего
-        // прогона; полный список обновится при следующем открытии страницы.
         var tbody = $('labRecentRuns').querySelector('tbody');
         if (!currentRunId) return;
         var existing = tbody.querySelector('[data-run-id="' + currentRunId + '"]');
@@ -708,6 +1396,7 @@
         var row = document.createElement('tr');
         row.setAttribute('data-run-id', currentRunId);
         row.innerHTML = '<td>только что</td><td>—</td><td>—</td><td>—</td>' +
+            '<td>—</td><td>—</td>' +
             '<td><span class="lab-badge lab-status-running">выполняется</span></td>' +
             '<td><button type="button" class="lab-btn lab-btn-sm lab-show-run" data-run-id="' +
             escapeHtml(currentRunId) + '">Открыть</button></td>';
@@ -716,58 +1405,80 @@
 
     // --- события ----------------------------------------------------------
 
-    document.querySelectorAll('input[name="labSource"]').forEach(function (input) {
-        input.addEventListener('change', syncSourcePanels);
+    $('labLanguage').addEventListener('change', function () {
+        updateExtensionDisplay();
+        resetTaskSelection();
+        resetProgramSelection();
+        taskArchiveToken = '';
+        programArchiveToken = '';
+        if (taskArchiveTree) { $('labTaskArchiveTree').innerHTML = ''; $('labTaskArchiveTree').hidden = true; }
+        if (programArchiveTree) { $('labProgramsArchiveTree').innerHTML = ''; $('labProgramsArchiveTree').hidden = true; }
+        if ($('labProgramsMapping')) { $('labProgramsMapping').innerHTML = ''; $('labProgramsMapping').hidden = true; }
     });
-    syncSourcePanels();
+    updateExtensionDisplay();
+
+    document.querySelectorAll('input[name="labTaskSource"]').forEach(function (input) {
+        input.addEventListener('change', function () {
+            taskSource = input.value;
+            syncTaskPanels();
+            resetTaskSelection();
+        });
+    });
+    document.querySelectorAll('input[name="labProgramSource"]').forEach(function (input) {
+        input.addEventListener('change', function () {
+            programSource = input.value;
+            programSourceTouched = true;
+            syncProgramPanels();
+            resetProgramSelection();
+        });
+    });
+    syncTaskPanels();
+    syncProgramPanels();
+
     var runForm = $('labRunForm');
     if (runForm) {
-        // Enter в полях формы не должен перезагружать страницу.
         runForm.addEventListener('submit', function (event) {
             event.preventDefault();
             startRun();
         });
     }
-    $('labFilterGroup').addEventListener('change', renderCases);
-    $('labFilterStatus').addEventListener('change', renderCases);
-    $('labFilterSearch').addEventListener('input', renderCases);
-    $('labFilterStatement').addEventListener('change', renderCases);
-    $('labCases').addEventListener('change', function (event) {
-        var input = event.target;
-        if (!input.classList.contains('lab-case-check')) return;
-        if (input.checked) selected.add(Number(input.value));
-        else selected.delete(Number(input.value));
-        updateCounter();
+
+    $('labTaskLoadTreeBtn').addEventListener('click', loadTaskDlTree);
+    $('labTaskArchiveInspectBtn').addEventListener('click', inspectTaskArchive);
+    $('labTaskDbSearchBtn').addEventListener('click', searchDbTasks);
+    $('labConfirmTasksBtn').addEventListener('click', confirmTasks);
+
+    $('labProgramsDlFetchBtn').addEventListener('click', fetchDlPrograms);
+    $('labProgramsArchiveInspectBtn').addEventListener('click', inspectProgramArchive);
+    $('labProgramsDbSearchBtn').addEventListener('click', searchDbPrograms);
+    $('labProgramsDbLoadTreeBtn').addEventListener('click', function () {
+        dbCourseTree = null;
+        dbCourseId = 0;
+        loadDbCourseTree();
     });
-    $('labSelectVisible').addEventListener('click', function () {
-        setSelection(visibleCases().map(function (item) { return item.id; }), true);
+    $('labConfirmProgramsBtn').addEventListener('click', function () {
+        if (programSource === 'dl') confirmDlPrograms();
+        else if (programSource === 'archive') confirmArchivePrograms();
+        else confirmDbPrograms();
     });
-    $('labClearSelection').addEventListener('click', function () {
-        selected.clear();
-        renderCases();
-    });
+
     document.querySelectorAll('.lab-model').forEach(function (input) {
-        input.addEventListener('change', updateCounter);
+        input.addEventListener('change', updateSelectionState);
     });
     if ($('labSelectAllModels')) {
         $('labSelectAllModels').addEventListener('change', function (event) {
             document.querySelectorAll('.lab-model').forEach(function (input) {
                 input.checked = event.target.checked;
             });
-            updateCounter();
+            updateSelectionState();
         });
     }
-    bindArchiveDrop();
-    $('labImportArchiveBtn').addEventListener('click', importArchive);
-    $('labImportApiBtn').addEventListener('click', importApi);
+    $('labFixerMode').addEventListener('change', syncRepairOptions);
+    syncRepairOptions();
     $('labStartBtn').addEventListener('click', startRun);
     $('labCancelBtn').addEventListener('click', cancelRun);
     $('labPauseBtn').addEventListener('click', pauseRun);
     $('labResumeBtn').addEventListener('click', resumeRun);
-    $('labOnlyProblems').addEventListener('change', function () {
-        if (currentSnapshot) renderResults(currentSnapshot);
-    });
-    // Нативный <dialog>: закрытие по Esc и по клику на backdrop.
     $('labDetail').addEventListener('click', function (event) {
         if (event.target === event.currentTarget) event.currentTarget.close();
     });
@@ -780,5 +1491,5 @@
         if (button) openRun(button.dataset.runId);
     });
 
-    renderCases();
+    updateSelectionState();
 })();

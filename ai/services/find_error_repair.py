@@ -15,7 +15,7 @@ from pathlib import Path
 
 from django.conf import settings
 
-from .find_error_catalog import ERROR_CATALOG
+from .find_error_catalog import get_error_catalog
 
 DEFAULT_REPAIR_PROMPT_FILE = "docs/prompts/find_error_repair_cmpa.ru.txt"
 
@@ -39,9 +39,10 @@ def load_repair_prompt() -> str:
 
 def catalog_text(codes) -> str:
     """Строки каталога только для перечисленных кодов."""
+    catalog = get_error_catalog()
     lines = []
     for code in sorted({int(value) for value in codes or ()}):
-        label = ERROR_CATALOG.get(code)
+        label = catalog.get(code)
         if label:
             lines.append(f"{code}. {label}")
     return "\n".join(lines)
@@ -61,6 +62,7 @@ def detector_error_text(raw_response: str, codes) -> str:
 
 def labels_error_text(labels) -> str:
     """Текст ошибок из эталонных меток (oracle-режим)."""
+    catalog = get_error_catalog()
     parts = []
     for label in labels or ():
         code = getattr(label, "code", None)
@@ -68,7 +70,7 @@ def labels_error_text(labels) -> str:
         if code and text:
             parts.append(f"error_{code}: {text}")
         elif code:
-            parts.append(f"error_{code}: {ERROR_CATALOG.get(code, '')}".rstrip())
+            parts.append(f"error_{code}: {catalog.get(code, '')}".rstrip())
     if not parts:
         return "Эталонных ошибок нет."
     catalog = catalog_text(

@@ -32,6 +32,7 @@ from ..arm_runner import (
     start_batch_rerun_pairs,
     start_batch_solve_run,
 )
+from ..services.dl_course_tree import DlCourseTreeError, load_course_tree
 from ..services.dl_test_data import fetch_failed_test_data, parse_dl_test_data
 from ..dl_api_client import dl_failed_test_number_from_comment
 from ..model_health import (
@@ -66,9 +67,6 @@ from ..services.task_language_status import (
 )
 from ..constants import AI_CACHE_KEY_PREFIX, DL_DEFAULT_COURSE_ID
 from .permissions import can_access_arm, can_edit_prompt, is_superuser_user
-
-# TTL кэша дерева задач курса в Redis (см. admin_arm_solve_load_tree_view).
-_DL_TREE_CACHE_TTL = 30 * 60
 
 # Жёсткий потолок окна raw_response за один запрос body-эндпоинта (символов):
 # чанковая загрузка больших ответов (обрезанные пары — десятки КБ текста).
@@ -400,10 +398,9 @@ def _render_arm_solve_page(request, *, run_type):
 def admin_arm_solve_load_tree_view(request):
     """Load tasks from a DL course tree (nested, not flattened).
 
-    Accepts course_id (required). Calls get-course-node to find tasksRootId,
-    then get-node-tree to fetch the full nested tree. Returns the tree as-is
-    (folders + tasks), enriching only leaf task nodes with get-task-info
-    (statement, taskId) — best-effort, failures are skipped silently.
+    Тонкая вьюха: разбор параметров + HTTP-контракт; загрузка/кэш дерева
+    живут в ``services/dl_course_tree.py`` (общий владелец для ARM и
+    «Пакетного поиска ошибок»).
     """
     if not can_access_arm(request):
         return HttpResponseForbidden("Access denied")
@@ -411,12 +408,10 @@ def admin_arm_solve_load_tree_view(request):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
 
-    import json as _json
-    # Accept both JSON body and form-urlencoded data.
     body = {}
     try:
-        body = _json.loads(request.body or b"{}")
-    except (ValueError, _json.JSONDecodeError):
+        body = json.loads(request.body or b"{}")
+    except (ValueError, json.JSONDecodeError):
         body = {}
 
     course_id = body.get("course_id") or request.POST.get("course_id")
@@ -428,170 +423,22 @@ def admin_arm_solve_load_tree_view(request):
     if course_id is None:
         return JsonResponse({"ok": False, "message": "Укажите course_id"}, status=400)
 
-    # 0 = пусто: дерево не грузим, кэш не трогаем (соглашение /arm/solve/).
-    if course_id == 0:
-        return JsonResponse({"ok": True, "tree": [], "task_count": 0})
-
-    # Дерево курса стабильно — кэшируем в Redis по course_id, чтобы не бить в DL
-    # API при каждом открытии. Переключение course_id → другой ключ (старый
-    # остаётся до TTL); инвалидация — по TTL. DLSID нужен только для промаха.
-    # Рядом держим БЕССРОЧНУЮ «несвежую» копию (dl_tree_stale): у обычных
-    # пользователей (prompt_developer с студенческим DLSID) DL отдаёт 403 на
-    # get-course-node/get-node-tree — им отдаём последнее дерево, которое
-    # удалось загрузить любому пользователю с правами (оператор грузит дерево
-    # один раз, дальше оно доступно всем).
-    tree_cache_key = f"{AI_CACHE_KEY_PREFIX}:dl_tree:{course_id}"
-    tree_cache_key_stale = f"{AI_CACHE_KEY_PREFIX}:dl_tree_stale:{course_id}"
-    cached = cache.get(tree_cache_key)
-    if cached:
-        # Подстраховка переходного периода (после выката): бессрочную копию
-        # заводим и из свежего кэша, чтобы 403-юзеры не ждали перезагрузки
-        # дерева оператором после истечения старого TTL.
-        if not cache.get(tree_cache_key_stale):
-            cache.set(tree_cache_key_stale, cached, timeout=None)
-        return JsonResponse({
-            "ok": True,
-            "tree": cached["tree"],
-            "task_count": cached["task_count"],
-        })
-
-    session_id = _resolve_session_id(request)
-    if not session_id:
-        return JsonResponse(
-            {"ok": False, "message": "Нет DLSID — требуется авторизация на dl.gsu.by."},
-            status=400,
-        )
-
-    from ..dl_api_client import (
-        DLApiError,
-        fetch_course_nodes,
-        fetch_node_tree,
-    )
-
-    def _enrich_node(node):
-        """Recursively mark task leaves. Statements are NOT fetched here —
-        loading 277 get-task-info requests serially takes minutes and times
-        out. The statement/taskId are fetched on-demand in ensure_task when
-        the batch run starts. Here we only set placeholder fields so the UI
-        can render badges without a statement.
-        """
-        if not isinstance(node, dict):
-            return node
-        is_folder = node.get("isFolder", False)
-        if not is_folder:
-            node["statement"] = ""
-            node["task_id"] = 0
-            node["has_statement"] = False
-        else:
-            node["statement"] = ""
-            node["task_id"] = 0
-            node["has_statement"] = False
-        children = node.get("children")
-        if children:
-            node["children"] = [_enrich_node(c) for c in children]
-        return node
-
-    def _count_tasks(nodes):
-        total = 0
-        for n in nodes:
-            if not isinstance(n, dict):
-                continue
-            if not n.get("isFolder", False):
-                total += 1
-            children = n.get("children")
-            if children:
-                total += _count_tasks(children)
-        return total
-
     try:
-        # Get tasksRootId from course.
-        course_resp = fetch_course_nodes(session_id, course_id)
-        root_node_id = course_resp.get("tasksRootId")
-        if not root_node_id:
-            return JsonResponse(
-                {"ok": False, "message": "Не удалось получить tasksRootId для курса."},
-                status=400,
-            )
-
-        # Fetch the full nested tree.
-        tree_resp = fetch_node_tree(session_id, root_node_id, course_id=course_id)
-        tree = tree_resp.get("tree", [])
-
-        if not tree:
-            return JsonResponse(
-                {"ok": False, "message": "Дерево пусто."},
-                status=400,
-            )
-
-        # Enrich task leaves with get-task-info (best-effort).
-        enriched_tree = [_enrich_node(n) for n in tree]
-        task_count = _count_tasks(enriched_tree)
-
-        # Кэшируем только непустое дерево (пустое оставляем без кэша, чтобы
-        # повторный запрос мог пере-проверить — вдруг курс обновился).
-        if enriched_tree:
-            cache.set(tree_cache_key, {"tree": enriched_tree, "task_count": task_count},
-                      timeout=_DL_TREE_CACHE_TTL)
-            # Бессрочные резервные копии: у пользователей без прав на DL-дерево
-            # это единственный источник после истечения свежего TTL. Redis —
-            # на случай TTL; БД (AICourseTreeCache) — на случай очистки Redis:
-            # после одной успешной загрузки дерево доступно всем всегда.
-            cache.set(tree_cache_key_stale,
-                      {"tree": enriched_tree, "task_count": task_count}, timeout=None)
-            try:
-                from ..models import AICourseTreeCache
-                AICourseTreeCache.objects.update_or_create(
-                    course_id=course_id,
-                    defaults={"tree": enriched_tree, "task_count": task_count},
-                )
-            except Exception:
-                logger.warning("Не удалось сохранить дерево курса %s в БД",
-                               course_id, exc_info=True)
-
-        return JsonResponse({
-            "ok": True,
-            "tree": enriched_tree,
-            "task_count": task_count,
-        })
-
-    except DLApiError as exc:
-        # DL отказал (403 «Доступ запрещён» у пользователей без активного
-        # курса в DL-сессии, 401, недоступность) — отдаём резервную копию
-        # дерева: сначала бессрочную Redis-копию, затем сохранённую в БД
-        # (переживает очистку Redis). Прогон по сохранённым задачам не должен
-        # блокироваться правами DL на чтение дерева.
-        stale = cache.get(tree_cache_key_stale)
-        if not stale:
-            try:
-                from ..models import AICourseTreeCache
-                db_tree = AICourseTreeCache.objects.filter(course_id=course_id).first()
-                if db_tree and db_tree.tree:
-                    stale = {"tree": db_tree.tree, "task_count": db_tree.task_count}
-                    # Реанимируем и Redis-копию — до очередного успеха DL.
-                    cache.set(tree_cache_key_stale, stale, timeout=None)
-            except Exception:
-                logger.warning("Не удалось прочитать дерево курса %s из БД",
-                               course_id, exc_info=True)
-        if stale:
-            return JsonResponse({
-                "ok": True,
-                "tree": stale["tree"],
-                "task_count": stale["task_count"],
-                "stale": True,
-                "message": f"Дерево из кэша (DL недоступен: {exc})",
-            })
-        hint = ""
-        exc_text = str(exc)
-        if "запрещён" in exc_text or "запрещен" in exc_text or "permission" in exc_text.lower():
-            hint = (" · Зайдите на dl.gsu.by в курс (откройте любую его задачу), "
-                    "чтобы DL-сессия активировала курс, и повторите загрузку. "
-                    "После одной успешной загрузки дерево сохраняется и "
-                    "становится доступно всем.")
-        return JsonResponse(
-            {"ok": False, "message": f"Ошибка DL API: {exc}{hint}"}, status=400
+        payload = load_course_tree(
+            session_id=_resolve_session_id(request), course_id=course_id,
         )
-    except Exception as exc:
+    except DlCourseTreeError as exc:
+        return JsonResponse(
+            {"ok": False, "message": exc.display_message},
+            status=exc.status_code,
+        )
+    except Exception as exc:  # noqa: BLE001 — контракт вьюхи: JSON, не HTML
         return JsonResponse({"ok": False, "message": f"Ошибка: {exc}"}, status=500)
+
+    response = {"ok": True, **payload}
+    if payload.get("stale"):
+        response["message"] = "Дерево из кэша (DL недоступен)."
+    return JsonResponse(response)
 
 
 def _parse_task_status_payload(request, *, max_nodes):

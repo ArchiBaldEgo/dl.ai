@@ -41,13 +41,19 @@ from ..models import (
     FindErrorImportBatch,
     TaskSolution,
 )
-from .find_error_catalog import VALID_ERROR_CODES
+from .find_error_catalog import add_error_code, valid_error_codes
+from .task_registry import EXTENSION_TO_LANG
 
 MAX_ARCHIVE_BYTES = 200 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
 MAX_ARCHIVE_FILES = 10_000
 MAX_ZIP_RATIO = 200
-ALLOWED_SUFFIXES = frozenset({".mpc", ".txt", ".md", ".json"})
+# Текстовые файлы (условия/метки) + все расширения языков, допущенных к
+# пакетному решению: архивы программ на .pas/.cpp/.i86/.asm и т. п. больше
+# не отвергаются распаковщиком.
+ALLOWED_SUFFIXES = frozenset(
+    {".txt", ".md", ".json"} | set(EXTENSION_TO_LANG)
+)
 _REFERENCE_NAMES = ("correct.mpc", "reference.mpc", "solution.mpc")
 _ERROR_FILE_RE = re.compile(r"^error_(\d+)\.txt$", re.IGNORECASE)
 _URL_NID_RE = re.compile(r"nid=(\d+)", re.IGNORECASE)
@@ -207,9 +213,12 @@ def _parse_group(group_dir: Path) -> dict:
                 if not match:
                     continue
                 code_num = int(match.group(1))
-                if code_num not in VALID_ERROR_CODES:
-                    continue
-                labels.append((code_num, read_text(label_path).strip()))
+                text = read_text(label_path).strip()
+                if code_num not in valid_error_codes():
+                    # Новый номер ошибки: добавляем в каталог с описанием из
+                    # error_N.txt, иначе метка потеряется и метрики не увидят код.
+                    add_error_code(code_num, text)
+                labels.append((code_num, text))
             cases.append({
                 "name": case_dir.name,
                 "code": code,
@@ -249,7 +258,12 @@ def _parse_group(group_dir: Path) -> dict:
     }
 
 
-def _create_group_and_cases(*, dataset, source_ref, parsed, user, batch, source_kind):
+def upsert_group(*, dataset, source_ref, parsed, user, batch, source_kind):
+    """Создать/обновить группу-задачу по ``source_ref``.
+
+    Публичная операция: используется и одношаговым импортом, и staged-выбором
+    задач/программ на странице «Пакетный поиск ошибок».
+    """
     group = FindErrorCaseGroup.objects.filter(source_ref=source_ref).first()
     defaults = {
         "dataset": dataset,
@@ -282,55 +296,93 @@ def _create_group_and_cases(*, dataset, source_ref, parsed, user, batch, source_
     reference = (parsed.get("reference") or "").strip()
     if reference:
         group.reference_code = reference
-        group.reference_source = "archive"
+        group.reference_source = parsed.get("reference_source") or "archive"
         group.reference_hash = source_hash(reference, ())
         group.reference_updated_at = timezone.now()
         group.save(update_fields=[
             "reference_code", "reference_source", "reference_hash",
             "reference_updated_at", "updated_at",
         ])
+    return group
 
+
+def upsert_case(*, group, case_ref, name, code, labels, user):
+    """Создать/обновить программу в группе.
+
+    ``labels=None`` — разметка неизвестна; существующая известная разметка
+    не затирается. Возвращает ``(case, created, updated, labeled)``.
+    """
+    digest = source_hash(code or "", labels or ())
+    existing = FindErrorCase.objects.filter(source_ref=case_ref).first()
+    values = {
+        "group": group,
+        "name": name,
+        "code": code or "",
+        "source_hash": digest,
+        "labels_status": "known" if labels is not None else "unknown",
+        "status": (
+            FindErrorCase.STATUS_READY
+            if (group.statement or "").strip()
+            else FindErrorCase.STATUS_DRAFT
+        ),
+    }
+    created = updated = 0
+    if existing is None:
+        obj = FindErrorCase.objects.create(
+            source_ref=case_ref, created_by=user, **values,
+        )
+        created = 1
+    else:
+        code_changed = existing.source_hash != digest
+        # Импорт без разметки не должен затирать уже размеченный кейс.
+        if labels is None and existing.labels_status == "known":
+            values["labels_status"] = "known"
+        for key, value in values.items():
+            setattr(existing, key, value)
+        if code_changed:
+            # Исходник изменился — прежняя DL-проверка «это не ошибка» больше
+            # недействительна; предполётная проверка прогона повторит её.
+            existing.baseline_status = "unknown"
+            existing.baseline_reason = ""
+            existing.baseline_comment = ""
+            existing.baseline_queue_id = None
+            existing.baseline_checked_at = None
+            existing.is_behavioral = None
+        existing.save()
+        if labels is not None:
+            existing.labels.all().delete()
+        obj = existing
+        updated = 1
+    labeled = 0
+    if labels is not None:
+        FindErrorCaseLabel.objects.bulk_create([
+            FindErrorCaseLabel(case=obj, code=code_num, text=text)
+            for code_num, text in labels
+        ])
+        labeled = 1
+    return obj, created, updated, labeled
+
+
+def _create_group_and_cases(*, dataset, source_ref, parsed, user, batch, source_kind):
+    group = upsert_group(
+        dataset=dataset, source_ref=source_ref, parsed=parsed,
+        user=user, batch=batch, source_kind=source_kind,
+    )
     created = updated = labeled = 0
     for index, case in enumerate(parsed.get("cases") or (), start=1):
         labels = case.get("labels")
         name = case.get("name") or str(index)
-        case_ref = f"{source_ref}/{name}"
-        digest = source_hash(case.get("code") or "", labels or ())
-        existing = FindErrorCase.objects.filter(source_ref=case_ref).first()
-        values = {
-            "group": group,
-            "name": name,
-            "code": case.get("code") or "",
-            "source_hash": digest,
-            "labels_status": "known" if labels is not None else "unknown",
-            "status": (
-                FindErrorCase.STATUS_READY
-                if (parsed.get("statement") or "").strip()
-                else FindErrorCase.STATUS_DRAFT
-            ),
-        }
-        if existing is None:
-            obj = FindErrorCase.objects.create(
-                source_ref=case_ref, created_by=user, **values,
-            )
-            created += 1
-        else:
-            # Импорт без разметки не должен затирать уже размеченный кейс.
-            if labels is None and existing.labels_status == "known":
-                values["labels_status"] = "known"
-            for key, value in values.items():
-                setattr(existing, key, value)
-            existing.save()
-            if labels is not None:
-                existing.labels.all().delete()
-            obj = existing
-            updated += 1
-        if labels is not None:
-            FindErrorCaseLabel.objects.bulk_create([
-                FindErrorCaseLabel(case=obj, code=code_num, text=text)
-                for code_num, text in labels
-            ])
-            labeled += 1
+        _obj, was_created, was_updated, was_labeled = upsert_case(
+            group=group,
+            case_ref=f"{source_ref}/{name}",
+            name=name,
+            code=case.get("code") or "",
+            labels=labels,
+            user=user,
+        )
+        created += was_created
+        updated += was_updated
+        labeled += was_labeled
     return group, created, updated, labeled
 
 

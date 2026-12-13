@@ -9,7 +9,7 @@
   - «Журнал запросов» → общая таблица журнала;
   - «Закреплённые пакетные решения».
 
-Шапка — admin/ai/_ai_journal_head.html (11 колонок, общая для журнала).
+Шапка — admin/ai/_ai_journal_head.html (12 колонок, общая для журнала).
 «Отдельные» колонки старой 18-колоночной схемы собраны sub-строками
 (.ai-sub): получен/время — в «Отправлен», курс/расширение — в «Прогон»,
 счётчики пар — «решено/всего» в «Парах». Ссылка «Детали →» не нужна —
@@ -32,7 +32,7 @@
       <button type="button"
               class="ai-log-pin-btn{% if row.pinned %} ai-log-pin-btn-active{% endif %}"
               data-pin-url="{{ row.pin_url }}"
-              {% if row.run_status == 'running' %}disabled title="Прогон ещё выполняется — закрепить можно только завершённые"{% else %}title="{% if row.pinned %}Убрать из «Закреплённых»{% else %}Закрепить в «Закреплённых пакетных решениях»{% endif %}"{% endif %}>{{ row.pinned|yesno:"★,☆" }}</button>
+              {% if row.run_status == 'running' %}disabled title="Прогон ещё выполняется — добавить в избранное можно только завершённые"{% else %}title="{% if row.pinned %}Убрать из избранного{% else %}Добавить в избранное{% endif %}"{% endif %}>{{ row.pinned|yesno:"★,☆" }}</button>
     {% elif row.pin_authors %}
       {# Чужое закрепление — метка ★ с автором (открепить может только свой). #}
       <span class="ai-log-pin-static" title="Закреплено: {{ row.pin_authors }}">★</span>
@@ -40,7 +40,7 @@
       <button type="button"
               class="ai-log-pin-btn"
               data-pin-url="{{ row.pin_url }}"
-              {% if row.run_status == 'running' %}disabled title="Прогон ещё выполняется — закрепить можно только завершённые"{% else %}title="Закрепить в «Закреплённых пакетных решениях»"{% endif %}>☆</button>
+              {% if row.run_status == 'running' %}disabled title="Прогон ещё выполняется — добавить в избранное можно только завершённые"{% else %}title="Добавить в избранное"{% endif %}>☆</button>
     {% endif %}
   </td>
   <td>
@@ -84,6 +84,7 @@
     {% endfor %}
   </td>
   <td>{{ row.model_display|default:"—" }}</td>
+  <td>—</td>
   {# Пары: «решено/всего»; состав (решено · не решено · всего) — в title. #}
   {# data-live-pairs / ai-live-* — hooks живого обновления цифр (live.js). #}
   <td class="ai-nowrap" data-live-pairs

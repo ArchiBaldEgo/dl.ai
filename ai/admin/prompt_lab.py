@@ -25,14 +25,12 @@ from ..prompt_lab_runner import (
     get_prompt_lab_snapshot,
     pause_prompt_lab_run,
     resume_prompt_lab_run,
+    run_scope_names,
     start_prompt_lab_run,
 )
-from ..services.find_error_catalog import ERROR_CATALOG
-from ..services.find_error_import import (
-    FindErrorImportError,
-    import_archive,
-    import_from_dl_api,
-)
+from ..services.dl_course_tree import DlCourseTreeError, load_course_tree
+from ..services.find_error_catalog import get_error_catalog
+from ..services.task_registry import solve_language_options
 from .permissions import can_access_prompt_lab
 from .site import ai_admin_site
 
@@ -58,28 +56,30 @@ def _prompt_options():
     return options
 
 
-def _case_payload(case):
-    return {
-        "id": case.pk,
-        "name": case.name,
-        "ref": case.source_ref,
-        "group": case.group.name,
-        "group_id": case.group_id,
-        "status": case.status,
-        "has_statement": bool((case.group.statement or "").strip()),
-        "has_reference": bool((case.group.reference_code or "").strip()),
-        "labels_status": case.labels_status,
-        "codes": sorted(label.code for label in case.labels.all()),
-    }
+def _session_id(request, payload=None):
+    """DLSID: явный в payload → сессия → DLSID-протокол (единая точка)."""
+    from ..http_utils import resolve_dl_session_id
+
+    payload = payload or {}
+    return (
+        str(payload.get("session_id") or "").strip()
+        or request.session.get("external_session_id", "").strip()
+        or resolve_dl_session_id(request)
+    )
 
 
 def _run_payload(run):
+    language_name, topic_name = run_scope_names(run)
     return {
         "run_id": run.run_id,
+        "run_name": run.run_name or f"Поиск ошибок: {run.prompt_name or 'по умолчанию'}",
         "status": run.status,
         "prompt_name": run.prompt_name or "По умолчанию",
+        "language_name": language_name,
+        "topic_name": topic_name,
         "model_titles": run.model_titles or [],
         "case_count": run.case_count,
+        "status_display": run.get_status_display(),
         "started_at": run.started_at.strftime("%d.%m.%Y %H:%M") if run.started_at else "",
         "finished_at": run.finished_at.strftime("%d.%m.%Y %H:%M") if run.finished_at else "",
     }
@@ -88,27 +88,38 @@ def _run_payload(run):
 def admin_prompt_lab_view(request):
     if not can_access_prompt_lab(request):
         return _deny()
-    cases = (
-        FindErrorCase.objects.exclude(status=FindErrorCase.STATUS_DISABLED)
-        .select_related("group")
-        .prefetch_related("labels")
-        .order_by("group__name", "name")
-    )
+    baseline_field = FindErrorCase._meta.get_field("baseline_status")
+    labels_field = FindErrorCase._meta.get_field("labels_status")
     context = {
         **ai_admin_site.each_context(request),
         "title": "AI: Пакетный поиск ошибок",
         "prompt_options": _prompt_options(),
         "model_options": get_arm_solve_model_options(),
-        "groups": FindErrorCaseGroup.objects.order_by("name"),
+        "language_options": solve_language_options(),
+        "dataset_options": list(
+            FindErrorCaseGroup.objects
+            .values_list("dataset", flat=True)
+            .distinct()
+            .order_by("dataset")
+        ),
         "status_choices": FindErrorCase.STATUS_CHOICES,
-        "cases_payload": [_case_payload(case) for case in cases],
+        "labels_status_choices": labels_field.choices,
+        "baseline_status_choices": baseline_field.choices,
         "recent_runs": [_run_payload(run) for run in PromptLabRun.objects.all()[:15]],
         "max_cases": PROMPT_LAB_MAX_CASES,
         # Подписи кодов ошибок для таблицы «Коды ошибок по моделям» —
         # единственный источник (services/find_error_catalog).
-        "error_catalog": ERROR_CATALOG,
-        "import_archive_url": "/ai/admin/prompts/lab/import/archive/",
-        "import_api_url": "/ai/admin/prompts/lab/import/api/",
+        "error_catalog": get_error_catalog(),
+        "tree_url": "/ai/admin/prompts/lab/tree/",
+        "tasks_dl_url": "/ai/admin/prompts/lab/tasks/dl/",
+        "tasks_archive_inspect_url": "/ai/admin/prompts/lab/tasks/archive/inspect/",
+        "tasks_archive_import_url": "/ai/admin/prompts/lab/tasks/archive/import/",
+        "tasks_db_url": "/ai/admin/prompts/lab/tasks/db/",
+        "programs_dl_fetch_url": "/ai/admin/prompts/lab/programs/dl/fetch/",
+        "programs_dl_import_url": "/ai/admin/prompts/lab/programs/dl/import/",
+        "programs_archive_inspect_url": "/ai/admin/prompts/lab/programs/archive/inspect/",
+        "programs_archive_import_url": "/ai/admin/prompts/lab/programs/archive/import/",
+        "programs_db_url": "/ai/admin/prompts/lab/programs/db/",
         "start_url": "/ai/admin/prompts/lab/start/",
         "status_url": "/ai/admin/prompts/lab/status/",
         "cancel_url": "/ai/admin/prompts/lab/cancel/",
@@ -116,7 +127,6 @@ def admin_prompt_lab_view(request):
         "resume_url": "/ai/admin/prompts/lab/resume/",
         "body_url": "/ai/admin/prompts/lab/result/",
         "export_url": "/ai/admin/prompts/lab/export/",
-        "cases_admin_url": "/ai/admin/ai/finderrorcasegroup/",
     }
     return TemplateResponse(request, "admin/ai/prompt_lab.html", context)
 
@@ -128,71 +138,27 @@ def _json_body(request):
         return {}
 
 
-def admin_prompt_lab_import_archive_view(request):
-    """Загрузить ZIP с задачами/программами в базу лаборатории."""
-    if not can_access_prompt_lab(request):
-        return _deny()
-    if request.method != "POST":
-        return HttpResponseNotAllowed(["POST"])
-    try:
-        batch = import_archive(
-            uploaded_file=request.FILES.get("archive"),
-            user=request.user,
-            dataset_key=(request.POST.get("dataset_key") or "").strip(),
-        )
-    except FindErrorImportError as exc:
-        return JsonResponse({"ok": False, "error": str(exc)}, status=400)
-    return JsonResponse({
-        "ok": True,
-        "batch_id": batch.pk,
-        "counts": batch.counts or {},
-        "dataset_key": batch.dataset_key,
-    })
-
-
-def admin_prompt_lab_import_api_view(request):
-    """Импортировать задачи и ошибочные посылки из DL API."""
+def admin_prompt_lab_load_tree_view(request):
+    """Дерево задач курса DL для выбора источника импорта (AJAX POST)."""
     if not can_access_prompt_lab(request):
         return _deny()
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
     payload = _json_body(request)
-    from ..http_utils import resolve_dl_session_id
-
-    session_id = (
-        str(payload.get("session_id") or "").strip()
-        or request.session.get("external_session_id", "").strip()
-        or resolve_dl_session_id(request)
-    )
     try:
-        course_id = int(payload.get("course_id") or 0)
-        folder_node_id = payload.get("folder_node_id") or None
-        if folder_node_id:
-            folder_node_id = int(folder_node_id)
-        node_ids = payload.get("node_ids") or []
-        if isinstance(node_ids, str):
-            node_ids = [value.strip() for value in node_ids.replace(",", " ").split() if value.strip()]
-        try:
-            limit_per_task = max(0, int(payload.get("limit_per_task") or 0))
-        except (TypeError, ValueError):
-            limit_per_task = 0  # 0 — все программы
-        batch = import_from_dl_api(
-            user=request.user,
-            session_id=session_id,
-            course_id=course_id,
-            folder_node_id=folder_node_id,
-            node_ids=node_ids,
-            extension=(payload.get("extension") or ".mpc"),
-            limit_per_task=limit_per_task,
+        course_id = int(payload.get("course_id") or request.POST.get("course_id") or 0)
+    except (TypeError, ValueError):
+        return JsonResponse({"ok": False, "message": "Некорректный id курса DL."}, status=400)
+    try:
+        tree = load_course_tree(
+            session_id=_session_id(request, payload), course_id=course_id,
         )
-    except (FindErrorImportError, ValueError) as exc:
-        return JsonResponse({"ok": False, "error": str(exc)}, status=400)
-    return JsonResponse({
-        "ok": True,
-        "batch_id": batch.pk,
-        "counts": batch.counts or {},
-        "dataset_key": batch.dataset_key,
-    })
+    except DlCourseTreeError as exc:
+        return JsonResponse(
+            {"ok": False, "message": exc.display_message},
+            status=exc.status_code,
+        )
+    return JsonResponse({"ok": True, **tree})
 
 
 def admin_prompt_lab_start_view(request):
@@ -201,22 +167,21 @@ def admin_prompt_lab_start_view(request):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
     payload = _json_body(request)
-    from ..http_utils import resolve_dl_session_id
-
-    session_id = (
-        str(payload.get("session_id") or "").strip()
-        or request.session.get("external_session_id", "").strip()
-        or resolve_dl_session_id(request)
-    )
+    session_id = _session_id(request, payload)
     try:
         run = start_prompt_lab_run(
             user=request.user,
             case_ids=payload.get("case_ids") or [],
             model_keys=payload.get("model_keys") or [],
             prompt_id=payload.get("prompt_id") or None,
-            ui_language=payload.get("ui_language") or "ru",
-            include_eval_suffix=payload.get("include_eval_suffix", True),
-            pipeline=payload.get("pipeline") or "detect",
+            run_name=payload.get("run_name") or "",
+            # Язык интерфейса в форме больше не выбирается: прогон и ответ
+            # модели всегда на русском. Строка КОДЫ нужна для метрик —
+            # добавляется всегда, без чекбокса. Конвейер со страницы всегда
+            # полный: detect → repair → DL-тест.
+            ui_language="ru",
+            include_eval_suffix=True,
+            pipeline=PromptLabRun.PIPELINE_DETECT_REPAIR_TEST,
             fixer_mode=payload.get("fixer_mode") or "same_model",
             fixer_model_key=payload.get("fixer_model_key") or "",
             max_repair_attempts=payload.get("max_repair_attempts") or 1,
@@ -264,6 +229,7 @@ def admin_prompt_lab_result_body_view(request, result_id):
             "group_name": result.group_name,
             "model_title": result.model_title,
             "status": result.status,
+            "status_display": result.get_status_display(),
             "error_message": result.error_message,
             "expected_codes": result.expected_codes,
             "parsed_codes": result.parsed_codes,
@@ -287,12 +253,14 @@ def admin_prompt_lab_result_body_view(request, result_id):
             "reference_source": result.reference_source,
             "fixer_model_title": result.fixer_model_title,
             "fix_status": result.fix_status,
+            "fix_status_display": result.get_fix_status_display(),
             "fix_error": result.fix_error,
             "fixed_code": result.fixed_code,
             "fix_attempts": result.fix_attempts,
             "fix_duration_seconds": result.fix_duration_seconds,
             "baseline_status": result.baseline_status,
             "dl_status": result.dl_status,
+            "dl_status_display": result.get_dl_status_display(),
             "dl_comment": result.dl_comment,
             "dl_failure_reason": result.dl_failure_reason,
             "dl_queue_id": result.dl_queue_id,
@@ -362,8 +330,8 @@ def admin_prompt_lab_export_view(request):
     writer.writerow([
         "Модель", "Группа", "Кейс", "Правильная программа", "Разметка",
         "Ожидаемые коды", "Найденные коды", "Совпало", "Пропущено", "Лишние",
-        "Точное совпадение", "Precision", "Recall", "F1", "Статус", "Ошибка",
-        "Фиксер", "Статус исправления", "Baseline", "DL-статус",
+        "Совпали коды", "Точность", "Полнота", "F1", "Статус", "Ошибка",
+        "Кто исправлял", "Статус исправления", "Исходный код до правки", "Проверка DL",
         "Причина DL", "Попыток DL", "Комментарий DL",
         "Длительность, с", "Токены", "Токены промпта",
     ])
@@ -383,12 +351,12 @@ def admin_prompt_lab_export_view(request):
             "" if result.precision is None else f"{result.precision:.3f}",
             "" if result.recall is None else f"{result.recall:.3f}",
             "" if result.f1 is None else f"{result.f1:.3f}",
-            result.status,
+            result.get_status_display(),
             result.error_message,
             result.fixer_model_title or result.fixer_model_key,
-            result.fix_status,
-            result.baseline_status,
-            result.dl_status,
+            result.get_fix_status_display(),
+            result.get_baseline_status_display(),
+            result.get_dl_status_display(),
             result.dl_failure_reason,
             result.dl_attempts,
             result.dl_comment,

@@ -919,6 +919,46 @@ class FindErrorCase(models.Model):
         return f"{self.group.name} / {self.name}" if self.group_id else self.name
 
 
+class FindErrorCode(models.Model):
+    """Код ошибки — полноценный каталог в БД.
+
+    Существующие коды заводятся сид-миграцией; новые номера добавляются
+    импортом ``error_N.txt`` (описание берётся из файла). Код участвует в
+    разметке, метриках и служебной инструкции ``КОДЫ:``.
+    """
+
+    code = models.PositiveSmallIntegerField(unique=True, verbose_name="Код")
+    label = models.CharField(max_length=512, verbose_name="Описание")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Добавлен")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Обновлён")
+
+    class Meta:
+        db_table = "ai_find_error_code"
+        verbose_name = "Ошибочный код"
+        verbose_name_plural = "Ошибочные коды"
+        ordering = ("code",)
+
+    def __str__(self):
+        return f"error_{self.code}: {self.label}"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        from django.core.cache import cache
+
+        from .services.find_error_catalog import CATALOG_CACHE_KEY
+
+        cache.delete(CATALOG_CACHE_KEY)
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        from django.core.cache import cache
+
+        from .services.find_error_catalog import CATALOG_CACHE_KEY
+
+        cache.delete(CATALOG_CACHE_KEY)
+        return result
+
+
 class FindErrorCaseLabel(models.Model):
     """Метка ошибки кейса: код из каталога + пояснение из error_N.txt."""
 
@@ -968,6 +1008,15 @@ class PromptLabRun(models.Model):
     )
 
     run_id = models.CharField(max_length=32, unique=True, db_index=True, verbose_name="ID прогона")
+    run_name = models.CharField(
+        max_length=255, blank=True, default="", verbose_name="Название прогона",
+    )
+    language_name = models.CharField(
+        max_length=255, blank=True, default="", verbose_name="Язык (снимок)",
+    )
+    topic_name = models.CharField(
+        max_length=255, blank=True, default="", verbose_name="Тема (снимок)",
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name="prompt_lab_runs", verbose_name="Запустил",
@@ -1101,6 +1150,10 @@ class PromptLabResult(models.Model):
     group_name = models.CharField(max_length=255, blank=True, default="", verbose_name="Группа (снимок)")
     model_key = models.CharField(max_length=128, verbose_name="Модель")
     model_title = models.CharField(max_length=255, blank=True, default="", verbose_name="Модель (подпись)")
+    sent_at = models.DateTimeField(
+        default=timezone.now, verbose_name="Отправлено",
+        help_text="Когда запрос к модели был отправлен; без секунд в таблице.",
+    )
     status = models.CharField(
         max_length=16, choices=STATUS_CHOICES, default=STATUS_OK, verbose_name="Статус",
     )
@@ -1125,9 +1178,17 @@ class PromptLabResult(models.Model):
         choices=(("known", "Известны"), ("unknown", "Не размечены")),
         verbose_name="Разметка (снимок)",
     )
+    METRICS_SCORED = "scored"
+    METRICS_UNSCORED = "unscored"
+    METRICS_INVALID = "invalid"
+    METRICS_STATUS_CHOICES = (
+        (METRICS_SCORED, "Оценено"),
+        (METRICS_UNSCORED, "Нет разметки"),
+        (METRICS_INVALID, "Не ошибочная программа"),
+    )
     metrics_status = models.CharField(
-        max_length=16, default="scored",
-        choices=(("scored", "Оценено"), ("unscored", "Нет разметки")),
+        max_length=16, default=METRICS_SCORED,
+        choices=METRICS_STATUS_CHOICES,
         verbose_name="Статус метрик",
     )
     format_ok = models.BooleanField(default=False, verbose_name="Строка КОДЫ найдена")

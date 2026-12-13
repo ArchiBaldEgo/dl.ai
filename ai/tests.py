@@ -20828,12 +20828,12 @@ class ArmPauseViewTests(TestCase):
 
 
 # ===================================================================
-# Журнал запросов: 5 фильтров и 11 колонок (по ТЗ) + «Добавить запись»
+# Журнал запросов: 5 фильтров и 12 колонок (по ТЗ) + «Добавить запись»
 # ===================================================================
 
 class RequestLogFiltersUiTests(TestCase):
     """Форма журнала оставляет только фильтры Режим/Модель/ФИО/С/По
-    (q/ID/Статус/Задача убраны); таблица — 11 колонок «Кто отправлял → ★»;
+    (q/ID/Статус/Задача убраны); таблица — 12 колонок «Кто отправлял → ★»;
     localStorage-персистентность знает только оставшиеся поля. Кнопок
     «Фильтровать»/«Обновить таблицу»/«Добавить запись» НЕТ (динамический
     фильтр применяет всё сам); под фильтрами — «Дневной отчёт» → «Сбросить»."""
@@ -20913,12 +20913,10 @@ class RequestLogFiltersUiTests(TestCase):
         self.assertIn("loadLazyResponse(detailRow);", js)
 
     def test_table_columns_order(self):
-        """Одна шапка журнала — 11 колонок (admin/ai/_ai_journal_head.html):
+        """Одна шапка журнала — 12 колонок (admin/ai/_ai_journal_head.html):
         ★, Кто отправлял, Отправлен, Режим, Прогон, Язык, Тема, Промпт,
-        Модель, Кейсы / пары, Статус. Слитые воедино данные (получен/время,
-        курс/расширение, счётчики пар, «Детали») не потеряны: получен/время
-        и курс/расширение — sub-строками, пары — «решено/всего」 в «Кейсах /
-        парах», детали — по клику на строку."""
+        Модель, Кейсы, Пары, Статус. «Кейсы» — поиск ошибок, «Пары» —
+        пакетное решение; у неподходящего типа стоит «—»."""
         from django.template.loader import get_template
         head = get_template("admin/ai/_ai_journal_head.html").template.source
         order = [
@@ -20930,12 +20928,13 @@ class RequestLogFiltersUiTests(TestCase):
             "<th>Тема</th>",
             "<th>Промпт</th>",
             "<th>Модель</th>",
-            "<th title=\"Пакетное решение: решено / всего пар; поиск ошибок: точных / всего кейсов\">Кейсы / пары</th>",
+            "<th title=\"Поиск ошибок: точных / всего кейсов\">Кейсы</th>",
+            "<th title=\"Пакетное решение: решено / не решено / всего пар\">Пары</th>",
             "<th>Статус</th>",
         ]
         positions = [head.index(item) for item in order]
         self.assertEqual(positions, sorted(positions))
-        self.assertEqual(head.count("<th"), 11)
+        self.assertEqual(head.count("<th"), 12)
         self.assertNotIn("<th>ID</th>", head)
         self.assertNotIn("<th>Источник</th>", head)
         # Развёртки — colspan ЗАВЕДОМО больше числа колонок (браузер
@@ -21937,10 +21936,8 @@ class SettingsPagesAlignmentTests(TestCase):
         # состав пар).
         self.assertIn('title="Отправлен; sub-строкой — получен · длительность"', src)
         self.assertIn('title="Название прогона; sub-строкой — курс · расширение"', src)
-        self.assertIn(
-            'title="Пакетное решение: решено / всего пар; поиск ошибок: точных / всего кейсов">Кейсы / пары</th>',
-            src,
-        )
+        self.assertIn('title="Поиск ошибок: точных / всего кейсов">Кейсы</th>', src)
+        self.assertIn('title="Пакетное решение: решено / не решено / всего пар">Пары</th>', src)
         self.assertIn("★", src)
         # ★ — закрепление пакета; в обычной строке ячейка пустая.
         log_row = self._read("ai", "templates", "admin", "ai", "_ai_log_row.html")
@@ -28612,6 +28609,41 @@ class FindErrorCatalogTests(SimpleTestCase):
         self.assertIn("21.", suffix)
 
 
+class FindErrorCatalogDbTests(TestCase):
+    """Дополнительные коды: каталог расширяется импортом error_N.txt."""
+
+    def tearDown(self):
+        from django.core.cache import cache
+        from ai.models import FindErrorCode
+        from ai.services.find_error_catalog import CATALOG_CACHE_KEY
+
+        FindErrorCode.objects.filter(code=99).delete()
+        cache.delete(CATALOG_CACHE_KEY)
+
+    def test_add_code_extends_catalog_and_parser(self):
+        from django.core.cache import cache
+        from ai.models import FindErrorCode
+        from ai.services.find_error_catalog import (
+            CATALOG_CACHE_KEY,
+            add_error_code,
+            build_eval_suffix,
+            get_error_catalog,
+            valid_error_codes,
+        )
+        from ai.grading import parse_error_codes
+
+        cache.delete(CATALOG_CACHE_KEY)
+        self.assertTrue(add_error_code(99, "новая ошибка"))
+        self.assertEqual(get_error_catalog()[99], "новая ошибка")
+        self.assertIn(99, valid_error_codes())
+        self.assertIn("99. новая ошибка", build_eval_suffix())
+        self.assertEqual(parse_error_codes("КОДЫ: 3, 99"), [3, 99])
+        # Существующий код не перетирается и уже есть в БД (сид-миграция).
+        self.assertFalse(add_error_code(3, "иное"))
+        self.assertTrue(FindErrorCode.objects.filter(code=3).exists())
+        self.assertNotEqual(FindErrorCode.objects.get(code=3).label, "иное")
+
+
 class ParseErrorCodesTests(SimpleTestCase):
     def test_parses_last_line_variants(self):
         from ai.grading import parse_error_codes
@@ -28973,6 +29005,9 @@ class PromptLabJournalTests(TestCase):
             user=self.user,
             status=PromptLabRun.STATUS_COMPLETED,
             prompt_name="Поиск",
+            run_name="Подпись прогона",
+            language_name="C-MPA",
+            topic_name="Массив",
             model_titles=["Модель A"],
             case_count=2,
             finished_at=timezone.now(),
@@ -29026,6 +29061,9 @@ class PromptLabJournalTests(TestCase):
         self.assertEqual(row["cases_exact"], 1)
         self.assertEqual(row["cases_errors"], 1)
         self.assertEqual(row["model_display"], "Модель A")
+        self.assertEqual(row["run_name"], "Подпись прогона")
+        self.assertEqual(row["programming_language_name"], "C-MPA")
+        self.assertEqual(row["topics_display"], "Массив")
         self.assertIn("/lab-snapshot/", row["snapshot_url"])
 
     def test_journal_table_renders_lab_row(self):
@@ -29046,7 +29084,8 @@ class PromptLabJournalTests(TestCase):
         self.assertIn("ai-lab-row", html)
         self.assertIn("ai-lab-detail", html)
         self.assertIn("lab-snapshot", html)
-        self.assertIn("Кейсы / пары", html)
+        self.assertIn("<th title=\"Поиск ошибок: точных / всего кейсов\">Кейсы</th>", html)
+        self.assertIn("<th title=\"Пакетное решение: решено / не решено / всего пар\">Пары</th>", html)
 
     def test_snapshot_returns_report_and_catalog(self):
         from ai.admin.request_logs import admin_lab_snapshot_view
@@ -29073,6 +29112,133 @@ class PromptLabJournalTests(TestCase):
         self.assertEqual(info["cases_total"], 2)
         self.assertEqual(info["status_display"], "Выполнен")
         self.assertTrue(info["finished"])
+
+    def test_lab_row_supports_pin_and_toggle(self):
+        """Прогон поиска ошибок закрепляется тем же ★, что и пакетное решение."""
+        from ai.admin.pinned import admin_pinned_run_toggle_view
+        from ai.admin.request_logs import build_journal_rows
+        from ai.models import AIPinnedBatchRun
+
+        entries = build_journal_rows(self._request(), [self.log])
+        row = entries[0]["row"]
+        self.assertTrue(row["is_own"])
+        self.assertFalse(row["pinned"])
+        self.assertIn(f"/{self.log.pk}/pin/", row["pin_url"])
+
+        request = self.factory.post(f"/ai/admin/ai/request_logs/{self.log.pk}/pin/")
+        request.user = self.user
+        response = admin_pinned_run_toggle_view(request, self.log.pk)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(json.loads(response.content)["pinned"])
+        self.assertTrue(
+            AIPinnedBatchRun.objects.filter(user=self.user, log=self.log).exists()
+        )
+
+        entries = build_journal_rows(self._request(), [self.log])
+        self.assertTrue(entries[0]["row"]["pinned"])
+
+        # Повторный ★ снимает закрепление.
+        response = admin_pinned_run_toggle_view(request, self.log.pk)
+        self.assertFalse(json.loads(response.content)["pinned"])
+        self.assertFalse(
+            AIPinnedBatchRun.objects.filter(user=self.user, log=self.log).exists()
+        )
+
+    def test_running_lab_run_cannot_be_pinned(self):
+        from ai.admin.pinned import admin_pinned_run_toggle_view
+
+        self.run.status = PromptLabRun.STATUS_RUNNING
+        self.run.save(update_fields=["status"])
+        request = self.factory.post(f"/ai/admin/ai/request_logs/{self.log.pk}/pin/")
+        request.user = self.user
+        response = admin_pinned_run_toggle_view(request, self.log.pk)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("выполняется", json.loads(response.content)["message"])
+
+    def test_pinned_page_renders_lab_row(self):
+        from ai.admin.pinned import admin_pinned_runs_view
+        from ai.models import AIPinnedBatchRun
+
+        from django.contrib.sessions.backends.db import SessionStore
+
+        AIPinnedBatchRun.objects.create(user=self.user, log=self.log)
+        request = self.factory.get("/ai/admin/pinned-runs/")
+        request.user = self.user
+        request.session = SessionStore()
+        response = admin_pinned_runs_view(request)
+        response.render()
+        html = response.content.decode()
+        self.assertIn("ai-lab-row", html)
+        self.assertIn("ai-lab-detail", html)
+        self.assertIn("Избранное", html)
+
+
+class PromptLabBaselineTests(TestCase):
+    """Предполётная проверка: программа проходит DL → модель не вызывается."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="labbaseline", password="x", is_staff=True,
+        )
+        self.language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        self.group = FindErrorCaseGroup.objects.create(
+            dataset="baseline", name="Задача", source_ref="baseline/task",
+            programming_language=self.language, statement="Условие",
+            file_extension=".mpc", dl_node_id=123, dl_course_id=1450,
+        )
+        self.case = FindErrorCase.objects.create(
+            group=self.group, name="1", source_ref="baseline/task/1",
+            code="int a;\nvoid main() {}\n", labels_status="known",
+        )
+
+    def test_passed_baseline_skips_model(self):
+        from unittest.mock import AsyncMock, patch
+
+        from ai.prompt_lab_runner import _run_cell
+
+        run = PromptLabRun.objects.create(
+            run_id="run-baseline", status=PromptLabRun.STATUS_RUNNING,
+            case_count=1, case_ids=[self.case.pk],
+            model_keys=["M"], model_titles=["M"],
+            pipeline=PromptLabRun.PIPELINE_DETECT,
+        )
+        handler = AsyncMock(side_effect=AssertionError("модель не должна вызываться"))
+        model = {"key": "M", "title": "M", "handler": handler}
+        with patch(
+            "ai.prompt_lab_runner._test_solution_on_dl",
+            return_value={"verdict": "solved", "comment": "Все тесты пройдены"},
+        ):
+            _run_cell(
+                run=run, run_id=run.run_id, case=self.case, model=model,
+                models=[model], fixer_mode=PromptLabRun.FIXER_SAME,
+                fixer_model=None, prompt_id=None, session_id="SID",
+            )
+        handler.assert_not_called()
+        result = PromptLabResult.objects.get(run=run, model_key="M")
+        self.assertEqual(result.metrics_status, PromptLabResult.METRICS_INVALID)
+        self.assertEqual(result.baseline_status, "passed")
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.baseline_status, "passed")
+
+    def test_build_report_counts_invalid_separately(self):
+        from ai.prompt_lab_runner import _build_report
+
+        run = PromptLabRun.objects.create(
+            run_id="run-invalid-report", status=PromptLabRun.STATUS_COMPLETED,
+            case_count=1, model_keys=["M"], model_titles=["M"],
+        )
+        PromptLabResult.objects.create(
+            run=run, case=self.case, case_ref=self.case.source_ref,
+            case_name="1", group_name="Задача", model_key="M", model_title="M",
+            status=PromptLabResult.STATUS_OK,
+            metrics_status=PromptLabResult.METRICS_INVALID,
+            baseline_status="passed",
+        )
+        report = _build_report(run)
+        self.assertEqual(report["overall"]["invalid"], 1)
+        self.assertEqual(report["overall"]["scored"], 0)
+        self.assertEqual(report["overall"]["unscored"], 0)
+        self.assertEqual(report["models"][0]["invalid"], 1)
 
 
 class PromptLabAdminTests(_AdminViewRequestMixin, TestCase):
@@ -29126,7 +29292,7 @@ class PromptLabAdminTests(_AdminViewRequestMixin, TestCase):
         source = get_template(
             "admin/ai/prompt_lab.html",
         ).template.source
-        self.assertIn("prompt_lab/index.css' %}?v=6", source)
+        self.assertIn("prompt_lab/index.css' %}?v=8", source)
         css = (
             Path(settings.BASE_DIR) / "static/admin/ai/prompt_lab/index.css"
         ).read_text(encoding="utf-8")
@@ -29135,16 +29301,319 @@ class PromptLabAdminTests(_AdminViewRequestMixin, TestCase):
         for hardcoded in ("#fff", "#ffffff", "#ddd", "#f6f6f6"):
             self.assertNotIn(hardcoded, css.lower())
 
-    def test_start_endpoint_rejects_empty_payload(self):
+    def test_page_has_task_and_program_steps(self):
+        """Страница разделена на выбор задач и выбор программ; язык — из БД,
+        ручного поля расширения и старого импорта больше нет."""
+        from ai.admin.prompt_lab import admin_prompt_lab_view
+
+        response = self._call(self.staff, admin_prompt_lab_view)
+        response.render()
+        html = response.content.decode()
+        self.assertIn("labLanguage", html)
+        self.assertIn("labTaskLoadTreeBtn", html)
+        self.assertIn("labConfirmTasksBtn", html)
+        self.assertIn("labProgramsDlFetchBtn", html)
+        self.assertIn("labConfirmProgramsBtn", html)
+        self.assertIn("labRunName", html)
+        self.assertIn("data-tasks-dl-url", html)
+        self.assertIn("Ошибки (шт.)", html)
+        self.assertIn("Проверка DL", html)
+        self.assertNotIn("labOnlyProblems", html)
+        self.assertNotIn("labPipeline", html)
+        self.assertIn("data-programs-db-url", html)
+        self.assertNotIn("labApiExtension", html)
+        self.assertNotIn("labUiLanguage", html)
+        self.assertNotIn("labEvalSuffix", html)
+        self.assertNotIn("labApiFolder", html)
+        self.assertNotIn("labApiNodes", html)
+
+    def test_start_forces_russian_and_eval_suffix(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
         from ai.admin.prompt_lab import admin_prompt_lab_start_view
 
+        with patch("ai.admin.prompt_lab.start_prompt_lab_run") as start:
+            start.return_value = SimpleNamespace(run_id="run-forced")
+            response = self._call(
+                self.staff, admin_prompt_lab_start_view,
+                method="post", path="/ai/admin/prompts/lab/start/",
+                data=json.dumps({
+                    "case_ids": [1], "model_keys": ["M"],
+                    "run_name": "Мой прогон",
+                    "ui_language": "en", "include_eval_suffix": False,
+                }),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        kwargs = start.call_args.kwargs
+        self.assertEqual(kwargs["ui_language"], "ru")
+        self.assertTrue(kwargs["include_eval_suffix"])
+        self.assertEqual(kwargs["run_name"], "Мой прогон")
+        self.assertEqual(kwargs["pipeline"], PromptLabRun.PIPELINE_DETECT_REPAIR_TEST)
+
+    def _zip_upload(self, files, name="dataset.zip"):
+        import io
+        import zipfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for path, content in files:
+                archive.writestr(path, content)
+        return SimpleUploadedFile(
+            name, buffer.getvalue(), content_type="application/zip",
+        )
+
+    def test_tasks_archive_inspect_and_import(self):
+        from ai.admin.prompt_lab_selection import (
+            admin_lab_tasks_archive_import_view,
+            admin_lab_tasks_archive_inspect_view,
+        )
+
+        language = ProgrammingLanguage.objects.create(language_name="Pascal")
+        upload = self._zip_upload([
+            ("tasks/task1.txt",
+             "https://dl.gsu.by/task.jsp?nid=123&cid=1450\nНайдите ошибку"),
+            ("tasks/task1/bad.pas", "program x; begin end."),
+            ("tasks/task2.txt", "nid=124&cid=1450\nВторое условие"),
+        ])
         response = self._call(
-            self.staff, admin_prompt_lab_start_view,
-            method="post", path="/ai/admin/prompts/lab/start/",
-            data=json.dumps({}), content_type="application/json",
+            self.staff, admin_lab_tasks_archive_inspect_view,
+            method="post", path="/ai/admin/prompts/lab/tasks/archive/inspect/",
+            data={"archive": upload},
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual(payload["counts"]["tasks"], 2)
+        self.assertTrue(payload["token"])
+
+        response = self._call(
+            self.staff, admin_lab_tasks_archive_import_view,
+            method="post", path="/ai/admin/prompts/lab/tasks/archive/import/",
+            data=json.dumps({
+                "token": payload["token"],
+                "paths": ["tasks/task1.txt"],
+                "language_id": language.pk,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertEqual(len(data["groups"]), 1)
+        group = FindErrorCaseGroup.objects.get(pk=data["groups"][0]["id"])
+        self.assertEqual(group.dl_node_id, 123)
+        self.assertEqual(group.dl_course_id, 1450)
+        self.assertEqual(group.programming_language_id, language.pk)
+        self.assertEqual(group.file_extension, ".pas")
+        self.assertIn("Найдите ошибку", group.statement)
+        self.assertFalse(group.cases.exists())
+
+    def test_archive_token_is_bound_to_user(self):
+        from ai.admin.prompt_lab_selection import (
+            admin_lab_tasks_archive_import_view,
+            admin_lab_tasks_archive_inspect_view,
+        )
+
+        language = ProgrammingLanguage.objects.create(language_name="Pascal")
+        other = get_user_model().objects.create_user(
+            username="labother", password="x", is_staff=True,
+        )
+        upload = self._zip_upload([
+            ("t.txt", "nid=1&cid=1450\nУсловие"),
+        ])
+        response = self._call(
+            self.staff, admin_lab_tasks_archive_inspect_view,
+            method="post", path="/ai/admin/prompts/lab/tasks/archive/inspect/",
+            data={"archive": upload},
+        )
+        token = json.loads(response.content)["token"]
+        response = self._call(
+            other, admin_lab_tasks_archive_import_view,
+            method="post", path="/ai/admin/prompts/lab/tasks/archive/import/",
+            data=json.dumps({
+                "token": token, "paths": ["t.txt"],
+                "language_id": language.pk,
+            }),
+            content_type="application/json",
         )
         self.assertEqual(response.status_code, 400)
-        self.assertFalse(json.loads(response.content)["ok"])
+        self.assertFalse(FindErrorCaseGroup.objects.filter(source_ref__contains="t.txt").exists())
+
+    def test_tasks_dl_import_creates_groups_without_cases(self):
+        from unittest.mock import patch
+
+        from ai.admin.prompt_lab_selection import admin_lab_tasks_dl_view
+
+        language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        with patch("ai.dl_api_client.fetch_task_info", return_value={
+            "name": "Задача DL", "statement": "Условие", "taskId": 55,
+        }):
+            response = self._call(
+                self.staff, admin_lab_tasks_dl_view,
+                method="post", path="/ai/admin/prompts/lab/tasks/dl/",
+                data=json.dumps({
+                    "session_id": "SID", "course_id": 1450,
+                    "node_ids": [777], "language_id": language.pk,
+                }),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertEqual(len(data["groups"]), 1)
+        group = FindErrorCaseGroup.objects.get(pk=data["groups"][0]["id"])
+        self.assertEqual(group.dl_node_id, 777)
+        self.assertEqual(group.dl_task_id, 55)
+        self.assertFalse(group.cases.exists())
+
+    def test_db_task_and_program_search(self):
+        from ai.admin.prompt_lab_selection import (
+            admin_lab_programs_db_view,
+            admin_lab_tasks_db_view,
+        )
+
+        language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="search_ds", name="Задача поиска", source_ref="search_ds/1",
+            programming_language=language, statement="Условие",
+        )
+        case = FindErrorCase.objects.create(
+            group=group, name="bad", source_ref="search_ds/1/bad",
+            code="int a;", status=FindErrorCase.STATUS_READY,
+        )
+        response = self._call(
+            self.staff, admin_lab_tasks_db_view,
+            method="post", path="/ai/admin/prompts/lab/tasks/db/",
+            data=json.dumps({"language_id": language.pk, "query": "поиска"}),
+            content_type="application/json",
+        )
+        payload = json.loads(response.content)
+        self.assertEqual([item["id"] for item in payload["groups"]], [group.pk])
+
+        response = self._call(
+            self.staff, admin_lab_programs_db_view,
+            method="post", path="/ai/admin/prompts/lab/programs/db/",
+            data=json.dumps({"group_ids": [group.pk], "query": "bad"}),
+            content_type="application/json",
+        )
+        payload = json.loads(response.content)
+        self.assertEqual([item["id"] for item in payload["cases"]], [case.pk])
+
+    def test_programs_archive_inspect_and_import(self):
+        from ai.admin.prompt_lab_selection import (
+            admin_lab_programs_archive_import_view,
+            admin_lab_programs_archive_inspect_view,
+        )
+
+        language = ProgrammingLanguage.objects.create(language_name="Pascal")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="archprog", name="task1", source_ref="archprog/task1",
+            programming_language=language, dl_node_id=123, dl_course_id=1450,
+        )
+        upload = self._zip_upload([
+            ("programs/task1/bad.pas", "program x; begin end."),
+        ])
+        response = self._call(
+            self.staff, admin_lab_programs_archive_inspect_view,
+            method="post", path="/ai/admin/prompts/lab/programs/archive/inspect/",
+            data={
+                "archive": upload,
+                "extension": ".pas",
+                "group_ids": json.dumps([group.pk]),
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual(payload["counts"]["files"], 1)
+        self.assertTrue(payload["token"])
+
+        response = self._call(
+            self.staff, admin_lab_programs_archive_import_view,
+            method="post", path="/ai/admin/prompts/lab/programs/archive/import/",
+            data=json.dumps({
+                "token": payload["token"],
+                "selections": [{
+                    "path": "programs/task1/bad.pas",
+                    "group_id": group.pk,
+                }],
+                "language_id": language.pk,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertEqual(len(data["cases"]), 1)
+        case = FindErrorCase.objects.get(pk=data["cases"][0]["id"])
+        self.assertEqual(case.group_id, group.pk)
+        self.assertIn("program x", case.code)
+
+    def test_programs_dl_fetch_and_import(self):
+        from unittest.mock import patch
+
+        from ai.admin.prompt_lab_selection import (
+            admin_lab_programs_dl_fetch_view,
+            admin_lab_programs_dl_import_view,
+        )
+
+        language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="dlprog", name="Задача", source_ref="dlprog/1",
+            programming_language=language, dl_node_id=123, dl_course_id=1450,
+        )
+        solutions = {"solutions": [
+            {"code": "int bad;", "isCorrect": False, "queueId": 9},
+            {"code": "int bad2;", "isCorrect": False, "queueId": 10},
+        ]}
+        with patch("ai.dl_api_client.get_solutions_from_dl", return_value=solutions):
+            response = self._call(
+                self.staff, admin_lab_programs_dl_fetch_view,
+                method="post", path="/ai/admin/prompts/lab/programs/dl/fetch/",
+                data=json.dumps({
+                    "session_id": "SID", "group_ids": [group.pk],
+                    "extension": ".mpc",
+                }),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual(len(payload["programs"]), 2)
+        program = payload["programs"][0]
+
+        with patch("ai.services.find_error_import._api_reference",
+                   return_value=("", "")):
+            response = self._call(
+                self.staff, admin_lab_programs_dl_import_view,
+                method="post", path="/ai/admin/prompts/lab/programs/dl/import/",
+                data=json.dumps({
+                    "session_id": "SID", "language_id": language.pk,
+                    "programs": [program],
+                }),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertEqual(len(data["cases"]), 1)
+        self.assertTrue(FindErrorCase.objects.filter(group=group).exists())
+
+    def test_load_tree_endpoint(self):
+        from unittest.mock import patch
+
+        from ai.admin.prompt_lab import admin_prompt_lab_load_tree_view
+
+        tree = {"tree": [{"nodeId": 7, "name": "Задача", "isFolder": False}],
+                "task_count": 1, "stale": False}
+        with patch("ai.admin.prompt_lab.load_course_tree", return_value=tree):
+            response = self._call(
+                self.staff, admin_prompt_lab_load_tree_view,
+                method="post", path="/ai/admin/prompts/lab/tree/",
+                data=json.dumps({"course_id": 1450}),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["task_count"], 1)
+        self.assertEqual(payload["tree"][0]["nodeId"], 7)
 
     def test_status_and_export(self):
         from ai.admin.prompt_lab import (
@@ -29474,6 +29943,29 @@ class FindErrorArchiveImportTests(TestCase):
         self.assertEqual(cases.count(), 2)
         self.assertTrue(all(case.labels_status == "unknown" for case in cases))
 
+    def test_unknown_error_code_is_added_to_catalog(self):
+        from django.core.cache import cache
+
+        from ai.models import FindErrorCode
+        from ai.services.find_error_catalog import CATALOG_CACHE_KEY
+        from ai.services.find_error_import import import_archive
+
+        cache.delete(CATALOG_CACHE_KEY)
+        FindErrorCode.objects.filter(code=99).delete()
+        upload = self._upload([
+            ("task/info.txt", "Условие"),
+            ("task/1/1.mpc", "int a;"),
+            ("task/1/error_99.txt", "Новая ошибка из датасета"),
+        ])
+        batch = import_archive(uploaded_file=upload, user=None, dataset_key="ds99")
+        self.assertEqual(batch.counts["labeled_cases"], 1)
+        extra = FindErrorCode.objects.get(code=99)
+        self.assertEqual(extra.label, "Новая ошибка из датасета")
+        case = FindErrorCase.objects.get(source_ref="ds99/task/1")
+        self.assertEqual([label.code for label in case.labels.all()], [99])
+        FindErrorCode.objects.filter(code=99).delete()
+        cache.delete(CATALOG_CACHE_KEY)
+
     def test_zip_slip_rejected(self):
         from ai.services.find_error_import import (
             FindErrorImportError,
@@ -29661,14 +30153,24 @@ class FindErrorPipelineRunnerTests(TransactionTestCase):
                 return "CODE:\n```cmpa\nint __bits(8) a;\nvoid main() {}\n```", 5, False, False, 10
             return "Разбор.\nКОДЫ: 3", 5, False, False, 10
 
-        dl_result = {
+        solved = {
             "verdict": "solved", "comment": "Все тесты пройдены",
             "submit_error": "", "queue_id": 77, "cancelled": False,
             "unauthorized": False,
         }
+        failed = {
+            "verdict": "failed", "comment": "Wrong answer [test1]",
+            "submit_error": "", "queue_id": 76, "cancelled": False,
+            "unauthorized": False,
+        }
+
+        def fake_dl(_session_id, _node_id, code, *_args, **_kwargs):
+            # Сначала проверяется исходник (должен не проходить), затем фикс.
+            return solved if "int __bits(8)" in (code or "") else failed
+
         models = [{"key": "Ollama_test", "title": "Test", "handler": handler}]
         with patch("ai.prompt_lab_runner._resolve_models", return_value=models), \
-             patch("ai.prompt_lab_runner._test_solution_on_dl", return_value=dl_result):
+             patch("ai.prompt_lab_runner._test_solution_on_dl", side_effect=fake_dl):
             run = start_prompt_lab_run(
                 user=self.user, case_ids=[self.case.pk],
                 model_keys=["Ollama_test"],

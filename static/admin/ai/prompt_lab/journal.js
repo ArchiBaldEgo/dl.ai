@@ -32,6 +32,29 @@
     return node;
   }
 
+  function toneForDl(status) {
+    if (status === 'passed') return 'good';
+    if (status === 'not_run' || status === 'skipped') return 'warn';
+    if (status === 'failed' || status === 'error'
+        || status === 'timeout' || status === 'unauthorized') return 'bad';
+    return 'neutral';
+  }
+
+  function toneForFix(status) {
+    if (status === 'ok') return 'good';
+    if (status === 'skipped' || status === 'no_errors' || status === 'no_op') {
+      return 'warn';
+    }
+    if (status === 'error') return 'bad';
+    return 'neutral';
+  }
+
+  function toneBadge(tone, label, title) {
+    var badge = el('span', 'lab-badge lab-tone-' + tone, label);
+    if (title) badge.title = title;
+    return badge;
+  }
+
   function readJson(response) {
     return response.text().then(function (text) {
       var data = null;
@@ -79,45 +102,76 @@
     return head;
   }
 
-  function buildSummaryTable(models) {
-    var wrap = el('div', 'ai-scroll');
-    var table = el('table', 'lab-table arm-summary-table');
-    var thead = el('thead');
-    var hr = el('tr');
-    ['Модель', 'Кейсов', 'Ошибок', 'Без разметки', 'Точных', 'Exact rate',
-     'Precision', 'Recall', 'F1', 'Ср. время', 'Токены'].forEach(function (h) {
-      hr.appendChild(el('th', null, h));
-    });
-    thead.appendChild(hr);
-    table.appendChild(thead);
+  function fillSummaryTable(table, models, columns) {
     var tbody = el('tbody');
     if (!models.length) {
       var empty = el('tr');
       var td = el('td', 'lab-muted', 'Пока нет завершённых пар.');
-      td.colSpan = 11;
+      td.colSpan = columns.length;
       empty.appendChild(td);
       tbody.appendChild(empty);
     }
     models.forEach(function (item) {
       var tr = el('tr');
-      [
-        item.model_title || item.model_key,
-        item.cases,
-        item.errors,
-        item.unscored || 0,
-        item.exact,
-        fmtPercent(item.exact_rate),
-        fmtNum(item.precision),
-        fmtNum(item.recall),
-        fmtNum(item.f1),
-        fmtNum(item.avg_duration, 2) + ' с',
-        item.tokens,
-      ].forEach(function (value) { tr.appendChild(el('td', null, value)); });
+      columns.forEach(function (column) {
+        tr.appendChild(el('td', null, column.value(item)));
+      });
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
-    wrap.appendChild(table);
-    return wrap;
+  }
+
+  function buildSummaryTable(models) {
+    var host = el('div');
+
+    var mainWrap = el('div', 'ai-scroll');
+    var mainTable = el('table', 'lab-table arm-summary-table');
+    var mainHead = el('thead');
+    var mainRow = el('tr');
+    ['Модель', 'Кейсов', 'Ошибок вызова', 'Не ошибочных', 'Точных ответов',
+     'Точность', 'Полнота', 'Прошло DL (1-я попытка)'].forEach(function (h) {
+      mainRow.appendChild(el('th', null, h));
+    });
+    mainHead.appendChild(mainRow);
+    mainTable.appendChild(mainHead);
+    fillSummaryTable(mainTable, models, [
+      { value: function (item) { return item.model_title || item.model_key; } },
+      { value: function (item) { return item.cases; } },
+      { value: function (item) { return item.errors; } },
+      { value: function (item) { return item.invalid || 0; } },
+      { value: function (item) { return item.exact; } },
+      { value: function (item) { return fmtNum(item.precision); } },
+      { value: function (item) { return fmtNum(item.recall); } },
+      { value: function (item) { return fmtPercent((item.repair || {}).pass_at_1); } },
+    ]);
+    mainWrap.appendChild(mainTable);
+    host.appendChild(mainWrap);
+
+    var details = el('details', 'lab-advanced');
+    details.appendChild(el('summary', null, 'Подробные метрики'));
+    var detailsWrap = el('div', 'ai-scroll');
+    var detailsTable = el('table', 'lab-table arm-summary-table');
+    var detailsHead = el('thead');
+    var detailsRow = el('tr');
+    ['Модель', 'Без разметки ошибок', 'Доля точных', 'F1',
+     'Прошло DL (все попытки)', 'Ср. время', 'Токены'].forEach(function (h) {
+      detailsRow.appendChild(el('th', null, h));
+    });
+    detailsHead.appendChild(detailsRow);
+    detailsTable.appendChild(detailsHead);
+    fillSummaryTable(detailsTable, models, [
+      { value: function (item) { return item.model_title || item.model_key; } },
+      { value: function (item) { return item.unscored || 0; } },
+      { value: function (item) { return fmtPercent(item.exact_rate); } },
+      { value: function (item) { return fmtNum(item.f1); } },
+      { value: function (item) { return fmtPercent((item.repair || {}).pass_at_n); } },
+      { value: function (item) { return fmtNum(item.avg_duration, 2) + ' с'; } },
+      { value: function (item) { return item.tokens; } },
+    ]);
+    detailsWrap.appendChild(detailsTable);
+    details.appendChild(detailsWrap);
+    host.appendChild(details);
+    return host;
   }
 
   function buildCodeStats(models, catalog) {
@@ -153,7 +207,7 @@
     var table = el('table', 'lab-table arm-summary-table');
     var thead = el('thead');
     var hr = el('tr');
-    ['Модель', 'Код', 'Ошибка', 'Ожидалось', 'Найдено', 'Пропущено', 'Лишние', 'Recall'].forEach(function (h) {
+    ['Модель', 'Код', 'Ошибка', 'Ожидалось', 'Нашла', 'Пропустила', 'Лишние', 'Полнота'].forEach(function (h) {
       hr.appendChild(el('th', null, h));
     });
     thead.appendChild(hr);
@@ -212,7 +266,7 @@
     var table = el('table', 'lab-table arm-summary-table');
     var thead = el('thead');
     var hr = el('tr');
-    ['Модель', 'Код', 'Ошибка', 'Найдено раз', 'Доля ответов'].forEach(function (h) {
+    ['Модель', 'Код', 'Ошибка', 'Нашла раз', 'Доля ответов'].forEach(function (h) {
       hr.appendChild(el('th', null, h));
     });
     thead.appendChild(hr);
@@ -244,7 +298,7 @@
     var onlyProblemsLabel = el('label', 'lab-check');
     var checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
-    var span = el('span', null, 'Только проблемные (не exact / ошибка)');
+    var span = el('span', null, 'Только проблемные кейсы');
     onlyProblemsLabel.appendChild(checkbox);
     onlyProblemsLabel.appendChild(span);
     host.appendChild(onlyProblemsLabel);
@@ -253,8 +307,9 @@
     var table = el('table', 'lab-table lab-grid-table arm-summary-table');
     var thead = el('thead');
     var hr = el('tr');
-    ['Кейс', 'Модель', 'Ожидалось', 'Найдено', 'Совпало', 'Пропущено',
-     'Лишние', 'Exact', 'P', 'R', 'F1', 'Ошибка'].forEach(function (h) {
+    ['Кейс', 'Модель', 'Ожидалось', 'Нашла', 'Совпало', 'Пропустила',
+     'Лишние', 'Совпали коды', 'Точность', 'Полнота', 'F1',
+     'Исправление', 'Проверка DL'].forEach(function (h) {
       hr.appendChild(el('th', null, h));
     });
     thead.appendChild(hr);
@@ -286,8 +341,13 @@
         tr.appendChild(el('td', null, item.model_title || item.model_key));
         if (item.status !== 'ok') {
           var td = el('td', null, item.error_message || 'Ошибка вызова');
-          td.colSpan = 10;
+          td.colSpan = 11;
           tr.appendChild(td);
+        } else if (item.metrics_status === 'invalid') {
+          var invalidTd = el('td', null,
+            'Исходная программа проходит DL — не является ошибочной; модель не вызывалась.');
+          invalidTd.colSpan = 11;
+          tr.appendChild(invalidTd);
         } else {
           tr.appendChild(el('td', null, codesText(item.expected_codes)));
           tr.appendChild(el('td', null, codesText(item.parsed_codes)));
@@ -295,13 +355,26 @@
           tr.appendChild(el('td', null, codesText(item.missed_codes)));
           tr.appendChild(el('td', null, codesText(item.extra_codes)));
           var exact = el('td');
-          exact.appendChild(el('span', 'lab-badge ' + (item.exact_match ? 'lab-exact' : 'lab-partial'),
-            item.metrics_status === 'unscored' ? 'без разметки' : (item.exact_match ? 'exact' : 'partial')));
+          if (item.metrics_status === 'unscored') {
+            exact.appendChild(toneBadge('neutral', 'без разметки',
+              'Нет error_N.txt — сравнение кодов и точность/полнота не считаются'));
+          } else {
+            exact.appendChild(toneBadge(
+              item.exact_match ? 'good' : 'warn',
+              item.exact_match ? 'совпали' : 'частично'));
+          }
           tr.appendChild(exact);
           tr.appendChild(el('td', null, fmtNum(item.precision)));
           tr.appendChild(el('td', null, fmtNum(item.recall)));
           tr.appendChild(el('td', null, fmtNum(item.f1)));
-          tr.appendChild(el('td', null, item.fix_status || item.dl_status || '—'));
+          var fixTd = el('td');
+          fixTd.appendChild(toneBadge(
+            toneForFix(item.fix_status), item.fix_status_display || '—'));
+          tr.appendChild(fixTd);
+          var dlTd = el('td');
+          dlTd.appendChild(toneBadge(
+            toneForDl(item.dl_status), item.dl_status_display || '—'));
+          tr.appendChild(dlTd);
         }
         tbody.appendChild(tr);
       });
@@ -322,8 +395,8 @@
       'Промпт: ' + (snapshot.prompt_name || 'по умолчанию'),
       'Модели: ' + ((snapshot.model_titles || []).join(', ') || '—'),
       'Кейсов: ' + (snapshot.case_count || 0),
-      'Режим: ' + (snapshot.pipeline || 'detect'),
-      'Статус: ' + (STATUS_LABELS[snapshot.status] || snapshot.status || '—'),
+      'Режим: ' + (snapshot.pipeline_display || snapshot.pipeline || '—'),
+      'Статус: ' + (STATUS_LABELS[snapshot.status] || snapshot.status_display || '—'),
     ];
     if (snapshot.started_at) parts.push('начат ' + snapshot.started_at.replace('T', ' ').slice(0, 16));
     if (snapshot.finished_at) parts.push('завершён ' + snapshot.finished_at.replace('T', ' ').slice(0, 16));
@@ -334,25 +407,42 @@
     }
 
     body.appendChild(sectionTitle(
-      'Сводка по моделям',
-      'Exact — строгое совпадение набора кодов; ошибки — сбои вызова модели.',
+      'Итоги по моделям',
+      '«Точных ответов» — модель назвала ровно размеченные коды; ' +
+      '«Прошло DL» — исправленный код принят проверкой DL.',
     ));
     body.appendChild(buildSummaryTable(models));
+    var overall = (snapshot.report || {}).overall || {};
+    if (overall.unscored || overall.invalid) {
+      body.appendChild(el(
+        'p', 'arm-section-note',
+        'Без разметки ошибок: ' + (overall.unscored || 0) +
+        ' · не ошибочных (прошли DL): ' + (overall.invalid || 0) +
+        '. Для кейсов без error_N.txt точность и полнота не считаются — ' +
+        'видны только коды, которые называла модель.',
+      ));
+    }
 
-    body.appendChild(sectionTitle(
-      'Коды ошибок по моделям',
+    var codeDetails = el('details', 'lab-advanced');
+    codeDetails.appendChild(el('summary', null, 'Что модель упустила: коды ошибок'));
+    codeDetails.appendChild(el(
+      'p', 'arm-section-note',
       'Какие коды ожидались, найдены и пропущены (красная строка — были пропуски).',
     ));
-    body.appendChild(buildCodeStats(models, catalog));
+    codeDetails.appendChild(buildCodeStats(models, catalog));
+    body.appendChild(codeDetails);
 
-    body.appendChild(sectionTitle(
-      'Что находили модели',
+    var detectedDetails = el('details', 'lab-advanced');
+    detectedDetails.appendChild(el('summary', null, 'Какие коды называли модели'));
+    detectedDetails.appendChild(el(
+      'p', 'arm-section-note',
       'Частота кодов в ответах моделей — считается и без разметки.',
     ));
-    body.appendChild(buildDetectedCodes(models, catalog));
+    detectedDetails.appendChild(buildDetectedCodes(models, catalog));
+    body.appendChild(detectedDetails);
 
     body.appendChild(sectionTitle(
-      'Сетка «кейс × модель»',
+      'Подробно по каждому кейсу',
       'Снимок ответа детектора: ожидаемые и найденные коды, точность по кейсу.',
     ));
     body.appendChild(buildResultsTable(snapshot));

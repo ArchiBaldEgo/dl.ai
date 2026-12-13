@@ -35,7 +35,7 @@ from ai.models import (
     Task,
     Topic,
 )
-from ai.services.find_error_catalog import VALID_ERROR_CODES
+from ai.services.find_error_catalog import add_error_code, valid_error_codes
 from ai.services.find_error_import import read_text as _read_text
 from ai.services.find_error_import import source_hash as _source_hash
 
@@ -243,12 +243,13 @@ class Command(BaseCommand):
                         if not match:
                             continue
                         code_num = int(match.group(1))
-                        if code_num not in VALID_ERROR_CODES:
+                        text = _read_text(label_path).strip()
+                        if code_num not in valid_error_codes():
+                            add_error_code(code_num, text)
                             self.stdout.write(self.style.WARNING(
-                                f"  {case_dir}: код {code_num} вне каталога — пропущен."
+                                f"  {case_dir}: код {code_num} добавлен в каталог."
                             ))
-                            continue
-                        labels.append((code_num, _read_text(label_path).strip()))
+                        labels.append((code_num, text))
                     labels.sort(key=lambda pair: pair[0])
                     digest = _source_hash(code, labels)
                     case_ref = f"{source_ref}/{case_dir.name}"
