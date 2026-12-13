@@ -57,6 +57,7 @@
       </select>
     </label>
     <noscript><button type="submit" class="button">Показать</button></noscript>
+    {% if request.user.is_superuser %}<a href="/ai/admin/directions/">Управление направлениями</a>{% endif %}
   </form>
   {% endif %}
   {% if can_create and active_kind != 'search' and active_kind != 'closed' %}
