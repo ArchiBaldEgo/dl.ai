@@ -54,6 +54,16 @@ MAX_ZIP_RATIO = 200
 ALLOWED_SUFFIXES = frozenset(
     {".txt", ".md", ".json"} | set(EXTENSION_TO_LANG)
 )
+# Мусор, который часто попадает в архив вместе с кодом: кэш Python, служебные
+# папки IDE и macOS. Его не нужно ни импортировать, ни считать ошибкой.
+IGNORED_DIR_NAMES = frozenset({
+    "__pycache__", "__MACOSX", ".git", ".svn", ".hg", ".idea", ".vscode",
+})
+IGNORED_FILE_NAMES = frozenset({
+    ".DS_Store", "Thumbs.db", "desktop.ini",
+    ".gitignore", ".gitattributes", ".dockerignore",
+})
+IGNORED_SUFFIXES = frozenset({".pyc", ".pyo"})
 _REFERENCE_NAMES = ("correct.mpc", "reference.mpc", "solution.mpc")
 _ERROR_FILE_RE = re.compile(r"^error_(\d+)\.txt$", re.IGNORECASE)
 _URL_NID_RE = re.compile(r"nid=(\d+)", re.IGNORECASE)
@@ -90,6 +100,16 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _is_ignored_zip_entry(name: str) -> bool:
+    """Служебный мусор архива (pycache, IDE, macOS, .pyc) — пропускаем."""
+    parts = Path(name.replace("\\", "/")).parts
+    if any(part in IGNORED_DIR_NAMES for part in parts[:-1]):
+        return True
+    if parts and parts[-1] in IGNORED_FILE_NAMES:
+        return True
+    return Path(name).suffix.lower() in IGNORED_SUFFIXES
+
+
 def safe_extract_zip(data: bytes, dest: Path) -> None:
     """Распаковать ZIP в ``dest``, отклонив опасные/неподдерживаемые файлы."""
     if len(data) > MAX_ARCHIVE_BYTES:
@@ -118,6 +138,8 @@ def safe_extract_zip(data: bytes, dest: Path) -> None:
         mode = (info.external_attr >> 16) & 0o170000
         if mode == 0o120000:
             raise FindErrorImportError(f"Симлинк в архиве запрещён: {info.filename}")
+        if _is_ignored_zip_entry(name):
+            continue
         suffix = Path(name).suffix.lower()
         if suffix not in ALLOWED_SUFFIXES:
             raise FindErrorImportError(f"Недопустимый файл в архиве: {info.filename}")
@@ -130,7 +152,7 @@ def safe_extract_zip(data: bytes, dest: Path) -> None:
 
     dest.mkdir(parents=True, exist_ok=True)
     for info in infos:
-        if info.is_dir():
+        if info.is_dir() or _is_ignored_zip_entry(info.filename):
             continue
         target = dest / info.filename.replace("\\", "/")
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -2393,11 +2393,23 @@ class AuthorAlias(models.Model):
     В UpdateLog.author хранится сырой ник из git (%an); ФИО/группа подставляются
     ПРИ РЕНДЕРЕ страницы «Обновления» (правка справочника ретроактивно чинит
     все прошлые строки). Ведётся вручную через /ai/admin/.
+
+    ``user`` — явная связь GitHub-ника с человеком на доске «Таски»: по ней
+    авто-мерж проверяет, что PR открыл исполнитель того же таска.
     """
     nick = models.CharField(max_length=255, unique=True, verbose_name="Ник в git")
     full_name = models.CharField(max_length=255, verbose_name="ФИО")
     group = models.CharField(max_length=255, blank=True, default="", verbose_name="Группа")
-    
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="git_author_aliases",
+        verbose_name="Пользователь dl.ai",
+        help_text="Кто это на доске «Таски»: GitHub-ник связывается с исполнителем таска.",
+    )
+
     class Meta:
         db_table = "ai_author_alias"
         verbose_name = "Автор коммитов (справочник)"
@@ -2531,6 +2543,15 @@ class UpdateLog(models.Model):
     """
     commit_date = models.DateField(verbose_name="Дата")
     description = models.TextField(verbose_name="Содержание обновления")
+    details = models.TextField(
+        blank=True,
+        default="",
+        verbose_name="Подробное описание",
+        help_text=(
+            "Описание PR из GitHub (или тело коммита); показывается при "
+            "открытии записи на странице «Обновления»."
+        ),
+    )
     author = models.CharField(max_length=255, verbose_name="Автор")
     commit_hash = models.CharField(max_length=40, blank=True, default="", verbose_name="Хэш коммита")
     # Скрытые строки — коммиты, отклонённые при интерактивной синхронизации

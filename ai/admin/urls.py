@@ -125,7 +125,7 @@ from .test_data import (
     test_data_view
 )
 from .tokens import admin_token_usage_view
-from .updates import admin_updates_view
+from .updates import admin_update_hide_view, admin_updates_view
 from .user_models import (
     admin_user_model_access_view,
     admin_user_model_create_view,
@@ -220,6 +220,11 @@ def get_ai_admin_urls():
         path("ai-groups/<int:group_id>/members/toggle/", ai_admin_site.admin_view(admin_access_group_member_toggle_view), name="ai_access_group_member_toggle"),
         path("ai-groups/", ai_admin_site.admin_view(admin_access_groups_view), name="ai_access_groups"),
         path("updates/", ai_admin_site.admin_view(admin_updates_view), name="ai_updates"),
+        path(
+            "updates/<int:log_id>/hide/",
+            ai_admin_site.admin_view(admin_update_hide_view),
+            name="ai_update_hide",
+        ),
         path("wizard/seen/", ai_admin_site.admin_view(admin_wizard_seen_view), name="ai_wizard_seen"),
         path("ai/request_logs/task-text/", ai_admin_site.admin_view(admin_request_log_task_text_view), name="ai_request_log_task_text"),
         path("ai/request_logs/<int:log_id>/xlsx/", ai_admin_site.admin_view(admin_request_log_xlsx_view), name="ai_request_log_xlsx"),

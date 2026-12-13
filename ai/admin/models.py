@@ -1072,8 +1072,18 @@ class AuthorAliasAdmin(_StaffOnlyAdminMixin, admin.ModelAdmin):
 
     # Ключ «Групп доступа» (page.mgmt_*), открывающий модуль не-staff участнику группы.
     ACCESS_KEY = "page.mgmt_author_alias"
-    list_display = ("nick", "full_name", "group")
-    search_fields = ("nick", "full_name", "group")
+    list_display = ("nick", "full_name", "group", "user")
+    list_select_related = ("user",)
+    search_fields = ("nick", "full_name", "group", "user__username")
+    autocomplete_fields = ("user",)
+
+    def get_readonly_fields(self, request, obj=None):
+        # Привязку «ник → пользователь» меняют только staff/суперюзер:
+        # autocomplete-поиск по User требует доступа к page.mgmt_users,
+        # которого у держателя page.mgmt_author_alias может не быть.
+        if not is_staff_or_superuser(request.user):
+            return ("user",)
+        return ()
 
 
 class AuthorNickCanonicalAdmin(_StaffOnlyAdminMixin, admin.ModelAdmin):

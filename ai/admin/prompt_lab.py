@@ -31,7 +31,7 @@ from ..prompt_lab_runner import (
 from ..services.dl_course_tree import DlCourseTreeError, load_course_tree
 from ..services.find_error_catalog import get_error_catalog
 from ..services.task_registry import solve_language_options
-from .permissions import can_access_prompt_lab
+from .permissions import can_access_logs, can_access_prompt_lab
 from .site import ai_admin_site
 
 
@@ -212,11 +212,28 @@ def admin_prompt_lab_status_view(request):
 
 
 def admin_prompt_lab_result_body_view(request, result_id):
-    if not can_access_prompt_lab(request):
-        return _deny()
     if request.method != "GET":
         return HttpResponseNotAllowed(["GET"])
-    result = PromptLabResult.objects.filter(pk=result_id).select_related("run").first()
+    if not can_access_prompt_lab(request):
+        # Развёртка журнала/избранного открывается с правами журнала:
+        # показываем детали только для доступной пользователю записи.
+        if not can_access_logs(request):
+            return _deny()
+        from ..models import AIRequestLog
+        from .request_logs import _scope_logs_qs
+
+        result = (
+            PromptLabResult.objects.filter(pk=result_id)
+            .select_related("run", "case").first()
+        )
+        if result is None:
+            return JsonResponse({"ok": False, "error": "Результат не найден."}, status=404)
+        log = AIRequestLog.objects.filter(lab_run_id=result.run.run_id).first()
+        if log is None or _scope_logs_qs(
+            AIRequestLog.objects.filter(pk=log.pk), request.user,
+        ).first() is None:
+            return _deny()
+    result = PromptLabResult.objects.filter(pk=result_id).select_related("run", "case").first()
     if result is None:
         return JsonResponse({"ok": False, "error": "Результат не найден."}, status=404)
     return JsonResponse({
@@ -245,6 +262,7 @@ def admin_prompt_lab_result_body_view(request, result_id):
             "tokens_prompt": result.tokens_prompt,
             "message": result.message,
             "raw_response": result.raw_response,
+            "original_code": result.case.code if result.case_id else "",
             "labels_status": result.labels_status,
             "metrics_status": result.metrics_status,
             "format_ok": result.format_ok,

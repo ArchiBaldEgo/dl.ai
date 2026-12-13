@@ -42,6 +42,15 @@
               data-pin-url="{{ row.pin_url }}"
               {% if row.run_status == 'running' %}disabled title="Прогон ещё выполняется — добавить в избранное можно только завершённые"{% else %}title="Добавить в избранное"{% endif %}>☆</button>
     {% endif %}
+    {% if row.can_unpin_others and row.pin_items %}
+      <div class="ai-pin-foreign-list">
+        {% for pin in row.pin_items %}{% if not pin.is_own %}
+          <button type="button" class="ai-pin-foreign-unpin"
+                  data-unpin-pin-id="{{ pin.id }}" data-log-id="{{ row.id }}"
+                  title="Снять закрепление: {{ pin.author }}">× {{ pin.author }}</button>
+        {% endif %}{% endfor %}
+      </div>
+    {% endif %}
   </td>
   <td>
     {% if row.external_user_id %}
@@ -74,10 +83,10 @@
   </td>
   <td>{{ row.programming_language_name|default:"—" }}</td>
   <td>{{ row.topics_display|default:"—" }}</td>
-  <td>
+  <td class="ai-log-prompt-cell">
     {% for p in row.prompts %}
-      {# Ссылка + запятая — единый nowrap-токен: запятая не переносится #}
-      {# в начало следующей строки при переносе списка промптов. #}
+      {# Ссылка + запятая — единый nowrap-токен; в этой ячейке nowrap #}
+      {# отключается CSS, чтобы длинное имя промпта переносилось. #}
       <span class="ai-nowrap"><a href="/ai/admin/ai/prompt/{{ p.id }}/change/" target="_blank" rel="noopener">{{ p.name }}</a>{% if not forloop.last %}, {% endif %}</span>
     {% empty %}
       —

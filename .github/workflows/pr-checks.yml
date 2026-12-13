@@ -1,0 +1,79 @@
+name: PR checks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests
+    # Правка тела PR не меняет код — не тратим полный прогон. Заголовок
+    # важен: по нему гейт сверяет таск.
+    if: github.event.action != 'edited' || github.event.changes.title != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    env:
+      SECRET_KEY: ci-not-for-production
+      DEBUG: "0"
+      REDIS_URL: ""
+      AI_DEV_AUTH_BYPASS: "0"
+
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          # Полная история не нужна: тесты git-команды мокают, а история
+          # репозитория тяжёлая (удалённый датасет остаётся в коммитах).
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Django system check
+        run: |
+          set -o pipefail
+          python manage.py check --settings=DjangoTest.test_settings 2>&1 \
+            | tee "$GITHUB_WORKSPACE/check.log"
+
+      - name: Migrations check
+        run: |
+          set -o pipefail
+          python manage.py makemigrations --check --dry-run \
+            --settings=DjangoTest.test_settings 2>&1 \
+            | tee -a "$GITHUB_WORKSPACE/check.log"
+
+      - name: Run test suite
+        run: |
+          set -o pipefail
+          python manage.py test ai --settings=DjangoTest.test_settings \
+            --verbosity=2 2>&1 | tee "$GITHUB_WORKSPACE/tests.log"
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-checks-logs
+          path: |
+            check.log
+            tests.log
+          if-no-files-found: ignore
+          retention-days: 7

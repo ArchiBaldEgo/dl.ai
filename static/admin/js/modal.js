@@ -29,8 +29,11 @@
       if (a.name.indexOf(opts.fieldPrefix) !== 0) continue;
       fields[a.name.slice(opts.fieldPrefix.length)] = a.value;
     }
-    var textEl = row.querySelector(opts.textSelector);
-    if (textEl) {
+    // Несколько текстовых полей на строку (например, краткое описание и
+    // подробное описание PR): каждое несёт свой data-modal-text.
+    var textEls = row.querySelectorAll(opts.textSelector);
+    for (var j = 0; j < textEls.length; j++) {
+      var textEl = textEls[j];
       var key = textEl.getAttribute("data-modal-text") || "description";
       fields[key] = textEl.textContent;
     }

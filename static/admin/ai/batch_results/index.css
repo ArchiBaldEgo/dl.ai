@@ -368,6 +368,13 @@
 /* Датa/статус/счётчики не переносятся: «21.10.2026 20:23:09» и «Успех» —
    одной строкой (раньше рвались по буквам в узких колонках). */
 .ai-logs-table--mixed .ai-nowrap { white-space: nowrap; }
+/* Колонка «Промпт»: длинные имена не должны вылезать из фиксированной
+   ширины колонки — переносим внутри ячейки (nowrap у ссылки отключаем). */
+.ai-logs-table--mixed .ai-log-prompt-cell {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.ai-logs-table--mixed .ai-log-prompt-cell .ai-nowrap { white-space: normal; }
 /* Sub-строка ячейки (получен/время, курс/расширение) — тише и мельче главной. */
 .ai-logs-table--mixed .ai-sub {
   display: block; margin-top: 3px;
@@ -392,3 +399,42 @@
 .lab-tone-warn { background: var(--message-warning-bg); color: var(--body-fg); }
 .lab-tone-bad { background: var(--message-error-bg); color: var(--body-fg); }
 .lab-tone-neutral { background: var(--darkened-bg); color: var(--body-quiet-color); }
+
+/* Компактная таблица результатов «Пакетного поиска ошибок» в журнале. */
+.lab-results-compact th:nth-child(1) { width: 27%; }
+.lab-results-compact th:nth-child(2) { width: 18%; }
+.lab-results-compact th:nth-child(3) { width: 9%; }
+.lab-results-compact th:nth-child(4) { width: 6%; text-align: center; }
+.lab-results-compact th:nth-child(5) { width: 16%; }
+.lab-results-compact th:nth-child(6) { width: 17%; }
+.lab-results-compact th:nth-child(7) { width: 7%; }
+.lab-results-compact .lab-sent { white-space: nowrap; }
+.lab-results-compact .lab-errors-count { text-align: center; white-space: nowrap; }
+.lab-results-compact .lab-detail-cell { text-align: center; white-space: nowrap; }
+
+/* Модальное окно результата (журнал/избранное). */
+dialog.lab-result-dialog {
+  width: min(1100px, 94vw); max-height: 88vh; overflow: auto;
+  margin: auto; padding: 16px 20px;
+  border: 1px solid var(--border-color); border-radius: 10px;
+  background: var(--body-bg); color: var(--body-fg);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .35);
+}
+dialog.lab-result-dialog::backdrop { background: rgba(0, 0, 0, .5); }
+dialog.lab-result-dialog[open] { display: block; }
+.lab-result-dialog h4 { margin: 12px 0 6px; }
+.lab-result-dialog pre {
+  max-height: 320px; overflow: auto;
+  white-space: pre-wrap; word-break: break-word;
+  background: var(--body-bg); border: 1px solid var(--border-color);
+  border-radius: 4px; padding: 8px 10px; font-size: 12px;
+  color: var(--body-fg);
+}
+.lab-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.lab-compare h4 { margin: 0 0 6px; }
+@media (max-width: 800px) { .lab-compare { grid-template-columns: 1fr; } }
+.lab-muted { color: var(--body-quiet-color); }
+.lab-result-dialog .lab-detail-head {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 12px; margin-bottom: 8px;
+}
