@@ -16516,6 +16516,122 @@ class PinnedBatchRunsTests(TestCase):
         resp = rerun_arm_batch_view(request, log_id=self.log.id)
         self.assertEqual(resp.status_code, 403)
 
+    def test_tabs_split_batch_pins_by_language(self):
+        """4 вкладки: batch-пин с CMPA → «Реши задачу» С-МПА, с i86 → АСМ."""
+        from ai.models import AIModelTestRun
+
+        self.log.programming_language_name = "CMPA"
+        self.log.save(update_fields=["programming_language_name"])
+        asm_run = "e" * 32
+        asm_log = AIRequestLog.objects.create(
+            user=self.operator, source="arm", mode="batch_solve",
+            message=f"Batch solve run {asm_run}",
+            status=AIRequestLog.STATUS_SUCCESS, sent_at=timezone.now(),
+            programming_language_name="Ассемблер i86",
+        )
+        AIModelTestRun.objects.create(
+            run_id=asm_run, run_type=AIModelTestRun.RUN_TYPE_BATCH,
+            status=AIModelTestRun.STATUS_COMPLETED,
+            programming_language_name="Ассемблер i86",
+        )
+        self.toggle_view(self._post(f"/x/{self.log.id}/pin/", self.operator), self.log.id)
+        self.toggle_view(self._post(f"/x/{asm_log.id}/pin/", self.operator), asm_log.id)
+
+        def page(tab=None):
+            params = {"tab": tab} if tab else {}
+            request = RequestFactory().get(self.pin_url_prefix, params)
+            request.user = self.operator
+            SessionMiddleware(lambda req: None).process_request(request)
+            resp = self.page_view(request)
+            self.assertEqual(resp.status_code, 200)
+            return resp
+
+        cmpa = page("solve_cmpa")
+        self.assertEqual([r["id"] for r in cmpa.context_data["rows"]], [self.log.id])
+        asm = page("solve_asm")
+        self.assertEqual([r["id"] for r in asm.context_data["rows"]], [asm_log.id])
+        counts = {t["key"]: t["count"] for t in cmpa.context_data["pinned_tabs"]}
+        self.assertEqual(
+            counts,
+            {"solve_asm": 1, "solve_cmpa": 1, "find_asm": 0, "find_cmpa": 0},
+        )
+        # Без ?tab — первая непустая вкладка (solve_asm идёт первой).
+        default = page()
+        self.assertEqual(default.context_data["selected_tab"], "solve_asm")
+        self.assertEqual([r["id"] for r in default.context_data["rows"]], [asm_log.id])
+
+    def test_pinned_tab_classifier_for_lab_languages(self):
+        from ai.admin.pinned import _pinned_tab
+
+        self.assertEqual(
+            _pinned_tab({
+                "is_lab": True,
+                "row": {"programming_language_name": "Ассемблер i8086"},
+            }),
+            "find_asm",
+        )
+        self.assertEqual(
+            _pinned_tab({
+                "is_lab": True,
+                "row": {"programming_language_name": "C-MPA (С-МПА)"},
+            }),
+            "find_cmpa",
+        )
+        # Старый lab-прогон без языка: основной язык поиска ошибок — C-MPA.
+        self.assertEqual(
+            _pinned_tab({"is_lab": True, "row": {"programming_language_name": "—"}}),
+            "find_cmpa",
+        )
+        self.assertEqual(
+            _pinned_tab({
+                "is_lab": False,
+                "row": {"programming_language_name": "CMPA"},
+            }),
+            "solve_cmpa",
+        )
+
+    def test_superuser_can_unpin_foreign_pin(self):
+        from ai.models import AIPinnedBatchRun
+
+        pin = AIPinnedBatchRun.objects.create(user=self.other, log=self.log)
+        request = RequestFactory().post(
+            f"/x/{self.log.id}/pin/", data={"pin_id": pin.pk},
+        )
+        request.user = self.operator
+        SessionMiddleware(lambda req: None).process_request(request)
+        response = self.toggle_view(request, self.log.id)
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertFalse(data["pinned"])
+        self.assertEqual(data["removed_pin_id"], pin.pk)
+        self.assertEqual(data["removed_user_id"], self.other.pk)
+        self.assertFalse(AIPinnedBatchRun.objects.filter(pk=pin.pk).exists())
+
+    def test_non_superuser_cannot_unpin_foreign_pin(self):
+        from ai.models import AIModelTestRun, AIPinnedBatchRun
+
+        staff = get_user_model().objects.create_user(
+            username="pin_staff", password="x", is_staff=True,
+        )
+        log = AIRequestLog.objects.create(
+            user=staff, source="arm", mode="batch_solve",
+            message=f"Batch solve run {'f' * 32}",
+            status=AIRequestLog.STATUS_SUCCESS, sent_at=timezone.now(),
+        )
+        AIModelTestRun.objects.create(
+            run_id="f" * 32, run_type=AIModelTestRun.RUN_TYPE_BATCH,
+            status=AIModelTestRun.STATUS_COMPLETED,
+        )
+        pin = AIPinnedBatchRun.objects.create(user=self.other, log=log)
+        request = RequestFactory().post(
+            f"/x/{log.id}/pin/", data={"pin_id": pin.pk},
+        )
+        request.user = staff
+        SessionMiddleware(lambda req: None).process_request(request)
+        response = self.toggle_view(request, log.id)
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(AIPinnedBatchRun.objects.filter(pk=pin.pk).exists())
+
 
 class AIDevTaskBoardTests(_AdminViewRequestMixin, TestCase):
     """Доска «Таски» (/ai/admin/tasks/, ai/admin/tasks.py).

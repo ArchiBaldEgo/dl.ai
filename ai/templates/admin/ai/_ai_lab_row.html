@@ -31,6 +31,15 @@ data-lab-* — hooks живого обновления (lab-counters) и лен�
               data-pin-url="{{ row.pin_url }}"
               {% if row.run_status == 'running' or row.run_status == 'paused' %}disabled title="Прогон ещё не завершён — добавить в избранное можно только завершённые"{% else %}title="Добавить в избранное"{% endif %}>☆</button>
     {% endif %}
+    {% if row.can_unpin_others and row.pin_items %}
+      <div class="ai-pin-foreign-list">
+        {% for pin in row.pin_items %}{% if not pin.is_own %}
+          <button type="button" class="ai-pin-foreign-unpin"
+                  data-unpin-pin-id="{{ pin.id }}" data-log-id="{{ row.id }}"
+                  title="Снять закрепление: {{ pin.author }}">× {{ pin.author }}</button>
+        {% endif %}{% endfor %}
+      </div>
+    {% endif %}
   </td>
   <td>
     {% if row.external_user_id %}
