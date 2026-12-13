@@ -3,6 +3,11 @@ from DjangoTest.settings import *  # noqa: F401,F403
 
 SECRET_KEY = "test-secret-key-not-for-production-use-only"
 
+# Тестовый клиент ходит по HTTP. В prod-настройках (DEBUG=0 и без .env)
+# SECURE_SSL_REDIRECT=True, и вместо ответа view приходит 301 на HTTPS.
+# В тестах редирект выключаем, чтобы локальный прогон совпадал с CI.
+SECURE_SSL_REDIRECT = False
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
