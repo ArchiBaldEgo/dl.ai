@@ -717,8 +717,14 @@ def _run_cell(*, run, run_id, case, model, models, fixer_mode, fixer_model,
         # Предполётная проверка: исходная программа должна действительно не
         # проходить DL. Иначе это не ошибочная программа, и тратить вызовы
         # моделей на неё бессмысленно. Всегда отправляем именно исходный
-        # (неправильный) код и не берём вердикт из кэша задачи.
-        if session_id and case.group.dl_node_id:
+        # (неправильный) код; вердикт из прошлых прогонов не используем.
+        # Один раз на кейс в ТЕКУЩЕМ прогоне (иначе повторим для каждой модели).
+        baseline_fresh = (
+            case.baseline_checked_at is not None
+            and run.started_at is not None
+            and case.baseline_checked_at >= run.started_at
+        )
+        if session_id and case.group.dl_node_id and not baseline_fresh:
             _ensure_baseline(case, session_id, run_id)
         result_fields["baseline_status"] = case.baseline_status
         if case.baseline_status == "passed":

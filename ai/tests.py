@@ -29976,6 +29976,20 @@ class FindErrorArchiveImportTests(TestCase):
         with self.assertRaises(FindErrorImportError):
             import_archive(uploaded_file=upload, user=None, dataset_key="ds3")
 
+    def test_service_files_like_pycache_are_skipped(self):
+        from ai.services.find_error_import import import_archive
+
+        upload = self._upload([
+            ("task/info.txt", "Условие"),
+            ("task/a.mpc", "int a;\n"),
+            ("task/__pycache__/reencode.cpython-313.pyc", "\x00\x01"),
+            (".DS_Store", "\x00\x01"),
+            (".gitignore", "__pycache__/"),
+        ])
+        batch = import_archive(uploaded_file=upload, user=None, dataset_key="ds-ignored")
+        self.assertEqual(batch.status, batch.STATUS_READY)
+        self.assertEqual(batch.counts["cases"], 1)
+
     def test_unsupported_file_rejected(self):
         from ai.services.find_error_import import (
             FindErrorImportError,

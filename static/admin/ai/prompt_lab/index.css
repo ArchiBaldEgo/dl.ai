@@ -335,11 +335,26 @@ progress#labProgressBar {
 
 /* Компактная таблица результатов: кейс и модель широкие, «Отправлено»
    фиксированной ширины без секунд, «Ошибки» узкие, исправления/DL широкие. */
-.lab-results-compact th:nth-child(1) { width: 30%; }
-.lab-results-compact th:nth-child(2) { width: 20%; }
-.lab-results-compact th:nth-child(3) { width: 10%; }
-.lab-results-compact th:nth-child(4) { width: 7%; text-align: center; }
-.lab-results-compact th:nth-child(5) { width: 16.5%; }
-.lab-results-compact th:nth-child(6) { width: 16.5%; }
+.lab-results-compact th:nth-child(1) { width: 28%; }
+.lab-results-compact th:nth-child(2) { width: 18%; }
+.lab-results-compact th:nth-child(3) { width: 9%; }
+.lab-results-compact th:nth-child(4) { width: 6%; text-align: center; }
+.lab-results-compact th:nth-child(5) { width: 16%; }
+.lab-results-compact th:nth-child(6) { width: 16%; }
+.lab-results-compact th:nth-child(7) { width: 7%; }
 .lab-results-compact .lab-sent { white-space: nowrap; }
 .lab-results-compact .lab-errors-count { text-align: center; white-space: nowrap; }
+.lab-results-compact .lab-detail-cell { text-align: center; white-space: nowrap; }
+
+/* Детали результата: исходник и исправление рядом, ниже ответ и запрос. */
+.lab-compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.lab-compare h4 { margin: 0 0 6px; }
+.lab-compare pre { max-height: 320px; overflow: auto; }
+@media (max-width: 800px) {
+  .lab-compare { grid-template-columns: 1fr; }
+}

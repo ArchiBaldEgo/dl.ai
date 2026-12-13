@@ -65,5 +65,10 @@ data-lab-* — hooks живого обновления (lab-counters) и лен�
   <td class="ai-nowrap" data-lab-live-cases
       title="Точных: {{ row.cases_exact }} · с разметкой: {{ row.cases_scored }} · ошибок вызова: {{ row.cases_errors }} · без разметки: {{ row.cases_unscored }} · не ошибочных: {{ row.cases_invalid }} · всего кейсов: {{ row.cases_total }}"><span class="ai-recent-logs-ok ai-lab-live-exact">{% if row.cases_scored %}{{ row.cases_exact|default:0 }}{% else %}—{% endif %}</span>/<span class="{% if row.cases_errors %}ai-recent-logs-err{% endif %} ai-lab-live-total">{{ row.cases_total|default:0 }}</span></td>
   <td>—</td>
-  <td class="ai-nowrap {% if row.run_status == 'completed' or row.run_status == 'success' %}ai-recent-logs-ok{% elif row.run_status == 'running' or row.run_status == 'paused' %}ai-recent-logs-neutral{% else %}ai-recent-logs-err{% endif %}" data-lab-live-status>{{ row.run_status_display }}</td>
+  <td class="ai-nowrap {% if row.run_status == 'completed' or row.run_status == 'success' %}ai-recent-logs-ok{% elif row.run_status == 'running' or row.run_status == 'paused' %}ai-recent-logs-neutral{% else %}ai-recent-logs-err{% endif %}" data-lab-live-status>
+    {{ row.run_status_display }}
+    <button type="button" class="lab-btn lab-btn-sm ai-lab-details-btn"
+            data-lab-run-id="{{ row.lab_run_id }}"
+            {% if not row.snapshot_url %}disabled{% endif %}>Детали</button>
+  </td>
 </tr>

@@ -32,6 +32,28 @@
     return node;
   }
 
+  function dlShortLabel(status) {
+    if (status === 'passed') return 'Прошёл';
+    if (status === 'not_run' || status === 'skipped') return 'Не запускался';
+    return 'Не прошёл';
+  }
+
+  function fmtSent(value) {
+    if (!value) return '—';
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return '—';
+    function pad(number) { return (number < 10 ? '0' : '') + number; }
+    return pad(date.getDate()) + '.' + pad(date.getMonth() + 1) + '.' +
+      date.getFullYear() + ' ' + pad(date.getHours()) + ':' +
+      pad(date.getMinutes());
+  }
+
+  function shortText(value, limit) {
+    var text = String(value || '').replace(/\s+/g, ' ').trim();
+    if (!text) return '';
+    return text.length > limit ? text.slice(0, limit) + '…' : text;
+  }
+
   function toneForDl(status) {
     if (status === 'passed') return 'good';
     if (status === 'not_run' || status === 'skipped') return 'warn';
@@ -81,11 +103,6 @@
     var num = Number(value);
     if (!isFinite(num)) return '—';
     return (num * 100).toFixed(1) + '%';
-  }
-
-  function codesText(codes) {
-    if (!codes || !codes.length) return '—';
-    return codes.join(', ');
   }
 
   function catalogLabel(catalog, code) {
@@ -293,23 +310,22 @@
     return wrap;
   }
 
-  function buildResultsTable(snapshot) {
-    var host = el('div');
-    var onlyProblemsLabel = el('label', 'lab-check');
-    var checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    var span = el('span', null, 'Только проблемные кейсы');
-    onlyProblemsLabel.appendChild(checkbox);
-    onlyProblemsLabel.appendChild(span);
-    host.appendChild(onlyProblemsLabel);
+  function detailButton(item) {
+    var td = el('td', 'lab-detail-cell');
+    var button = el('button', 'lab-btn lab-btn-sm lab-result-detail-btn', 'Детали');
+    button.type = 'button';
+    button.dataset.resultId = item.id;
+    td.appendChild(button);
+    return td;
+  }
 
+  function buildResultsTable(snapshot) {
     var wrap = el('div', 'ai-scroll');
-    var table = el('table', 'lab-table lab-grid-table arm-summary-table');
+    var table = el('table', 'lab-table arm-summary-table lab-results-compact');
     var thead = el('thead');
     var hr = el('tr');
-    ['Кейс', 'Модель', 'Ожидалось', 'Нашла', 'Совпало', 'Пропустила',
-     'Лишние', 'Совпали коды', 'Точность', 'Полнота', 'F1',
-     'Исправление', 'Проверка DL'].forEach(function (h) {
+    ['Кейс', 'Модель', 'Отправлено', 'Ошибки (шт.)', 'Исправления',
+     'Проверка DL', ''].forEach(function (h) {
       hr.appendChild(el('th', null, h));
     });
     thead.appendChild(hr);
@@ -317,71 +333,130 @@
     var tbody = el('tbody');
     table.appendChild(tbody);
     wrap.appendChild(table);
-    host.appendChild(wrap);
 
-    function render() {
-      tbody.innerHTML = '';
-      var onlyProblems = checkbox.checked;
-      var rows = (snapshot.results || []).filter(function (item) {
-        if (!onlyProblems) return true;
-        return item.status !== 'ok' || !item.exact_match;
-      });
-      if (!rows.length) {
-        var empty = el('tr');
-        var td = el('td', 'lab-muted', 'Нет строк по текущему фильтру.');
-        td.colSpan = 12;
-        empty.appendChild(td);
-        tbody.appendChild(empty);
+    var results = snapshot.results || [];
+    if (!results.length) {
+      var empty = el('tr');
+      var td = el('td', 'lab-muted', 'Результатов пока нет.');
+      td.colSpan = 7;
+      empty.appendChild(td);
+      tbody.appendChild(empty);
+      return wrap;
+    }
+
+    results.forEach(function (item) {
+      var tr = el('tr');
+      var caseCell = (item.group_name || '') + ' / ' + (item.case_name || '');
+      tr.appendChild(el('td', null, caseCell));
+      tr.appendChild(el('td', null, item.model_title || item.model_key));
+      tr.appendChild(el('td', 'lab-sent', fmtSent(item.sent_at)));
+
+      if (item.status !== 'ok') {
+        tr.className = 'lab-row-error';
+        tr.appendChild(el('td', 'lab-errors-count', '—'));
+        tr.appendChild(el('td', null, item.error_message || 'Ошибка вызова'));
+        tr.appendChild(el('td', null, '—'));
+        tr.appendChild(detailButton(item));
+        tbody.appendChild(tr);
         return;
       }
-      rows.forEach(function (item) {
-        var tr = el('tr');
-        if (item.status !== 'ok') tr.className = 'lab-row-error';
-        tr.appendChild(el('td', null, (item.group_name || '') + ' / ' + (item.case_name || '')));
-        tr.appendChild(el('td', null, item.model_title || item.model_key));
-        if (item.status !== 'ok') {
-          var td = el('td', null, item.error_message || 'Ошибка вызова');
-          td.colSpan = 11;
-          tr.appendChild(td);
-        } else if (item.metrics_status === 'invalid') {
-          var invalidTd = el('td', null,
-            'Исходная программа проходит DL — не является ошибочной; модель не вызывалась.');
-          invalidTd.colSpan = 11;
-          tr.appendChild(invalidTd);
-        } else {
-          tr.appendChild(el('td', null, codesText(item.expected_codes)));
-          tr.appendChild(el('td', null, codesText(item.parsed_codes)));
-          tr.appendChild(el('td', null, codesText(item.matched_codes)));
-          tr.appendChild(el('td', null, codesText(item.missed_codes)));
-          tr.appendChild(el('td', null, codesText(item.extra_codes)));
-          var exact = el('td');
-          if (item.metrics_status === 'unscored') {
-            exact.appendChild(toneBadge('neutral', 'без разметки',
-              'Нет error_N.txt — сравнение кодов и точность/полнота не считаются'));
-          } else {
-            exact.appendChild(toneBadge(
-              item.exact_match ? 'good' : 'warn',
-              item.exact_match ? 'совпали' : 'частично'));
-          }
-          tr.appendChild(exact);
-          tr.appendChild(el('td', null, fmtNum(item.precision)));
-          tr.appendChild(el('td', null, fmtNum(item.recall)));
-          tr.appendChild(el('td', null, fmtNum(item.f1)));
-          var fixTd = el('td');
-          fixTd.appendChild(toneBadge(
-            toneForFix(item.fix_status), item.fix_status_display || '—'));
-          tr.appendChild(fixTd);
-          var dlTd = el('td');
-          dlTd.appendChild(toneBadge(
-            toneForDl(item.dl_status), item.dl_status_display || '—'));
-          tr.appendChild(dlTd);
-        }
+      if (item.metrics_status === 'invalid') {
+        tr.className = 'lab-row-invalid';
+        tr.appendChild(el('td', 'lab-errors-count', '—'));
+        tr.appendChild(el('td', null, 'Модель не вызывалась'));
+        var invalidDl = el('td');
+        invalidDl.appendChild(toneBadge('neutral', 'Прошёл'));
+        tr.appendChild(invalidDl);
+        tr.appendChild(detailButton(item));
         tbody.appendChild(tr);
+        return;
+      }
+
+      tr.appendChild(el('td', 'lab-errors-count',
+        String((item.parsed_codes || []).length)));
+      var fixTd = el('td');
+      fixTd.appendChild(toneBadge(
+        toneForFix(item.fix_status), item.fix_status_display || '—'));
+      var fixNote = shortText(item.fix_error, 80);
+      if (fixNote) fixTd.appendChild(el('span', 'lab-muted', ' ' + fixNote));
+      tr.appendChild(fixTd);
+      var dlTd = el('td');
+      dlTd.appendChild(toneBadge(toneForDl(item.dl_status),
+        dlShortLabel(item.dl_status)));
+      tr.appendChild(dlTd);
+      tr.appendChild(detailButton(item));
+      tbody.appendChild(tr);
+    });
+    return wrap;
+  }
+
+  // ── детали одного результата (как на странице прогона) ─────────────────
+  var resultDialog = null;
+
+  function ensureResultDialog() {
+    if (resultDialog) return resultDialog;
+    resultDialog = document.createElement('dialog');
+    resultDialog.className = 'lab-result-dialog';
+    var head = el('div', 'lab-detail-head');
+    var title = el('strong');
+    head.appendChild(title);
+    var form = document.createElement('form');
+    form.method = 'dialog';
+    var close = el('button', 'lab-btn', 'Закрыть');
+    close.type = 'submit';
+    form.appendChild(close);
+    head.appendChild(form);
+    resultDialog.appendChild(head);
+    resultDialog.appendChild(el('div', 'lab-result-body'));
+    resultDialog.addEventListener('click', function (event) {
+      if (event.target === resultDialog) resultDialog.close();
+    });
+    document.body.appendChild(resultDialog);
+    return resultDialog;
+  }
+
+  function showResultDetail(resultId) {
+    var dialog = ensureResultDialog();
+    var title = dialog.querySelector('strong');
+    var body = dialog.querySelector('.lab-result-body');
+    title.textContent = 'Результат #' + resultId;
+    body.innerHTML = '';
+    body.appendChild(el('p', 'ai-recent-logs-empty', 'Загрузка…'));
+    if (!dialog.open) dialog.showModal();
+    fetch('/ai/admin/prompts/lab/result/' + resultId + '/body/', {
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' },
+    })
+      .then(readJson)
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || 'Результат не найден.');
+        var r = data.result;
+        title.textContent = (r.group_name || '') + ' / ' + (r.case_name || '') +
+          ' — ' + (r.model_title || '');
+        body.innerHTML = '';
+        var compare = el('div', 'lab-compare');
+        var original = el('div');
+        original.appendChild(el('h4', null, 'Неправильная программа'));
+        original.appendChild(el('pre', null, r.original_code || '—'));
+        var fixed = el('div');
+        fixed.appendChild(el('h4', null, 'Программа после исправления'));
+        var fixedText = r.fixed_code || (r.metrics_status === 'invalid'
+          ? 'Модель не вызывалась: исходная программа прошла DL.'
+          : (r.fix_error ? 'Ошибка фиксера: ' + r.fix_error : 'Не исправлялась'));
+        fixed.appendChild(el('pre', null, fixedText));
+        compare.appendChild(original);
+        compare.appendChild(fixed);
+        body.appendChild(compare);
+        body.appendChild(el('h4', null, 'Ответ модели (ошибка)'));
+        body.appendChild(el('pre', null, r.raw_response || r.error_message || '—'));
+        body.appendChild(el('h4', null, 'Полный запрос для модели'));
+        body.appendChild(el('pre', null, r.message || '—'));
+      })
+      .catch(function (err) {
+        body.innerHTML = '';
+        body.appendChild(el('p', 'ai-recent-logs-empty',
+          'Не удалось загрузить результат: ' + (err.message || 'ошибка')));
       });
-    }
-    checkbox.addEventListener('change', render);
-    render();
-    return host;
   }
 
   function renderSnapshot(body, payload) {
@@ -442,8 +517,9 @@
     body.appendChild(detectedDetails);
 
     body.appendChild(sectionTitle(
-      'Подробно по каждому кейсу',
-      'Снимок ответа детектора: ожидаемые и найденные коды, точность по кейсу.',
+      'Кейсы и проверка',
+      '«Отправлено» — время запроса к модели без секунд. «Детали» открывают ' +
+      'исходную программу, исправление, ответ модели и полный запрос.',
     ));
     body.appendChild(buildResultsTable(snapshot));
   }
@@ -477,6 +553,8 @@
     }
     detail.hidden = !willOpen;
     row.classList.toggle('ai-lab-row-open', willOpen);
+    var button = row.querySelector('.ai-lab-details-btn');
+    if (button) button.textContent = willOpen ? 'Скрыть' : 'Детали';
   }
 
   // ── живые счётчики ─────────────────────────────────────────────────────
@@ -544,6 +622,19 @@
 
   // ── делегирование (переживает replaceWith таблицы) ─────────────────────
   document.addEventListener('click', function (event) {
+    var runButton = event.target.closest('.ai-lab-details-btn');
+    if (runButton) {
+      event.preventDefault();
+      var runRow = runButton.closest('.ai-lab-row-clickable');
+      if (runRow) toggleLabRow(runRow);
+      return;
+    }
+    var resultButton = event.target.closest('.lab-result-detail-btn');
+    if (resultButton) {
+      event.preventDefault();
+      showResultDetail(resultButton.dataset.resultId);
+      return;
+    }
     var row = event.target.closest('.ai-lab-row-clickable');
     if (!row) return;
     if (event.target.closest('a')) return;

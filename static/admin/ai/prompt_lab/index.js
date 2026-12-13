@@ -50,20 +50,6 @@
         cancelled: 'прерван'
     };
 
-    var CASE_STATUS_LABELS = {
-        draft: 'Черновик',
-        ready: 'Готова',
-        verified: 'Проверена',
-        disabled: 'Отключена'
-    };
-
-    var REFERENCE_SOURCE_LABELS = {
-        task_solution_cache: 'из кэша решённых задач',
-        dl_task: 'из эталонного решения DL',
-        dl_solution: 'из посылок DL',
-        archive: 'из архива'
-    };
-
     function $(id) { return document.getElementById(id); }
 
     function escapeHtml(value) {
@@ -152,17 +138,18 @@
         return text.length > limit ? text.slice(0, limit) + '…' : text;
     }
 
-    function statusBadge(status) {
-        return '<span class="lab-badge lab-status-' + escapeHtml(status) + '">' +
-            escapeHtml(STATUS_LABELS[status] || status) + '</span>';
-    }
-
     function toneForDl(status) {
         if (status === 'passed') return 'good';
         if (status === 'not_run' || status === 'skipped') return 'warn';
         if (status === 'failed' || status === 'error'
             || status === 'timeout' || status === 'unauthorized') return 'bad';
         return 'neutral';
+    }
+
+    function dlShortLabel(status) {
+        if (status === 'passed') return 'Прошёл';
+        if (status === 'not_run' || status === 'skipped') return 'Не запускался';
+        return 'Не прошёл';
     }
 
     function toneForFix(status) {
@@ -1237,13 +1224,14 @@
         var results = snapshot.results || [];
         var tbody = $('labResults').querySelector('tbody');
         if (!results.length) {
-            tbody.innerHTML = '<tr><td colspan="6" class="lab-muted">Результатов пока нет.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="lab-muted">Результатов пока нет.</td></tr>';
             return;
         }
         tbody.innerHTML = results.map(function (item) {
             var caseCell = escapeHtml(item.group_name) + ' / ' + escapeHtml(item.case_name);
             var modelCell = escapeHtml(item.model_title || item.model_key);
             var sentCell = escapeHtml(fmtSent(item.sent_at));
+            var detailCell = '<td class="lab-detail-cell">' + detailButton(item) + '</td>';
 
             if (item.status !== 'ok') {
                 return '<tr class="lab-row-error">' +
@@ -1251,9 +1239,9 @@
                     '<td>' + modelCell + '</td>' +
                     '<td class="lab-sent">' + sentCell + '</td>' +
                     '<td class="lab-errors-count">—</td>' +
-                    '<td>' + escapeHtml(item.error_message || 'Ошибка вызова') +
-                        ' ' + detailButton(item) + '</td>' +
+                    '<td>' + escapeHtml(item.error_message || 'Ошибка вызова') + '</td>' +
                     '<td>—</td>' +
+                    detailCell +
                 '</tr>';
             }
             if (item.metrics_status === 'invalid') {
@@ -1262,8 +1250,9 @@
                     '<td>' + modelCell + '</td>' +
                     '<td class="lab-sent">' + sentCell + '</td>' +
                     '<td class="lab-errors-count">—</td>' +
-                    '<td>Модель не вызывалась ' + detailButton(item) + '</td>' +
-                    '<td>' + toneBadge('neutral', 'Прошла DL — не ошибочная') + '</td>' +
+                    '<td>Модель не вызывалась</td>' +
+                    '<td>' + toneBadge('neutral', 'Прошёл') + '</td>' +
+                    detailCell +
                 '</tr>';
             }
 
@@ -1271,9 +1260,6 @@
             var fixBadge = toneBadge(toneForFix(item.fix_status),
                 item.fix_status_display || '—');
             var fixNote = shortText(item.fix_error, 80);
-            var dlBadge = toneBadge(toneForDl(item.dl_status),
-                item.dl_status_display || '—');
-            var dlNote = shortText(item.dl_comment, 120);
             return '<tr>' +
                 '<td>' + caseCell + '</td>' +
                 '<td>' + modelCell + '</td>' +
@@ -1281,10 +1267,10 @@
                 '<td class="lab-errors-count">' + errorsCount + '</td>' +
                 '<td>' + fixBadge +
                     (fixNote ? ' <span class="lab-muted">' + escapeHtml(fixNote) + '</span>' : '') +
-                    ' ' + detailButton(item) + '</td>' +
-                '<td>' + dlBadge +
-                    (dlNote ? ' <span class="lab-muted">' + escapeHtml(dlNote) + '</span>' : '') +
                 '</td>' +
+                '<td>' + toneBadge(toneForDl(item.dl_status),
+                    dlShortLabel(item.dl_status)) + '</td>' +
+                detailCell +
             '</tr>';
         }).join('');
     }
@@ -1296,34 +1282,24 @@
                 var r = data.result;
                 var dialog = $('labDetail');
                 $('labDetailTitle').textContent = r.group_name + ' / ' + r.case_name + ' — ' + r.model_title;
-                var metrics = 'Ожидалось: ' + codesText(r.expected_codes) +
-                    ' · Нашла: ' + codesText(r.parsed_codes) +
-                    ' · Пропустила: ' + codesText(r.missed_codes) +
-                    ' · Лишние: ' + codesText(r.extra_codes) +
-                    ' · Точность: ' + fmtNum(r.precision) +
-                    ' · Полнота: ' + fmtNum(r.recall) +
-                    ' · F1: ' + fmtNum(r.f1);
-                var extra = '';
-                if (r.reference_used) {
-                    extra += '<div class="lab-muted">Подана правильная программа (' +
-                        escapeHtml(REFERENCE_SOURCE_LABELS[r.reference_source] ||
-                            r.reference_source || '—') + ').</div>';
-                }
-                if (r.fix_status && r.fix_status !== 'skipped') {
-                    extra += '<h4>Исправленный код — ' +
-                        escapeHtml(r.fix_status_display || r.fix_status) + '</h4>' +
-                        '<pre>' + escapeHtml(r.fixed_code || r.fix_error || '') + '</pre>';
-                }
-                if (r.dl_status && r.dl_status !== 'not_run') {
-                    extra += '<h4>Проверка DL — ' +
-                        escapeHtml(r.dl_status_display || r.dl_status) + '</h4>' +
-                        '<pre>' + escapeHtml(r.dl_comment || '') + '</pre>';
+                var original = r.original_code || '';
+                var fixed = r.fixed_code || '';
+                if (!fixed) {
+                    fixed = r.metrics_status === 'invalid'
+                        ? 'Модель не вызывалась: исходная программа прошла DL.'
+                        : (r.fix_error ? 'Ошибка фиксера: ' + r.fix_error : 'Не исправлялась');
                 }
                 $('labDetailBody').innerHTML =
-                    '<div class="lab-detail-metrics">' + escapeHtml(metrics) + '</div>' +
-                    extra +
-                    '<h4>Отправленное сообщение</h4><pre>' + escapeHtml(r.message) + '</pre>' +
-                    '<h4>Ответ модели</h4><pre>' + escapeHtml(r.raw_response || r.error_message || '') + '</pre>';
+                    '<div class="lab-compare">' +
+                        '<div><h4>Неправильная программа</h4><pre>' +
+                            escapeHtml(original || '—') + '</pre></div>' +
+                        '<div><h4>Программа после исправления</h4><pre>' +
+                            escapeHtml(fixed) + '</pre></div>' +
+                    '</div>' +
+                    '<h4>Ответ модели (ошибка)</h4><pre>' +
+                        escapeHtml(r.raw_response || r.error_message || '—') + '</pre>' +
+                    '<h4>Полный запрос для модели</h4><pre>' +
+                        escapeHtml(r.message || '—') + '</pre>';
                 if (!dialog.open) dialog.showModal();
             })
             .catch(function (err) {
