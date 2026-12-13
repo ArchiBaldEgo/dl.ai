@@ -368,6 +368,13 @@
 /* Датa/статус/счётчики не переносятся: «21.10.2026 20:23:09» и «Успех» —
    одной строкой (раньше рвались по буквам в узких колонках). */
 .ai-logs-table--mixed .ai-nowrap { white-space: nowrap; }
+/* Колонка «Промпт»: длинные имена не должны вылезать из фиксированной
+   ширины колонки — переносим внутри ячейки (nowrap у ссылки отключаем). */
+.ai-logs-table--mixed .ai-log-prompt-cell {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.ai-logs-table--mixed .ai-log-prompt-cell .ai-nowrap { white-space: normal; }
 /* Sub-строка ячейки (получен/время, курс/расширение) — тише и мельче главной. */
 .ai-logs-table--mixed .ai-sub {
   display: block; margin-top: 3px;

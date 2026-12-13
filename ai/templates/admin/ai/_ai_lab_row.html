@@ -62,7 +62,7 @@ data-lab-* — hooks живого обновления (lab-counters) и лен�
   </td>
   <td>{{ row.programming_language_name|default:"—" }}</td>
   <td>{{ row.topics_display|default:"—" }}</td>
-  <td>
+  <td class="ai-log-prompt-cell">
     {% for p in row.prompts %}
       <span class="ai-nowrap"><a href="/ai/admin/ai/prompt/{{ p.id }}/change/" target="_blank" rel="noopener">{{ p.name }}</a>{% if not forloop.last %}, {% endif %}</span>
     {% empty %}

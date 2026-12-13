@@ -8,13 +8,14 @@ through the AuthorAlias directory (ник → ФИО + группа) resolved at
 time, so editing the alias fixes past rows retroactively.
 """
 
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.http import HttpResponseForbidden
 from django.db.models import Q
+from django.views.decorators.http import require_POST
 
 from ..models import AuthorAlias, UpdateLog, canonical_author_map
 from ..services.user_search import flat_text_q
-from .permissions import can_access_updates
+from .permissions import can_access_updates, is_superuser_user
 from .site import ai_admin_site
 
 
@@ -111,9 +112,28 @@ def admin_updates_view(request):
         'date_to': date_to,
         'authors': authors,
         'selected_author': selected_author,
+        # Кнопка «Скрыть» — только суперюзерам (остальные видят архив
+        # read-only; управление скрытыми — через UpdateLogAdmin).
+        'can_hide': is_superuser_user(request.user),
         'opts': UpdateLog._meta,
         # total_count — из пагинатора (paginator.count): отдельный
         # queryset.count() был лишним COUNT-запросом на каждый рендер.
         'total_count': paginator.count,
     }
     return render(request, 'admin/ai/updates.html', context)
+
+
+@ai_admin_site.admin_view
+@require_POST
+def admin_update_hide_view(request, log_id):
+    """Скрыть запись «Обновлений» (кнопка на странице, только суперюзер).
+
+    Запись остаётся в БД (hidden=True) и доступна в UpdateLogAdmin для
+    публикации обратно.
+    """
+    if not is_superuser_user(request.user):
+        return HttpResponseForbidden("Access denied")
+    entry = get_object_or_404(UpdateLog, pk=log_id)
+    entry.hidden = True
+    entry.save(update_fields=["hidden"])
+    return redirect("ai_updates")
