@@ -11,6 +11,7 @@
 
 import json
 import os
+import hmac
 import hashlib
 import mimetypes
 import logging
@@ -34,7 +35,8 @@ from django.views.static import was_modified_since
 from django.middleware import csrf
 from functools import wraps
 
-from django.views.decorators.http import require_http_methods  
+from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.csrf import csrf_exempt
 from django.conf import settings
 from .throttling import rate_limited
 from .model_health import get_available_model_options, trigger_model_health_refresh_async
@@ -60,6 +62,7 @@ from .admin.permissions import (
 )
 from .middleware import _dev_bypass_enabled
 from .services.auth import ai_disabled_reason, can_use_ai, get_user_identity_for_log
+from .services.github_pr_tasks import match_pr_to_task
 from .services.guest_access import is_guest_request
 from .services.docs import (
     CLIENT_HELP_SLUGS,
@@ -191,6 +194,49 @@ logger = logging.getLogger(__name__)
 def health_view(request):
     """Простой health-check эндпоинт: возвращает {"ok": true}."""
     return JsonResponse({"ok": True})
+
+
+_GITHUB_PR_TOKEN_ENV = "AI_GITHUB_PR_TOKEN"
+
+
+@csrf_exempt
+@require_POST
+def github_pr_verdict_view(request):
+    """Машинная проверка PR из GitHub Actions: автор + заголовок → таск.
+
+    Эндпоинт вызывается workflow'ом ``PR gate`` (доверенный код из main),
+    поэтому пользователь Django здесь ни при чём. Доступ — только по общему
+    Bearer-токену ``AI_GITHUB_PR_TOKEN``; без токена эндпоинт выключен (503),
+    чтобы случайная выкладка не открыла проверку тасков всем желающим.
+    """
+    token = os.getenv(_GITHUB_PR_TOKEN_ENV, "").strip()
+    if not token:
+        return JsonResponse(
+            {"ok": False, "error": f"{_GITHUB_PR_TOKEN_ENV} не настроен"},
+            status=503,
+        )
+    supplied = request.headers.get("Authorization", "")
+    if not hmac.compare_digest(supplied, f"Bearer {token}"):
+        return JsonResponse({"ok": False, "error": "unauthorized"}, status=401)
+
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (UnicodeDecodeError, ValueError):
+        return JsonResponse({"ok": False, "error": "invalid json"}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"ok": False, "error": "invalid json"}, status=400)
+
+    verdict = match_pr_to_task(
+        author_login=str(payload.get("author") or ""),
+        title=str(payload.get("title") or ""),
+    )
+    return JsonResponse({
+        "ok": True,
+        "allowed": verdict.allowed,
+        "reason": verdict.reason,
+        "task_id": verdict.task_id,
+        "assignee": verdict.assignee,
+    })
 
 
 _groq_probe_lock = threading.Lock()

@@ -31,6 +31,7 @@ Django + Channels (ASGI, Daphne). UI and API live under `/ai/...`; доступ 
 - [Путь новичка: запуск с нуля (WSL2 + Docker)](docs/getting_started.md)
 - [Bot pool (Web DeepSeek)](docs/web_deepseek_bot.md)
 - [Запуск на сервере](DEPLOY.md)
+- [Авто-мерж PR и деплой](docs/github-automation.md)
 
 ## Разграничение доступа к промптам (Prompt ACL)
 

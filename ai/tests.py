@@ -7419,6 +7419,20 @@ class UpdateLogDateDedupeTests(UpdateLogAdminViewMixin, TestCase):
         self.assertContains(response, "третий за день")
         self.assertContains(response, "записей: 4")
 
+    def test_details_rendered_for_modal(self):
+        """UpdateLog.details попадает в скрытый span модалки «Обновлений»."""
+        UpdateLog.objects.create(
+            commit_date="2026-07-28",
+            description="С подробностями",
+            author="whmi1",
+            commit_hash="details1",
+            details="Описание PR\nВторая строка",
+        )
+        response = self._call_view(self._make_request(self.superuser))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-modal-text="details"')
+        self.assertContains(response, "Описание PR")
+
 
 class UpdateLogAdminActionTests(TestCase):
     """Действия UpdateLogAdmin: публикация скрытых и скрытие любых записей."""
@@ -7596,7 +7610,10 @@ class SyncUpdateLogNoMergesTests(TestCase):
             cmd_mod.sys, "stderr", new=MagicMock()
         ):
             run.return_value = SimpleNamespace(
-                stdout="a1|2026-10-01|whmi1|feat: note",
+                stdout=(
+                    "a1\x1ffull1\x1f2026-10-01\x1fwhmi1\x1ffeat: note"
+                    "\x1fтело коммита\x1e"
+                ),
                 stderr="",
             )
             cmd_mod.Command().handle(rebuild=False)
@@ -7616,9 +7633,10 @@ class SyncUpdateLogInteractiveTests(TestCase):
         self.cmd_mod = importlib.import_module("ai.management.commands.sync_update_log")
 
     GIT_OUTPUT = (
-        "h1|2026-10-05|whmi1|feat: add smoke test\n"
-        "h2|2026-10-04|Archi|fix: small patch\n"
-        "h3|2026-10-03|Kirill Karlow|docs: update readme\n"
+        "h1\x1ff1\x1f2026-10-05\x1fwhmi1\x1ffeat: add smoke test"
+        "\x1fОписание PR: smoke test\x1e"
+        "h2\x1ff2\x1f2026-10-04\x1fArchi\x1ffix: small patch\x1f\x1e"
+        "h3\x1ff3\x1f2026-10-03\x1fKirill Karlow\x1fdocs: update readme\x1f\x1e"
     )
 
     def _run_handle(self, answers, interactive=True, isatty=True):
@@ -7702,6 +7720,33 @@ class SyncUpdateLogInteractiveTests(TestCase):
     def test_auto_mode_imports_visible(self):
         self._run_handle([], interactive=False)  # input не должен вызываться
         self.assertEqual(UpdateLog.objects.filter(hidden=False).count(), 3)
+
+    def test_commit_body_is_stored_as_details(self):
+        """Тело коммита (описание PR у squash-мержа) попадает в details."""
+        self._run_handle("a")
+        self.assertEqual(
+            UpdateLog.objects.get(commit_hash="h1").details,
+            "Описание PR: smoke test",
+        )
+        # У коммитов без тела details остаётся пустым.
+        self.assertEqual(UpdateLog.objects.get(commit_hash="h2").details, "")
+
+    def test_backfill_details_fetches_pr_body(self):
+        UpdateLog.objects.create(
+            commit_date="2026-10-05", description="старое", author="whmi1",
+            commit_hash="abc",
+        )
+        with patch.object(
+            self.cmd_mod, "_github_repo_slug", return_value="owner/repo"
+        ), patch.object(
+            self.cmd_mod, "_resolve_full_hash", return_value="fullabc"
+        ), patch.object(
+            self.cmd_mod, "_fetch_pr_details", return_value="PR body"
+        ):
+            out = StringIO()
+            call_command("sync_update_log", "--backfill-details", stdout=out)
+        self.assertEqual(UpdateLog.objects.get(commit_hash="abc").details, "PR body")
+        self.assertIn("Обновлено описаний: 1", out.getvalue())
 
 
 class UpdateLogModelTests(TestCase):
@@ -30528,3 +30573,152 @@ class CheckAiWorkerCommandTests(TestCase):
             call_command("run_check_ai_worker", once=True, stdout=out)
         process.assert_called_once()
         self.assertIn("Check-AI worker запущен", out.getvalue())
+
+
+class GitHubPrVerdictTests(TestCase):
+    """Машинная проверка PR: GitHub-ник + заголовок → активный таск."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(username="pr_dev", password="x")
+        self.other = User.objects.create_user(username="pr_other", password="x")
+        self.alias = AuthorAlias.objects.create(
+            nick="gh-pr-dev", full_name="Иванов Иван", user=self.user,
+        )
+        self.task = AIDevTask.objects.create(
+            title="Сделать кнопку", taken_by=self.user,
+        )
+        self.factory = RequestFactory()
+        self.token = "github-pr-test-token"
+
+    @staticmethod
+    def _json(response):
+        return json.loads(response.content)
+
+    def _call(self, payload, token="__default__"):
+        from ai.views import github_pr_verdict_view
+
+        headers = {}
+        if token != "__default__":
+            if token is not None:
+                headers["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+        else:
+            headers["HTTP_AUTHORIZATION"] = f"Bearer {self.token}"
+        request = self.factory.post(
+            "/ai/api/github/pr-verdict/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            **headers,
+        )
+        with patch.dict(os.environ, {"AI_GITHUB_PR_TOKEN": self.token}):
+            return github_pr_verdict_view(request)
+
+    def test_disabled_when_token_not_configured(self):
+        from ai.views import github_pr_verdict_view
+
+        request = self.factory.post(
+            "/ai/api/github/pr-verdict/",
+            data="{}",
+            content_type="application/json",
+        )
+        with patch.dict(os.environ, {"AI_GITHUB_PR_TOKEN": ""}):
+            response = github_pr_verdict_view(request)
+        self.assertEqual(response.status_code, 503)
+
+    def test_rejects_missing_or_wrong_token(self):
+        payload = {"author": "gh-pr-dev", "title": "Сделать кнопку"}
+        self.assertEqual(self._call(payload, token=None).status_code, 401)
+        self.assertEqual(self._call(payload, token="wrong").status_code, 401)
+
+    def test_allows_task_taken_by_author(self):
+        response = self._call({"author": "gh-pr-dev", "title": "Сделать кнопку"})
+        self.assertEqual(response.status_code, 200)
+        data = self._json(response)
+        self.assertTrue(data["allowed"])
+        self.assertEqual(data["task_id"], self.task.pk)
+
+    def test_login_case_insensitive_and_at_prefix(self):
+        for login in ("GH-PR-DEV", "@gh-pr-dev"):
+            with self.subTest(login=login):
+                data = self._json(self._call(
+                    {"author": login, "title": "Сделать кнопку"},
+                ))
+                self.assertTrue(data["allowed"])
+
+    def test_unknown_alias_is_denied(self):
+        data = self._json(self._call({"author": "nobody", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+        self.assertIn("не найден", data["reason"])
+
+    def test_alias_without_user_is_denied(self):
+        AuthorAlias.objects.create(nick="gh-no-user", full_name="Петров Пётр")
+        data = self._json(self._call({"author": "gh-no-user", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+        self.assertIn("не привязана", data["reason"])
+
+    def test_duplicate_alias_case_variants_are_denied(self):
+        AuthorAlias.objects.create(
+            nick="GH-PR-DEV", full_name="Иванов Иван", user=self.user,
+        )
+        data = self._json(self._call({"author": "gh-pr-dev", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+        self.assertIn("несколько записей", data["reason"])
+
+    def test_task_taken_by_other_person_is_denied(self):
+        AuthorAlias.objects.create(
+            nick="gh-other", full_name="Петров Пётр", user=self.other,
+        )
+        data = self._json(self._call({"author": "gh-other", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+        self.assertIn("Нет активного таска", data["reason"])
+
+    def test_closed_task_is_denied(self):
+        AIDevTask.objects.filter(pk=self.task.pk).update(closed_at=timezone.now())
+        data = self._json(self._call({"author": "gh-pr-dev", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+
+    def test_title_must_match_exactly(self):
+        data = self._json(self._call(
+            {"author": "gh-pr-dev", "title": "сделать кнопку"},
+        ))
+        self.assertFalse(data["allowed"])
+
+    def test_ambiguous_tasks_are_denied(self):
+        AIDevTask.objects.create(title="Сделать кнопку", taken_by=self.user)
+        data = self._json(self._call({"author": "gh-pr-dev", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+        self.assertIn("несколько", data["reason"])
+
+
+class LinkAuthorAliasesCommandTests(TestCase):
+    """Заполнение AuthorAlias.user по ФИО (однозначные совпадения)."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="lnk_user", password="x",
+            first_name="Иван", last_name="Иванов",
+        )
+        self.alias = AuthorAlias.objects.create(
+            nick="lnk_nick", full_name="Иванов Иван",
+        )
+
+    def test_dry_run_does_not_save(self):
+        out = StringIO()
+        call_command("link_author_aliases", "--dry-run", stdout=out)
+        self.alias.refresh_from_db()
+        self.assertIsNone(self.alias.user)
+        self.assertIn("Иванов Иван", out.getvalue())
+
+    def test_unambiguous_match_is_linked(self):
+        call_command("link_author_aliases", stdout=StringIO())
+        self.alias.refresh_from_db()
+        self.assertEqual(self.alias.user_id, self.user.pk)
+
+    def test_ambiguous_match_is_not_linked(self):
+        get_user_model().objects.create_user(
+            username="lnk_user_2", password="x",
+            first_name="Иван", last_name="Иванов",
+        )
+        call_command("link_author_aliases", stdout=StringIO())
+        self.alias.refresh_from_db()
+        self.assertIsNone(self.alias.user)

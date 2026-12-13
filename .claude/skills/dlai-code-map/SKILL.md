@@ -51,6 +51,9 @@ Import, don't copy. Канонические владельцы:
   последнего активного таска) → `ai/services/task_developers.py`; маркер
   `AIDevTaskDeveloperGrant` отделяет авто-членство от ручного («Группы
   доступа»), ручное автоматика не снимает.
+- сопоставление PR ↔ активный таск (GitHub-ник через `AuthorAlias.user`,
+  точное название) → `ai/services/github_pr_tasks.py`; машинный эндпоинт
+  `/ai/api/github/pr-verdict/` и workflows — `docs/github-automation.md`.
 
 ## Module map
 

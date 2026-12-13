@@ -28,6 +28,15 @@ AI_WEB_KIMI_AUTORECOVERY = True
 import os
 os.environ["AI_DEV_AUTH_BYPASS"] = "0"
 
+# В web-контейнере docker-compose выставляет AI_*_WORKER=1 (рядом работают
+# worker-контейнеры). Тесты runner'ов ждут inline-исполнение, поэтому в
+# тестовом процессе worker-режим по умолчанию ВЫКЛЮЧЕН. Тесты, которым он
+# нужен, включают флаг сами (patch.dict, см. PromptLabExecutorFallbackTests).
+for _worker_flag in (
+    "AI_PROMPT_LAB_WORKER", "AI_ARM_WORKER", "AI_CHECK_AI_WORKER",
+):
+    os.environ[_worker_flag] = "0"
+
 # Ensure channels layer is in-memory for tests
 CHANNEL_LAYERS = {
     'default': {
