@@ -51,6 +51,7 @@ from .services.auth import get_user_identity_for_log
 from .services.dl_test_data import fetch_failed_test_data
 from .services.find_error_catalog import build_eval_suffix
 from .services.find_error_repair import (
+    _code_fence,
     build_repair_message,
     detector_error_text,
     extract_fixed_code,
@@ -376,7 +377,9 @@ def start_prompt_lab_run(
     if pipeline != PromptLabRun.PIPELINE_DETECT:
         from .services.find_error_repair import load_repair_prompt
 
-        fixer_prompt_text = load_repair_prompt()
+        # Язык прогона определяется кейсами (страница фильтрует их по языку).
+        fixer_extension = (cases[0].group.file_extension or ".mpc").strip().lower()
+        fixer_prompt_text = load_repair_prompt(fixer_extension)
     else:
         fixer_prompt_text = ""
 
@@ -609,12 +612,13 @@ def _compose_case_message(
         reference_code and reference_mode != PromptLabRun.REFERENCE_IGNORE
     )
     if reference_used:
+        fence = _code_fence(group.file_extension or ".mpc")
         message = (
             f"{message}\n\n"
             "Ниже — правильная реализация этой же задачи. Используй её только "
             "как ориентир по смыслу/алгоритму; не копируй её и не считай "
             "различия в стиле ошибками. Ошибки ищи в ошибочной программе выше.\n\n"
-            "Правильная программа:\n```cmpa\n"
+            f"Правильная программа:\n```{fence}\n"
             f"{reference_code.rstrip()}\n```"
         )
     if include_eval_suffix:
@@ -850,6 +854,11 @@ def _run_repair_stage(*, run, run_id, case, model, fixer_mode, fixer_model,
         statement=case.group.statement or "",
         code=case.code or "",
         errors_text=errors_text,
+        file_extension=case.group.file_extension or ".mpc",
+        language_name=(
+            case.group.programming_language.language_name
+            if case.group.programming_language_id else ""
+        ),
     )
     try:
         response, exc = _call_model(fixer["handler"], message, client_id)
@@ -996,6 +1005,11 @@ def _run_dl_stage(*, run, run_id, case, session_id, parsed, labels, labels_known
             code=code,
             errors_text=errors_text,
             dl_feedback=(comment + "\n\n" + _feedback_text(tests)).strip(),
+            file_extension=group.file_extension or ".mpc",
+            language_name=(
+                group.programming_language.language_name
+                if group.programming_language_id else ""
+            ),
         )
         client_id = f"lab-fix-retry-{run_id}-{fixer_model['key']}-{case.pk}"
         try:
@@ -1266,9 +1280,22 @@ def _build_report(run: PromptLabRun) -> dict:
     models_report = []
     for bucket in per_model.values():
         metrics = aggregate_error_code_metrics(bucket["rows"])
+        # Отдельно «всего пар» (включая кейсы без разметки) и «с разметкой»
+        # (len(bucket["rows"])). Для DL-импорта разметки нет — detection-метрики
+        # не считаются, и 1.0/0.0 из aggregate_error_code_metrics([]) нельзя
+        # показывать как реальную точность/полноту.
+        if not metrics["cases"]:
+            metrics.update({
+                "precision": None,
+                "recall": None,
+                "f1": None,
+                "exact_rate": None,
+                "exact": None,
+            })
         metrics.update({
             "model_key": bucket["model_key"],
             "model_title": bucket["model_title"],
+            "total_cases": len(bucket["results"]),
             "errors": bucket["errors"],
             "unscored": bucket["unscored"],
             "invalid": bucket["invalid"],
@@ -1290,7 +1317,13 @@ def _build_report(run: PromptLabRun) -> dict:
     models_report.sort(key=lambda item: (item["model_title"] or "").lower())
 
     overall = aggregate_error_code_metrics(all_rows)
+    if not overall["cases"]:
+        overall.update({
+            "precision": None, "recall": None, "f1": None,
+            "exact_rate": None, "exact": None,
+        })
     overall.update({
+        "total_cases": len(results),
         "unscored": unscored,
         "invalid": invalid,
         "scored": len(all_rows),
@@ -1431,6 +1464,17 @@ def get_prompt_lab_snapshot(run_id, light=True, compute_report=False):
         live_job = {}
 
     report = run.report or {}
+    # Совместимость со старыми прогонами: их сохранённый отчёт считался до
+    # честных detection-метрик (precision=1.0 без разметки) и без total_cases.
+    # Один раз пересобираем и сохраняем — дальше snapshot снова дешёвый.
+    saved_models = report.get("models") or []
+    if (
+        run.status not in (PromptLabRun.STATUS_RUNNING, PromptLabRun.STATUS_PAUSED)
+        and saved_models
+        and any("total_cases" not in model for model in saved_models)
+    ):
+        report = _build_report(run)
+        PromptLabRun.objects.filter(pk=run.pk).update(report=report)
     if compute_report and run.status in (
         PromptLabRun.STATUS_RUNNING, PromptLabRun.STATUS_PAUSED,
     ):

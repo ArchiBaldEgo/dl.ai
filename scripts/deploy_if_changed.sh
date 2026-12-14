@@ -29,6 +29,12 @@ unset _proxy_var _proxy_val
 
 PROJECT_DIR="${DLAI_PROJECT_DIR:-/home/archi/dlai}"
 LOG_FILE="${DLAI_DEPLOY_LOG:-$PROJECT_DIR/backups/deploy.log}"
+# Circuit breaker: если один и тот же remote-коммит только что провалил
+# деплой/health, не пересоздавать контейнеры каждую минуту. Иначе сломанный
+# health-check (например, прокси на localhost) устраивает многодневный шторм
+# рестартов и убивает batch-прогоны/веб-модели.
+FAIL_MARKER_DIR="${DLAI_DEPLOY_FAIL_MARKER_DIR:-/tmp}"
+FAIL_BACKOFF_SECONDS="${DLAI_DEPLOY_FAIL_BACKOFF:-1800}"
 
 mkdir -p "$(dirname "$LOG_FILE")"
 
@@ -63,5 +69,27 @@ if [ "$local_rev" = "$remote_rev" ]; then
     exit 0
 fi
 
+FAIL_MARKER="$FAIL_MARKER_DIR/dlai-deploy-failed-$remote_rev"
+if [ -f "$FAIL_MARKER" ]; then
+    failed_at=$(cat "$FAIL_MARKER" 2>/dev/null || echo 0)
+    now=$(date +%s)
+    if [ $((now - failed_at)) -lt "$FAIL_BACKOFF_SECONDS" ]; then
+        log "авто-деплой: $remote_rev недавно падал — пропуск до $(date -u -d "@$((failed_at + FAIL_BACKOFF_SECONDS))" '+%Y-%m-%d %H:%M:%S UTC')"
+        exit 0
+    fi
+fi
+
 log "авто-деплой: main $local_rev -> $remote_rev"
-exec /bin/bash "$PROJECT_DIR/scripts/deploy.sh"
+set +e
+/bin/bash "$PROJECT_DIR/scripts/deploy.sh"
+status=$?
+set -e
+
+if [ "$status" -eq 0 ]; then
+    rm -f "$FAIL_MARKER"
+    exit 0
+fi
+
+date +%s > "$FAIL_MARKER"
+log "авто-деплой: deploy.sh завершился с кодом $status; повтор для $remote_rev не раньше чем через $((FAIL_BACKOFF_SECONDS / 60)) мин"
+exit "$status"

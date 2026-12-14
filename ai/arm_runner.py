@@ -17,6 +17,7 @@ import os
 import threading
 import time
 import uuid
+from datetime import timedelta
 from time import perf_counter
 
 logger = logging.getLogger(__name__)
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections
-from django.db.models import Value
+from django.db.models import Q, Value
 from django.db.models.functions import Coalesce, Length
 from django.utils import timezone
 
@@ -5424,6 +5425,47 @@ def _mark_orphaned_run_failed(test_run):
     test_run.finished_at = now
     test_run.error_message = "Процесс потерян (перезапуск сервера)"
     return test_run
+
+
+def reap_lost_worker_runs(queue: str = "arm", older_than_seconds: int = 900) -> int:
+    """Пометить worker-прогоны, которых уже нет в очереди и нет heartbeat.
+
+    При пересоздании контейнера задание может потеряться между Redis и БД:
+    ``status=running`` висит вечно, пока пользователь не откроет страницу
+    прогона. Вызывается при старте ARM-воркера после ``requeue_processing``.
+    """
+    from .services.job_queue import queued_ids
+
+    cutoff = timezone.now() - timedelta(seconds=max(60, int(older_than_seconds)))
+    stale = (
+        AIModelTestRun.objects
+        .filter(
+            status=AIModelTestRun.STATUS_RUNNING,
+            executor=AIModelTestRun.EXECUTOR_WORKER,
+        )
+        .filter(
+            Q(heartbeat_at__lt=cutoff)
+            | Q(heartbeat_at__isnull=True, started_at__lt=cutoff)
+        )
+        .values_list("run_id", flat=True)
+    )
+    queued = queued_ids(queue)
+    if queued is None:
+        # Redis недоступен — не рискуем помечать живые прогоны потерянными.
+        return 0
+    lost = [run_id for run_id in stale if run_id not in queued]
+    if not lost:
+        return 0
+    updated = AIModelTestRun.objects.filter(
+        run_id__in=lost, status=AIModelTestRun.STATUS_RUNNING,
+    ).update(
+        status=AIModelTestRun.STATUS_FAILED,
+        finished_at=timezone.now(),
+        error_message="Процесс потерян (worker перезапущен)",
+    )
+    if updated:
+        logger.warning("ARM worker: помечено потерянных прогонов: %s", updated)
+    return updated
 
 
 def get_latest_batch_run_snapshot(user_id, light_results=False,

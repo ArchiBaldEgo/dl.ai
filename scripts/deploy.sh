@@ -99,10 +99,19 @@ build_and_start() {
 }
 
 wait_health() {
-    local i
+    local i code
     for ((i = 1; i <= HEALTH_TRIES; i++)); do
-        if curl -fsS --max-time 10 "$HEALTH_URL" >/dev/null 2>&1; then
+        # --noproxy: /etc/environment задаёт HTTP_PROXY, но не no_proxy.
+        # Без этого curl отправляет 127.0.0.1:8000 через корпоративный прокси,
+        # получает 400 и health «никогда не поднимается» — деплой откатывается
+        # и повторяется каждую минуту (шторм пересоздания контейнеров).
+        if curl --noproxy '*' -fsS --max-time 10 "$HEALTH_URL" >/dev/null 2>&1; then
             return 0
+        else
+            code=$?
+        fi
+        if (( i == 1 || i % 12 == 0 )); then
+            log "health пока не готов: попытка $i/$HEALTH_TRIES, curl exit $code ($HEALTH_URL)"
         fi
         sleep "$HEALTH_DELAY"
     done

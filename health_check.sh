@@ -47,7 +47,7 @@ do_restart() {
 
     # Проверяем здоровье
     sleep 15
-    if curl -sf "$HEALTH_URL" >> "$LOG_FILE" 2>&1; then
+    if curl --noproxy '*' -sf "$HEALTH_URL" >> "$LOG_FILE" 2>&1; then
         log "RESTART: Success — project is healthy"
         send_tg "✅ dl.ai перезапущен и работает нормально."
     else
@@ -61,7 +61,7 @@ log "health_check started — monitoring $HEALTH_URL every ${POLL_INTERVAL}s"
 fail_count=0
 
 while true; do
-    if curl -sf --max-time 10 "$HEALTH_URL" >> "$LOG_FILE" 2>&1; then
+    if curl --noproxy '*' -sf --max-time 10 "$HEALTH_URL" >> "$LOG_FILE" 2>&1; then
         if [ "$fail_count" -gt 0 ]; then
             log "Recovered after $fail_count failures"
         fi
