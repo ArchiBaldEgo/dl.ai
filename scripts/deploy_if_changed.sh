@@ -69,6 +69,14 @@ if [ "$local_rev" = "$remote_rev" ]; then
     exit 0
 fi
 
+# Локальный HEAD впереди origin/main (ещё не запушен) — НЕ деплоим: иначе
+# таймер каждую минуту видел бы «local != remote» и пересоздавал контейнеры,
+# хотя merge --ff-only origin/main ничего не меняет. Ждём push/merge в origin.
+if ! git merge-base --is-ancestor "$local_rev" "$remote_rev"; then
+    log "авто-деплой: локальный HEAD впереди origin/main — ждём push"
+    exit 0
+fi
+
 FAIL_MARKER="$FAIL_MARKER_DIR/dlai-deploy-failed-$remote_rev"
 if [ -f "$FAIL_MARKER" ]; then
     failed_at=$(cat "$FAIL_MARKER" 2>/dev/null || echo 0)
