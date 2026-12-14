@@ -1471,7 +1471,10 @@ def get_prompt_lab_snapshot(run_id, light=True, compute_report=False):
     if (
         run.status not in (PromptLabRun.STATUS_RUNNING, PromptLabRun.STATUS_PAUSED)
         and saved_models
-        and any("total_cases" not in model for model in saved_models)
+        and any(
+            not isinstance(model, dict) or "total_cases" not in model
+            for model in saved_models
+        )
     ):
         report = _build_report(run)
         PromptLabRun.objects.filter(pk=run.pk).update(report=report)
