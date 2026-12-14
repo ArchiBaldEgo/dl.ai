@@ -30825,6 +30825,24 @@ class ArmWorkerQueueTests(TransactionTestCase):
         run = self.AIModelTestRun.objects.get(run_id=run_id)
         self.assertEqual(run.executor, self.AIModelTestRun.EXECUTOR_WORKER)
         enq.assert_called_once()
+        # worker без run_id в payload падает KeyError'ом и прогон висит
+        # «running» навсегда — контракт очереди обязан его передавать.
+        payload = enq.call_args[0][0]
+        self.assertEqual(payload["run_id"], run_id)
+        self.assertEqual(payload["node_ids"], [101])
+
+        # Регрессия: worker обязан поднять задание из payload. Раньше run_id
+        # в задании не было, и `_execute` падал KeyError'ом — прогон навсегда
+        # оставался «running».
+        from ai.management.commands.run_arm_worker import Command
+
+        with patch("ai.model_health.get_runtime_model_handlers",
+                   return_value=self.handlers), \
+             patch("ai.model_health.is_arm_solve_model", return_value=True), \
+             patch("ai.arm_runner._run_batch_job_worker") as worker_mock:
+            Command()._execute(payload)
+        worker_mock.assert_called_once()
+        self.assertEqual(worker_mock.call_args[0][0], run_id)
 
     def test_update_job_writes_progress_to_db(self):
         from ai import arm_runner

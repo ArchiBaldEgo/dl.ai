@@ -5004,6 +5004,10 @@ def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_langu
     now_ts = time.time()
     total_pairs = len(node_ids) * len(ordered_models)
     payload = {
+        # run_id обязателен: web только ставит задание в очередь, а worker
+        # восстанавливает по нему AIModelTestRun/heartbeat (_execute читает
+        # payload["run_id"]). Без него задание падало KeyError'ом.
+        "run_id": run_id,
         "node_ids": [int(n) for n in node_ids],
         "model_keys": [m["key"] for m in ordered_models],
         "user_id": user_id,
@@ -5100,7 +5104,8 @@ def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_langu
         target=_run_batch_job_worker,
         args=(run_id, node_ids, ordered_models, user_id, session_id),
         kwargs={key: value for key, value in payload.items() if key not in (
-            "node_ids", "model_keys", "user_id", "session_id",
+            # run_id/node_ids/model_keys/user_id/session_id переданы позиционно.
+            "run_id", "node_ids", "model_keys", "user_id", "session_id",
         )},
         name=f"arm-batch-run-{run_id[:8]}",
         daemon=True,
