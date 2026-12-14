@@ -30331,6 +30331,7 @@ class FindErrorArchiveImportTests(TestCase):
         group = FindErrorCaseGroup.objects.create(
             dataset="mix", name="task", source_ref="mix/task",
             programming_language=asm, file_extension=".i86",
+            reference_code="mov ax, 9\nret", reference_source="archive",
         )
         FindErrorCase.objects.create(
             group=group, name="1", source_ref="mix/task/1", code="mov ax, 1",
@@ -30339,6 +30340,8 @@ class FindErrorArchiveImportTests(TestCase):
         self.assertNotEqual(scoped.pk, group.pk)
         self.assertEqual(scoped.programming_language_id, cmpa.pk)
         self.assertEqual(scoped.file_extension, ".mpc")
+        # Эталон другого языка не копируется (для .i86 нужен correct.i86).
+        self.assertEqual(scoped.reference_code, "")
         group.refresh_from_db()
         self.assertEqual(group.programming_language_id, asm.pk)
         self.assertEqual(group.file_extension, ".i86")

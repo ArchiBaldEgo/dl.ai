@@ -475,6 +475,12 @@ def _group_for_language(group, language, extension):
     scoped_ref = f"{group.source_ref}__{language.pk}"
     scoped = FindErrorCaseGroup.objects.filter(source_ref=scoped_ref).first()
     if scoped is None:
+        # Эталон другого языка не переносим: для .i86 нужен correct.i86,
+        # а не correct.mpc исходной группы.
+        same_extension = (
+            (group.file_extension or "").lower()
+            == (extension or "").lower()
+        )
         scoped = FindErrorCaseGroup.objects.create(
             dataset=group.dataset,
             name=group.name,
@@ -487,19 +493,24 @@ def _group_for_language(group, language, extension):
             topic_name=group.topic_name,
             statement=group.statement,
             statement_source=group.statement_source,
-            reference_code=group.reference_code,
-            reference_source=group.reference_source,
-            reference_hash=group.reference_hash,
+            reference_code=group.reference_code if same_extension else "",
+            reference_source=group.reference_source if same_extension else "",
+            reference_hash=group.reference_hash if same_extension else "",
         )
     _set_group_language(scoped, language, extension)
     return scoped
 
 
 def _archive_reference(base: Path, extension: str) -> str:
-    names = set(_REFERENCE_NAMES)
-    names |= {
-        f"correct{extension}", f"reference{extension}", f"solution{extension}",
-    }
+    # Только эталоны выбранного языка: в смешанном архиве correct.mpc не
+    # должен подхватываться как эталон для .i86.
+    if extension:
+        names = {
+            f"correct{extension}", f"reference{extension}",
+            f"solution{extension}",
+        }
+    else:
+        names = set(_REFERENCE_NAMES)
     for name in names:
         candidate = base / name
         if candidate.is_file():
