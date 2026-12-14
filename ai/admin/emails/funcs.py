@@ -40,11 +40,14 @@ def send_update_log_email(log: UpdateLog) -> None:
                 canon.get(author_name.lower(), log.author) if log.author else author_name,
                 log.author,
             )
-  
+
+  fio = " ".join(display_name.split()[:2])
+  author_email = get_email_of_user(fio)
   
   title = f"На dl.ai вышло обновление"
-  text = f"""Обновление от {display_name} ({author_email}) от {format_date(str(log.commit_date))}:
-    {log.description}
+  text = f"""Обновление от {display_name} ({author_email}) [{format_date(str(log.commit_date))}]:
+  Название: {log.description}
+  Описание: {log.details}
   """
   #
   # В ПРОДУ ПОПРАВИТЬ
