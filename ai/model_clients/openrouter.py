@@ -91,6 +91,7 @@ async def _ask_openrouter(
     *,
     max_tokens: int = 8000,
     temperature: float = 0.7,
+    images: list[dict] | None = None,
 ):
     """OpenRouter chat completion через общий OpenAI-совместимый вызов.
 
@@ -108,6 +109,7 @@ async def _ask_openrouter(
         max_tokens=max_tokens,
         temperature=temperature,
         label="OpenRouter",
+        images=images,
     )
 
 
@@ -118,8 +120,10 @@ def _openrouter_handler_factory(model_key: str, cfg: dict):
     model_id = cfg["model"]
     max_tokens = cfg["max_tokens"]
 
-    async def handler(messages: str, user_id: int):
-        return await _ask_openrouter(messages, user_id, model_id, max_tokens=max_tokens)
+    async def handler(messages: str, user_id: int, *, images: list[dict] | None = None):
+        return await _ask_openrouter(
+            messages, user_id, model_id, max_tokens=max_tokens, images=images,
+        )
 
     return handler
 

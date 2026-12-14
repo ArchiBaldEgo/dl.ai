@@ -144,6 +144,15 @@
       <label class="arm-model" style="max-width:500px; margin-bottom:12px;">
         <input type="checkbox" name="save_solutions" id="armSaveSolutions" value="1"> Сохранять решённые задачи в «Решённые задачи»
       </label>
+      <label class="arm-model" style="max-width:620px; margin-bottom:6px;">
+        <input type="hidden" name="use_solution_examples" value="0">
+        <input type="checkbox" name="use_solution_examples" id="armUseSolutionExamples" value="1" checked>
+        Учитывать решённые задачи (пример кода по теме) и опыт прогона
+      </label>
+      <p class="arm-section-note" style="max-width:720px; margin-top:0;">
+        Снят — каждая модель получает <strong>только промпт и условие задачи</strong>,
+        даже если решённые задачи в кэше есть.
+      </p>
 
       {% if is_super_user %}
       <div class="arm-section-head" style="margin-top:18px;">

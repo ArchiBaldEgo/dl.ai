@@ -1,6 +1,6 @@
 """Названия вуза/школы и группы/класса — из данных DL.
 
-Начиная с версии 1.4.2 REST API (dl-rest-api.json, EducationInfo) DL сам
+Начиная с версии 1.4.2 REST API (docs/dl-rest-api.json, EducationInfo) DL сам
 отдаёт человекочитаемые названия учебного заведения и группы:
 ``schoolName``/``formName``/``groupName`` — рядом с ID (``schoolId``/
 ``groupMaskId``). Они сохраняются в ``ExternalDLAccount`` при входе

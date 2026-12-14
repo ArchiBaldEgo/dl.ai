@@ -31,12 +31,36 @@ def send_email_message(auth_email: str, auth_email_password: str,
     # иначе SMTP падает на NoneType/пустой строке и письмо не уходит вообще.
     # Кортежи/списки в адресах (случайная запятая после вызова get_email_of_user)
     # разворачиваем — иначе ", ".join падает на «expected str instance».
-    recipients = []
+    recipients = [
+      # TEST_EMAIL
+      # delete or comment when debug will be ready
+      get_email_of_user("Беспалов Егор")
+    ]
+    # Uncomment for tests
+    TESTMSG = f"""\n# <--- EMAIL --->
+    ({auth_email}->{", ".join(to_emails)})
+    \t{msg_subject}
+    {msg_body}
+    
+    # <--- EMAIL --->
+    """
+    logger.info(TESTMSG)
+    logger.info("[email]  ---> Email send")
+    logger.info(f"\t recipients=\"{", ".join(recipients)}\"")
+    # end of test block
+    
     for addr in to_emails:
         if isinstance(addr, (list, tuple)):
             recipients.extend(a for a in addr if isinstance(a, str) and a)
         elif isinstance(addr, str) and addr:
             recipients.append(addr)
+    # Битые адреса (пустая строка уже отсеяна, но «слово без @» пройдёт дальше)
+    # тоже не отправляем: Exchange отвергает их целиком, и письмо не доходит
+    # ни одному получателю.
+    valid = [a for a in recipients if "@" in a and not a.startswith("@") and not a.endswith("@")]
+    if len(valid) != len(recipients):
+        logger.warning(f"---[email] отброшены некорректные адреса: {[a for a in recipients if a not in valid]}")
+    recipients = valid
     if not recipients:
         logger.warning("---> Email skipped: empty recipient list")
         return
@@ -46,16 +70,6 @@ def send_email_message(auth_email: str, auth_email_password: str,
     msg['From'] = auth_email
     msg['To'] = ", ".join(recipients)
 
-    # FOR TESTS UNCOMMENT
-    # TESTMSG = f"""\n# <--- EMAIL --->
-    # ({auth_email}->{", ".join(to_emails)})
-    # \t{msg_subject}
-    # {msg_body}
-    #
-    # # <--- EMAIL --->
-    # """
-    # logger.info(TESTMSG)
-    logger.info("---> Email send")
 
     try:
         with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
@@ -76,7 +90,11 @@ def get_email_of_user(user) -> str:
     Словарь: user -> email: str
     """
     from ai.services.user_directory import display_name_for_user
-    name = display_name_for_user(user)
+    # user может быть строкой («Фамилия Имя») или объектом пользователя.
+    name = user if isinstance(user, str) else display_name_for_user(user)
+    name = (name or "").strip()
+    if not name:
+        return ""
     email = UserToEmailDictionary.objects.filter(user=name).values_list("email", flat=True).first() or ""
 
     return email

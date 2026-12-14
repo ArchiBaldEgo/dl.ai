@@ -1,19 +1,23 @@
 import json
+from datetime import timedelta
 from io import BytesIO
 from struct import pack
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 from zipfile import ZipFile
 from zlib import crc32
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.template.loader import render_to_string
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .admin.batch_check import _is_program
-from .models import AICheckBatch, AICheckBatchFile
+from .admin.batch_check import _is_program, _result_tree, _suspicious_files
+from .models import AICheckBatch, AICheckBatchFile, AIRequestLog
 from .services.check_ai_queue import process_next_file
+from .services.similar_check import Match
+from .services.solution_cache import CACHE_SERVE_LOG_MESSAGE
 
 
 def _rar(files):
@@ -134,6 +138,56 @@ class CheckAiApiTests(TestCase):
         self.assertEqual(check.call_args.args[0], "int main() {}")
 
     @patch("ai.services.check_ai_queue.check_text")
+    def test_batch_confirmed_match_skips_pangram(self, check):
+        source = "int main() { int a = 1; return a; }"
+        AIRequestLog.objects.create(
+            sent_at=timezone.now() - timedelta(minutes=5),
+            status=AIRequestLog.STATUS_SUCCESS,
+            mode=AIRequestLog.MODE_SOLVE,
+            external_user_id="123",
+            username="ivanov",
+            user_full_name="Иванов Иван",
+            task_node_id=42,
+            model_names=["Web_DeepSeek"],
+            response_text="```c\n" + source + "\n```",
+        )
+        response = self.client.post(reverse("dl_check_ai_batch"), {
+            "archive": _zip([("group/student(uid=123,qid=456).g131", source.encode())]),
+        }, **self.auth)
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertTrue(process_next_file())
+        check.assert_not_called()
+        item = AICheckBatchFile.objects.get()
+        self.assertEqual(item.status, AICheckBatchFile.Status.DONE)
+        self.assertTrue(item.result["similar_confirmed"])
+        self.assertTrue(item.result["pangram_skipped"])
+        self.assertEqual(item.result["similar_percent"], 100.0)
+        self.assertNotIn("ai_percent", item.result)
+        self.assertTrue(item.is_suspicious)
+        self.assertTrue(AICheckBatchFile.objects.filter(result__similar_confirmed=True).exists())
+        self.assertIn(item.pk, list(_suspicious_files().values_list("pk", flat=True)))
+        tree = _result_tree(list(AICheckBatchFile.objects.all()))
+        self.assertEqual(tree["folders"][0]["confirmed_count"], 1)
+        self.assertEqual(
+            self.client.get(response.json()["results_url"], {"format": "json"}, **self.auth).json(),
+            [{"id": "uid=123,qid=456", "status": "done", "percent_ai": None,
+              "similar_confirmed": True}],
+        )
+        html = render_to_string("admin/ai/_check_ai_scores.html", {"result": item.result, "compact": True})
+        self.assertIn("Совпало с ответом DL.AI", html)
+
+    @patch("ai.services.check_ai_queue.check_text")
+    def test_batch_without_uid_still_uses_pangram(self, check):
+        check.return_value = {"ai_percent": 12.0, "ai_assisted_percent": 0.0, "human_percent": 88.0}
+        response = self.client.post(reverse("dl_check_ai_batch"), {
+            "archive": _zip([("main.g131", b"int main() { return 0; }")]),
+        }, **self.auth)
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertTrue(process_next_file())
+        check.assert_called_once()
+        self.assertEqual(AICheckBatchFile.objects.get().result["ai_percent"], 12.0)
+
+    @patch("ai.services.check_ai_queue.check_text")
     def test_rar_is_queued_once_and_zip_matches_paths_including_repeated_filenames(self, check):
         first_source = " ".join(["first"] * 50)
         files = [("alice/main.cpp", first_source.encode()), ("bob/main.cpp", b"second"), ("notes.txt", b"skip")]
@@ -172,9 +226,9 @@ class CheckAiApiTests(TestCase):
         self.assertEqual(results["alice/main.cpp"]["path"], "alice/main.cpp")
         response = self.client.get(batch["results_url"], {"format": "json"}, **self.auth)
         self.assertEqual(response.json(), [
-            {"id": "alice", "status": "done", "percent_ai": 20},
-            {"id": "bob", "status": "insufficient_data", "percent_ai": 90},
-            {"id": "notes.txt", "status": "error", "percent_ai": None},
+            {"id": "alice", "status": "done", "percent_ai": 20, "similar_confirmed": False},
+            {"id": "bob", "status": "insufficient_data", "percent_ai": 90, "similar_confirmed": False},
+            {"id": "notes.txt", "status": "error", "percent_ai": None, "similar_confirmed": False},
         ])
 
     def test_json_uses_full_paths_if_multiple_files_share_a_folder(self):
@@ -196,7 +250,8 @@ class CheckAiApiTests(TestCase):
         self.assertEqual(response.json()["total"], 1)
         results_url = response.json()["results_url"]
         self.assertEqual(self.client.get(results_url, {"format": "json"}, **self.auth).json(), [
-            {"id": "uid=123,qid=456", "status": "error", "percent_ai": None},
+            {"id": "uid=123,qid=456", "status": "error", "percent_ai": None,
+             "similar_confirmed": False},
         ])
         check.assert_not_called()
 
@@ -227,3 +282,182 @@ class CheckAiApiTests(TestCase):
         local_batch = AICheckBatch.objects.create(submission_id=uuid4())
         status_url = reverse("dl_check_ai_batch_status", args=[local_batch.submission_id])
         self.assertEqual(self.client.get(status_url, **self.auth).status_code, 404)
+
+
+@override_settings(DL_CHECK_AI_TOKEN="test-dl-check-ai")
+class CheckAiSimilarApiTests(TestCase):
+    SOURCE = "int main() { int a = 1; return a; }"
+
+    def setUp(self):
+        self.client = Client(enforce_csrf_checks=True)
+        self.auth = {"HTTP_AUTHORIZATION": "Bearer test-dl-check-ai"}
+        self.now = timezone.now()
+
+    def _log(self, **overrides):
+        data = {
+            "sent_at": self.now - timedelta(minutes=10),
+            "status": AIRequestLog.STATUS_SUCCESS,
+            "mode": AIRequestLog.MODE_SOLVE,
+            "external_user_id": "123",
+            "username": "ivanov",
+            "user_full_name": "Иванов Иван",
+            "task_node_id": 42,
+            "model_names": ["Web_DeepSeek"],
+            "response_text": "```c\n" + self.SOURCE + "\n```",
+        }
+        data.update(overrides)
+        return AIRequestLog.objects.create(**data)
+
+    def test_confirmed_match_skips_pangram(self):
+        self._log()
+        with patch("ai.check_ai_api.run_single_check") as run:
+            response = self.client.post(reverse("dl_check_ai_single"), {
+                "solution_id": "777", "text": self.SOURCE, "task_node_id": 42,
+                "user_id": "123", "submitted_at": int(self.now.timestamp()),
+            }, content_type="application/json", **self.auth)
+            run.assert_not_called()
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertTrue(body["similar_confirmed"])
+        self.assertTrue(body["pangram_skipped"])
+        self.assertNotIn("ai_percent", body)
+        self.assertNotIn("check_id", body)
+        self.assertEqual(body["similar_percent"], 100.0)
+        self.assertFalse(AICheckBatch.objects.exists())
+
+    def test_weak_match_still_runs_pangram(self):
+        match = Match(
+            log_id=1, percent=55.0, kind="copy", sent_at=self.now, delta_seconds=-60,
+            author="Петров Пётр", username="petrov", model="Web_DeepSeek", mode="solve",
+            task_node_id=42, same_task=True, same_user=True)
+        with patch("ai.check_ai_api.find_matches", return_value=[match]), \
+                patch("ai.check_ai_api.run_single_check",
+                      return_value=(Mock(pk=5), {"ai_percent": 10.0, "human_percent": 90.0}, None, 200)) as run:
+            response = self.client.post(reverse("dl_check_ai_single"), {
+                "solution_id": "777", "text": self.SOURCE, "task_node_id": 42,
+                "user_id": "123", "submitted_at": int(self.now.timestamp()),
+            }, content_type="application/json", **self.auth)
+        run.assert_called_once()
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertFalse(body["similar_confirmed"])
+        self.assertEqual(body["similar_percent"], 55.0)
+        self.assertEqual(body["ai_percent"], 10.0)
+
+    def _post(self, **overrides):
+        data = {
+            "solution_id": "777",
+            "text": self.SOURCE,
+            "task_node_id": 42,
+            "user_id": "123",
+            "submitted_at": int(self.now.timestamp()),
+        }
+        data.update(overrides)
+        return self.client.post(reverse("dl_check_ai_similar"), data,
+                                content_type="application/json", **self.auth)
+
+    def test_exact_copy_of_recent_answer_is_found(self):
+        log = self._log()
+        response = self._post()
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertEqual(payload["solution_id"], "777")
+        match = payload["matches"][0]
+        self.assertEqual(match["log_id"], log.pk)
+        self.assertEqual(match["percent"], 100.0)
+        self.assertEqual(match["kind"], "exact")
+        self.assertTrue(match["same_task"])
+        self.assertTrue(match["same_user"])
+        self.assertLess(match["delta_seconds"], 0)
+        self.assertEqual(match["author"], "Иванов Иван")
+        self.assertEqual(match["model"], "Web_DeepSeek")
+
+    def test_renamed_variables_are_recognized_by_structure(self):
+        answer = "int main() { int x = 11; int y = 22; return x + y; }"
+        submitted = "int main() { int first = 11; int second = 22; return first + second; }"
+        self._log(response_text=answer)
+        response = self._post(text=submitted)
+        self.assertEqual(response.status_code, 200, response.content)
+        match = response.json()["matches"][0]
+        self.assertEqual(match["kind"], "structure")
+        self.assertEqual(match["percent"], 100.0)
+
+    def test_time_window_finds_answer_of_another_account(self):
+        log = self._log(external_user_id="999", username="petrov",
+                        user_full_name="Петров Пётр", task_node_id=99)
+        response = self._post()
+        self.assertEqual(response.status_code, 200, response.content)
+        match = response.json()["matches"][0]
+        self.assertEqual(match["log_id"], log.pk)
+        self.assertFalse(match["same_task"])
+        self.assertFalse(match["same_user"])
+
+    def test_answer_outside_time_window_is_ignored(self):
+        self._log(sent_at=self.now - timedelta(hours=3), task_node_id=99, external_user_id="999")
+        response = self._post()
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["matches"], [])
+
+    def test_cache_served_solutions_are_not_matches(self):
+        self._log(message=CACHE_SERVE_LOG_MESSAGE)
+        response = self._post()
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["matches"], [])
+
+    def test_accepts_multipart_file_with_context(self):
+        log = self._log()
+        response = self.client.post(reverse("dl_check_ai_similar"), {
+            "solution_id": "778",
+            "file": SimpleUploadedFile("main.cpp", self.SOURCE.encode("utf-8")),
+            "task_node_id": "42",
+            "user_id": "123",
+            "submitted_at": str(int(self.now.timestamp())),
+        }, **self.auth)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["matches"][0]["log_id"], log.pk)
+
+    def test_check_id_reuses_stored_text_without_a_second_upload(self):
+        log = self._log()
+        with patch("ai.admin.check_ai.check_text") as check:
+            check.return_value = {"ai_percent": 20, "ai_assisted_percent": 5, "human_percent": 75}
+            single = self.client.post(reverse("dl_check_ai_single"), {
+                "solution_id": "777", "text": self.SOURCE,
+            }, content_type="application/json", **self.auth)
+        self.assertEqual(single.status_code, 200, single.content)
+        response = self.client.post(reverse("dl_check_ai_similar"), {
+            "solution_id": "777",
+            "check_id": single.json()["check_id"],
+            "task_node_id": 42,
+            "user_id": "123",
+            "submitted_at": int(self.now.timestamp()),
+        }, content_type="application/json", **self.auth)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["matches"][0]["log_id"], log.pk)
+
+    def test_check_id_must_point_to_a_stored_single_check(self):
+        response = self.client.post(reverse("dl_check_ai_similar"), {
+            "solution_id": "777", "check_id": 999999,
+            "task_node_id": 42, "user_id": "123",
+        }, content_type="application/json", **self.auth)
+        self.assertEqual(response.status_code, 404)
+        response = self.client.post(reverse("dl_check_ai_similar"), {
+            "solution_id": "777", "check_id": "abc",
+            "task_node_id": 42, "user_id": "123",
+        }, content_type="application/json", **self.auth)
+        self.assertEqual(response.status_code, 400)
+
+    def test_requires_dl_token(self):
+        response = self.client.post(reverse("dl_check_ai_similar"), {
+            "solution_id": "1", "text": self.SOURCE,
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 401)
+
+    def test_requires_at_least_one_context_key(self):
+        response = self._post(task_node_id=None, user_id="", submitted_at=None)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("task_node_id", response.json()["error"])
+
+    def test_invalid_submitted_at_is_rejected(self):
+        response = self._post(submitted_at="not-a-date")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("submitted_at", response.json()["error"])

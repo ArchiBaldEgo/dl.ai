@@ -17,10 +17,11 @@ class ChatModeBuilder(ModeMessageBuilder):
     async def build(self, data: dict, resolver: PromptResolver) -> str:
         from ..models import AIRequestLog
 
-        # PDF приходит уже извлечённым ТЕКСТОМ (ai/services/pdf_upload.py);
+        # Вложение приходит уже извлечённым ТЕКСТОМ (ai/services/file_upload.py);
         # блок добавляется к сообщению в фиксированном порядке: текст
-        # пользователя → содержимое PDF → препромпт.
-        from .pdf_upload import build_pdf_block
+        # пользователя → содержимое файла → препромпт. Картинка — только
+        # маркер: её байты идут отдельным multimodal-каналом.
+        from .file_upload import attachment_payload, build_file_block
 
         self.mode = AIRequestLog.MODE_CHAT
         message = str(data.get("message") or "")
@@ -29,9 +30,9 @@ class ChatModeBuilder(ModeMessageBuilder):
         topic_name = data.get("topic_name", "")
 
         parts = [message] if message else []
-        pdf_block = build_pdf_block(data.get("pdf"), language)
-        if pdf_block:
-            parts.append(pdf_block)
+        file_block = build_file_block(attachment_payload(data), language)
+        if file_block:
+            parts.append(file_block)
         if preprompt:
             prompt_text = await resolver.resolve_text(preprompt, language, "", topic_name)
             if prompt_text:
@@ -43,6 +44,7 @@ class ChatModeBuilder(ModeMessageBuilder):
 class SolveModeBuilder(ModeMessageBuilder):
     async def build(self, data: dict, resolver: PromptResolver) -> str:
         from ..models import AIRequestLog
+        from .file_upload import attachment_payload, build_file_block
 
         self.mode = AIRequestLog.MODE_SOLVE
         language = data.get("language", "Russian")
@@ -56,6 +58,11 @@ class SolveModeBuilder(ModeMessageBuilder):
             base = default_prompt.get_effective_text(language, prog_lng_name, topic_name, message, "")
         else:
             base = self._build_default_message(language, prog_lng_name, topic_name, message)
+
+        # Вложение — после условия задачи (base), до препромпта и требований.
+        file_block = build_file_block(attachment_payload(data), language)
+        if file_block:
+            base += f"\n\n{file_block}"
 
         prompt_text = await resolver.resolve_text(
             prompt_id, language, prog_lng_name, topic_name, message,
@@ -106,9 +113,46 @@ class SolveModeBuilder(ModeMessageBuilder):
         return f"У меня есть задача по программированию{c}. Реши задачу.\n\nЗадача:\n{message}"
 
 
+_FIND_ERROR_REFERENCE_HEADER = {
+    "Russian": (
+        "Ниже — правильная реализация этой же задачи. Используй её только как "
+        "ориентир по смыслу/алгоритму; не копируй её и не считай различия в "
+        "стиле ошибками. Ошибки ищи в ошибочной программе выше."
+    ),
+    "English": (
+        "Below is a correct implementation of the same task. Use it only as a "
+        "hint about the meaning/algorithm; do not copy it and do not treat "
+        "style differences as errors. Look for errors in the faulty program above."
+    ),
+    "Français": (
+        "Ci-dessous une implémentation correcte de la même tâche. Utilise-la "
+        "uniquement comme repère de sens/algorithme ; ne la copie pas et ne "
+        "considère pas les différences de style comme des erreurs. Cherche les "
+        "erreurs dans le programme erroné ci-dessus."
+    ),
+}
+
+
+def _find_error_reference_block(language: str, code: str) -> str:
+    """Блок «правильная программа» для режима «В чём ошибка?».
+
+    Код берётся из кэша решённых задач (``TaskSolution``, verdict=passed) для
+    этой же задачи и языка. Нет решённой задачи — блок пустой (промпт сам
+    достаточен).
+    """
+    code = (code or "").strip()
+    if not code:
+        return ""
+    header = _FIND_ERROR_REFERENCE_HEADER.get(
+        language, _FIND_ERROR_REFERENCE_HEADER["Russian"],
+    )
+    return f"{header}\n\nПравильная программа / correct program:\n~~~\n{code}\n~~~"
+
+
 class FindErrorModeBuilder(ModeMessageBuilder):
     async def build(self, data: dict, resolver: PromptResolver) -> str:
         from ..models import AIRequestLog
+        from .file_upload import attachment_payload, build_file_block
 
         self.mode = AIRequestLog.MODE_FIND_ERROR
         language = data.get("language", "Russian")
@@ -123,6 +167,19 @@ class FindErrorModeBuilder(ModeMessageBuilder):
             base = default_prompt.get_effective_text(language, prog_lng_name, topic_name, message, code)
         else:
             base = self._build_default_message(language, prog_lng_name, topic_name, message, code)
+
+        # Вложение — после условия/кода (base), до препромпта.
+        file_block = build_file_block(attachment_payload(data), language)
+        if file_block:
+            base += f"\n\n{file_block}"
+
+        # Решённая задача (принятый код из кэша TaskSolution) — эталон для
+        # поиска ошибок. Нет решённой — обходимся промптом (блок пустой).
+        reference_block = _find_error_reference_block(
+            language, data.get("reference_code") or "",
+        )
+        if reference_block:
+            base += f"\n\n{reference_block}"
 
         prompt_text = await resolver.resolve_text(
             prompt_id, language, prog_lng_name, topic_name, message, code,

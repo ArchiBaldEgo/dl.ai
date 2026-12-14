@@ -1013,7 +1013,7 @@ class UsersGroupProvisioningTests(TestCase):
 
 
 class ExternalAccountStudentInfoTests(TestCase):
-    """Email и блок education из get-user-info (dl-rest-api.json) сохраняются
+    """Email и блок education из get-user-info (docs/dl-rest-api.json) сохраняются
     в ExternalDLAccount: при создании и при повторном входе."""
 
     def setUp(self):
@@ -2176,8 +2176,51 @@ class ModelCapabilitiesTests(SimpleTestCase):
                 self.assertIsInstance(value, bool)
 
 
-class PdfUploadServiceTests(SimpleTestCase):
-    """Строгая загрузка PDF: magic-байты, шифрование, активное содержимое, текст."""
+_PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+_WEBP_BYTES = b"RIFF" + b"\x00\x00\x00\x00" + b"WEBP" + b"\x00" * 8
+
+
+def _docx_zip(paragraphs=("Hello DOCX",), extra=None, document_xml=None):
+    """Минимальный DOCX (zip с ``word/document.xml``) для тестов."""
+    import zipfile
+    from io import BytesIO
+
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        if document_xml is None:
+            body = "".join(
+                f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>" for text in paragraphs
+            )
+            document_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                'wordprocessingml/2006/main">'
+                f"<w:body>{body}</w:body></w:document>"
+            )
+        archive.writestr("word/document.xml", document_xml)
+        for name, data in (extra or {}).items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def _xlsx_bytes(rows=((1, "a"), (2, "b"))):
+    """Минимальный XLSX через openpyxl."""
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    for row in rows:
+        sheet.append(list(row))
+    buffer = BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    return buffer.getvalue()
+
+
+class FileUploadServiceTests(SimpleTestCase):
+    """Загрузка файлов: типы, лимиты, извлечение текста, токены картинок."""
 
     @staticmethod
     def _blank_pdf(encrypt=None, open_action=False):
@@ -2196,121 +2239,682 @@ class PdfUploadServiceTests(SimpleTestCase):
         return buffer.getvalue()
 
     @staticmethod
-    def _upload(name, data, content_type="application/pdf"):
+    def _upload(name, data, content_type="application/octet-stream"):
         from django.core.files.uploadedfile import SimpleUploadedFile
 
         return SimpleUploadedFile(name, data, content_type=content_type)
 
-    def test_rejects_non_pdf_extension_and_magic(self):
-        from ai.services.pdf_upload import PdfValidationError, validate_pdf_upload
+    def _assert_code(self, name, data, code):
+        from ai.services.file_upload import FileValidationError, validate_file_upload
 
-        with self.assertRaises(PdfValidationError) as ctx:
-            validate_pdf_upload(self._upload("doc.txt", b"%PDF-1.3\n%%EOF"))
-        self.assertEqual(ctx.exception.code, "pdf_only")
+        with self.assertRaises(FileValidationError) as ctx:
+            validate_file_upload(self._upload(name, data))
+        self.assertEqual(ctx.exception.code, code)
 
-        with self.assertRaises(PdfValidationError) as ctx:
-            validate_pdf_upload(self._upload("doc.pdf", b"<html>hello</html>"))
-        self.assertEqual(ctx.exception.code, "pdf_only")
+    def test_text_utf8_bom_and_cp1251(self):
+        from ai.services.file_upload import validate_file_upload
 
-    def test_rejects_encrypted_pdf(self):
-        from ai.services.pdf_upload import PdfValidationError, validate_pdf_upload
+        info = validate_file_upload(
+            self._upload("note.txt", "﻿Привет".encode("utf-8")),
+        )
+        self.assertEqual(info["kind"], "text")
+        self.assertEqual(info["text"], "Привет")
+        self.assertFalse(info["truncated"])
 
-        with self.assertRaises(PdfValidationError) as ctx:
-            validate_pdf_upload(self._upload("secret.pdf", self._blank_pdf(encrypt="pw")))
-        self.assertEqual(ctx.exception.code, "pdf_encrypted")
+        info = validate_file_upload(
+            self._upload("note.txt", "Привет".encode("cp1251")),
+        )
+        self.assertEqual(info["text"], "Привет")
 
-    def test_rejects_active_content(self):
-        from ai.services.pdf_upload import PdfValidationError, validate_pdf_upload
+    def test_text_is_sanitized_and_capped(self):
+        from ai.services.file_upload import validate_file_upload
 
-        with self.assertRaises(PdfValidationError) as ctx:
-            validate_pdf_upload(self._upload("bad.pdf", self._blank_pdf(open_action=True)))
-        self.assertEqual(ctx.exception.code, "pdf_active_content")
+        payload = ("A" * 50) + "\r\n\r\n\r\n" + ("B" * 50)
+        info = validate_file_upload(self._upload("a.py", payload.encode("utf-8")))
+        self.assertEqual(info["text"], ("A" * 50) + "\n\n" + ("B" * 50))
 
-    def test_blank_pdf_has_no_text(self):
-        from ai.services.pdf_upload import PdfValidationError, validate_pdf_upload
+        info = validate_file_upload(self._upload("long.txt", b"a" * 60001))
+        self.assertTrue(info["truncated"])
+        self.assertEqual(len(info["text"]), 60000)
 
-        with self.assertRaises(PdfValidationError) as ctx:
-            validate_pdf_upload(self._upload("blank.pdf", self._blank_pdf()))
-        self.assertEqual(ctx.exception.code, "pdf_no_text")
+    def test_binary_and_empty_text_rejected(self):
+        self._assert_code("bin.txt", b"\x00\x01\x02\x03", "file_binary")
+        self._assert_code("empty.txt", b"", "file_bad")
+        self._assert_code("space.txt", b"  \r\n\t ", "file_no_text")
 
-    def test_rejects_oversized_upload(self):
+    def test_unsupported_extensions(self):
+        for name in ("a.exe", "a.zip", "a.svg", "a.doc", "a.docm", "a.xls", "a.xlsm", "a.bin"):
+            with self.subTest(name=name):
+                self._assert_code(name, b"payload", "file_unsupported_type")
+
+    def test_size_limit_new_and_legacy_keys(self):
         from django.test import override_settings
 
-        from ai.services.pdf_upload import PdfValidationError, validate_pdf_upload
+        from ai.services.file_upload import max_size_mb
 
-        data = self._blank_pdf()
-        with override_settings(AI_PDF_MAX_SIZE_MB=0):
-            with self.assertRaises(PdfValidationError) as ctx:
-                validate_pdf_upload(self._upload("big.pdf", data))
-        self.assertEqual(ctx.exception.code, "pdf_too_large")
+        with override_settings(AI_FILE_MAX_SIZE_MB=0, AI_PDF_MAX_SIZE_MB=0):
+            self.assertEqual(max_size_mb(), 10)
+        with override_settings(AI_FILE_MAX_SIZE_MB=5):
+            self.assertEqual(max_size_mb(), 5)
+        with override_settings(AI_FILE_MAX_SIZE_MB=0, AI_PDF_MAX_SIZE_MB=7):
+            self.assertEqual(max_size_mb(), 7)
+
+        with override_settings(AI_FILE_MAX_SIZE_MB=1, AI_PDF_MAX_SIZE_MB=0):
+            self._assert_code("big.txt", b"a" * (1024 * 1024 + 1), "file_too_large")
+        with override_settings(AI_FILE_MAX_SIZE_MB=0, AI_PDF_MAX_SIZE_MB=1):
+            self._assert_code("big.txt", b"a" * (1024 * 1024 + 1), "file_too_large")
+
+    def test_pdf_regression(self):
+        self._assert_code("doc.pdf", b"<html>hello</html>", "file_bad")
+        self._assert_code("secret.pdf", self._blank_pdf(encrypt="pw"), "file_encrypted")
+        self._assert_code("bad.pdf", self._blank_pdf(open_action=True), "file_active_content")
+        self._assert_code("blank.pdf", self._blank_pdf(), "file_no_text")
+
+    def test_docx_extraction_and_guards(self):
+        from ai.services.file_upload import validate_file_upload
+
+        info = validate_file_upload(self._upload("doc.docx", _docx_zip(("Первая", "Вторая"))))
+        self.assertEqual(info["kind"], "docx")
+        self.assertEqual(info["text"], "Первая\nВторая")
+
+        self._assert_code(
+            "macro.docx", _docx_zip(extra={"word/vbaProject.bin": b"x"}),
+            "file_active_content",
+        )
+        self._assert_code(
+            "doctype.docx", _docx_zip(document_xml=b"<!DOCTYPE x><word/>"),
+            "file_active_content",
+        )
+        self._assert_code("notzip.docx", b"plain", "file_bad")
+        self._assert_code("badxml.docx", _docx_zip(document_xml=b"<broken"), "file_bad")
+        self._assert_code(
+            "bomb.docx", _docx_zip(extra={"word/media/blob.bin": b"\x00" * (1024 * 1024)}),
+            "file_bad",
+        )
+
+    def test_xlsx_extraction(self):
+        from ai.services.file_upload import validate_file_upload
+
+        info = validate_file_upload(self._upload("table.xlsx", _xlsx_bytes()))
+        self.assertEqual(info["kind"], "xlsx")
+        self.assertEqual(info["text"], "1\ta\n2\tb")
+        self._assert_code("empty.xlsx", _xlsx_bytes(rows=()), "file_no_text")
+        self._assert_code("bad.xlsx", b"not a zip", "file_bad")
+
+    def test_images_and_magic(self):
+        from ai.services.file_upload import validate_file_upload
+
+        info = validate_file_upload(self._upload("pic.png", _PNG_BYTES))
+        self.assertEqual(info["kind"], "image")
+        self.assertEqual(info["mime"], "image/png")
+        self.assertEqual(info["data"], _PNG_BYTES)
+
+        info = validate_file_upload(
+            self._upload("pic.webp", _WEBP_BYTES),
+        )
+        self.assertEqual(info["mime"], "image/webp")
+
+        # magic решает тип: PNG-байты с расширением .jpg — отказ.
+        self._assert_code("pic.jpg", _PNG_BYTES, "file_bad")
+        self._assert_code("pic.png", b"not an image", "file_bad")
+        self._assert_code("pic.svg", b"<svg/>", "file_unsupported_type")
 
     def test_sanitizes_filename_and_text(self):
-        from ai.services.pdf_upload import sanitize_filename, sanitize_text
+        from ai.services.file_upload import sanitize_filename, sanitize_text
 
         self.assertEqual(sanitize_filename("../../etc/pass\x00wd.pdf"), "passwd.pdf")
         self.assertEqual(sanitize_text("A\x00B\r\n\r\n\r\nC  \nD"), "AB\n\nC\nD")
 
-    def test_build_pdf_block_is_localized_and_capped(self):
-        from ai.services.pdf_upload import build_pdf_block, sanitize_text
+    def test_build_file_block_is_localized(self):
+        from ai.services.file_upload import build_file_block
 
-        pdf = {"name": "lecture.pdf", "pages": 3, "text": "Hello\x00 world", "truncated": False}
-        self.assertIn("Содержимое PDF-файла", build_pdf_block(pdf, "Russian"))
-        self.assertIn("PDF file content", build_pdf_block(pdf, "English"))
-        self.assertIn("Contenu du fichier PDF", build_pdf_block(pdf, "French"))
+        pdf = {"kind": "pdf", "name": "lecture.pdf", "pages": 3, "text": "Hello\x00 world"}
+        self.assertIn("Содержимое PDF-файла", build_file_block(pdf, "Russian"))
+        self.assertIn("PDF file content", build_file_block(pdf, "English"))
+        self.assertIn("Contenu du fichier PDF", build_file_block(pdf, "French"))
         self.assertEqual(
-            build_pdf_block({"name": "x.pdf", "text": "  \x00  "}, "Russian"), "",
+            build_file_block({"kind": "text", "name": "x.txt", "text": "  \x00  "}, "Russian"),
+            "",
         )
-        self.assertEqual(sanitize_text("ok"), "ok")
+        self.assertEqual(build_file_block({"kind": "exe", "text": "x"}), "")
 
-    def test_pdf_supports_vision_uses_registry(self):
-        from ai.services.pdf_upload import pdf_supports_vision
+        docx = {"kind": "docx", "name": "a.docx", "text": "DOCX TEXT"}
+        self.assertTrue(build_file_block(docx, "Russian").startswith(
+            "[Содержимое документа DOCX: a.docx]\nDOCX TEXT"
+        ))
+        truncated = {"kind": "text", "name": "a.txt", "text": "x", "truncated": True}
+        self.assertIn("— обрезано]", build_file_block(truncated, "Russian"))
 
-        self.assertTrue(pdf_supports_vision("Ollama_Gemma_4_Cloud"))
-        self.assertFalse(pdf_supports_vision("Ollama_DeepSeek_V4_Pro_Cloud"))
-        self.assertFalse(pdf_supports_vision("does_not_exist"))
-        self.assertFalse(pdf_supports_vision(""))
+    def test_image_block_is_marker_only(self):
+        from ai.services.file_upload import build_file_block
+
+        block = build_file_block(
+            {"kind": "image", "name": "pic.png", "mime": "image/png", "data": _PNG_BYTES},
+            "Russian",
+        )
+        self.assertEqual(block, "[Изображение: pic.png]")
+        self.assertNotIn("base64", block)
+
+    def test_file_supports_vision_uses_registry(self):
+        from ai.services.file_upload import file_supports_vision
+
+        self.assertTrue(file_supports_vision("Ollama_Gemma_4_Cloud"))
+        self.assertFalse(file_supports_vision("Ollama_DeepSeek_V4_Pro_Cloud"))
+        self.assertFalse(file_supports_vision("does_not_exist"))
+        self.assertFalse(file_supports_vision(""))
         # Личная модель без пользователя не резолвится.
-        self.assertFalse(pdf_supports_vision("User_1"))
+        self.assertFalse(file_supports_vision("User_1"))
+
+    def test_image_token_store_is_single_use_and_owner_bound(self):
+        from ai.services.file_upload import store_image_token, take_image_token
+
+        token = store_image_token("user:1", "pic.png", "image/png", _PNG_BYTES)
+        self.assertTrue(token)
+        # Чужой владелец не получает и НЕ сжигает токен.
+        self.assertIsNone(take_image_token(token, "user:2"))
+        stored = take_image_token(token, "user:1")
+        self.assertEqual(stored["data"], _PNG_BYTES)
+        self.assertEqual(stored["mime"], "image/png")
+        self.assertIsNone(take_image_token(token, "user:1"))
+        self.assertIsNone(take_image_token("", "user:1"))
+
+    def test_image_token_store_failure_is_honest(self):
+        from ai.services import file_upload
+
+        with patch.object(file_upload.cache, "set", side_effect=RuntimeError("down")):
+            with self.assertRaises(file_upload.FileValidationError) as ctx:
+                file_upload.store_image_token("user:1", "pic.png", "image/png", _PNG_BYTES)
+        self.assertEqual(ctx.exception.code, "file_store_unavailable")
+
+    def test_attachment_payload_prefers_file_and_accepts_legacy_pdf(self):
+        from ai.services.file_upload import attachment_payload
+
+        self.assertEqual(
+            attachment_payload({"file": {"kind": "text", "text": "x"}}),
+            {"kind": "text", "text": "x"},
+        )
+        self.assertEqual(
+            attachment_payload({"pdf": {"name": "a.pdf", "text": "x"}}),
+            {"name": "a.pdf", "text": "x", "kind": "pdf"},
+        )
+        self.assertIsNone(attachment_payload({"message": "hi"}))
+        self.assertIsNone(attachment_payload("nope"))
 
 
-class PdfComposerTests(SimpleTestCase):
-    """PDF-блок добавляется к сообщению чата, но не подменяет его."""
+class FileComposerTests(TestCase):
+    """Вложение добавляется к сообщению любого режима, не подменяя его."""
 
     class _Resolver:
         async def resolve_text(self, *args, **kwargs):
             return "SYSTEM"
 
-    def _build(self, data):
+    def _build(self, builder, data):
         import asyncio
 
+        return asyncio.run(builder().build(data, self._Resolver()))
+
+    def test_chat_file_after_message_before_preprompt(self):
         from ai.services.message_composer import ChatModeBuilder
 
-        return asyncio.run(ChatModeBuilder().build(data, self._Resolver()))
-
-    def test_pdf_block_appended_after_user_message(self):
-        message = self._build({
-            "message": "Что здесь написано?",
-            "language": "Russian",
-            "pdf": {"name": "doc.pdf", "pages": 2, "text": "PDF TEXT", "truncated": False},
-        })
-        self.assertTrue(message.startswith("Что здесь написано?"))
-        self.assertIn("[Содержимое PDF-файла: doc.pdf (2 стр.)]", message)
-        self.assertIn("PDF TEXT", message)
-
-    def test_pdf_block_survives_preprompt(self):
-        message = self._build({
+        message = self._build(ChatModeBuilder, {
             "message": "Hi",
             "language": "English",
             "preprompt": "42",
-            "pdf": {"name": "doc.pdf", "pages": 1, "text": "PDF TEXT"},
+            "file": {"kind": "pdf", "name": "doc.pdf", "pages": 1, "text": "PDF TEXT"},
         })
+        self.assertTrue(message.startswith("Hi"))
         self.assertIn("PDF file content", message)
         self.assertIn("Preprompt: SYSTEM", message)
         self.assertLess(message.index("PDF TEXT"), message.index("Preprompt: SYSTEM"))
 
-    def test_empty_pdf_is_ignored(self):
-        message = self._build({"message": "Hi", "language": "English", "pdf": {"text": ""}})
+    def test_chat_legacy_pdf_key_still_composes(self):
+        from ai.services.message_composer import ChatModeBuilder
+
+        message = self._build(ChatModeBuilder, {
+            "message": "Hi",
+            "language": "English",
+            "pdf": {"name": "doc.pdf", "pages": 1, "text": "PDF TEXT"},
+        })
+        self.assertIn("PDF TEXT", message)
+
+    def test_chat_image_is_marker_only(self):
+        from ai.services.message_composer import ChatModeBuilder
+
+        message = self._build(ChatModeBuilder, {
+            "message": "What is this?",
+            "language": "English",
+            "file": {"kind": "image", "name": "pic.png", "mime": "image/png"},
+        })
+        self.assertIn("[Image: pic.png]", message)
+        self.assertNotIn("base64", message)
+
+    def test_solve_and_find_error_include_file(self):
+        from ai.services.message_composer import FindErrorModeBuilder, SolveModeBuilder
+
+        solve = self._build(SolveModeBuilder, {
+            "message": "Задача",
+            "language": "Russian",
+            "programming_language_name": "Python",
+            "preprompt": "42",
+            "file": {"kind": "docx", "name": "a.docx", "text": "FILE TEXT"},
+        })
+        self.assertIn("FILE TEXT", solve)
+        self.assertLess(solve.index("Задача"), solve.index("FILE TEXT"))
+        self.assertLess(solve.index("FILE TEXT"), solve.index("Промпт: SYSTEM"))
+
+        find_error = self._build(FindErrorModeBuilder, {
+            "message": "Задача",
+            "code": "print(1)",
+            "language": "Russian",
+            "programming_language_name": "Python",
+            "file": {"kind": "xlsx", "name": "t.xlsx", "text": "FILE TEXT"},
+        })
+        self.assertIn("FILE TEXT", find_error)
+        self.assertLess(find_error.index("print(1)"), find_error.index("FILE TEXT"))
+
+    def test_find_error_includes_solved_reference(self):
+        """«В чём ошибка?»: принятый (решённый) код подаётся как эталон."""
+        from ai.services.message_composer import FindErrorModeBuilder
+
+        message = self._build(FindErrorModeBuilder, {
+            "message": "Задача",
+            "code": "print(1)",
+            "language": "Russian",
+            "programming_language_name": "Python",
+            "reference_code": "print(2)",
+        })
+        self.assertIn("правильная реализация", message)
+        self.assertIn("print(2)", message)
+        # Сначала ошибочный код, затем эталон.
+        self.assertLess(message.index("print(1)"), message.index("print(2)"))
+
+    def test_find_error_without_reference_uses_prompt_only(self):
+        """Нет решённой задачи — эталонного блока нет, опираемся на промпт."""
+        from ai.services.message_composer import FindErrorModeBuilder
+
+        message = self._build(FindErrorModeBuilder, {
+            "message": "Задача",
+            "code": "print(1)",
+            "language": "Russian",
+            "programming_language_name": "Python",
+        })
+        self.assertNotIn("правильная реализация", message)
+
+    def test_empty_file_is_ignored(self):
+        from ai.services.message_composer import ChatModeBuilder
+
+        message = self._build(ChatModeBuilder, {
+            "message": "Hi", "language": "English", "file": {"kind": "text", "text": ""},
+        })
         self.assertEqual(message, "Hi")
+
+
+class UploadFileViewTests(TestCase):
+    """HTTP /ai/api/file/: валидация, vision-гейт картинок, токен вместо байтов."""
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.user = get_user_model().objects.create_user(username="file-user", password="x")
+
+    def _post(self, name, data, model="Ollama_DeepSeek_V4_Pro_Cloud",
+              access=True, enabled=True):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        request = self.factory.post(
+            "/ai/api/file/",
+            data={"model": model, "file": SimpleUploadedFile(name, data)},
+        )
+        request.user = self.user
+        request.session = {}
+        with patch("ai.views._has_page_access", return_value=access), \
+                patch("ai.views._is_ai_app_enabled", return_value=enabled):
+            from ai.views import upload_file_view
+
+            return upload_file_view(request)
+
+    def test_denies_without_page_access(self):
+        response = self._post("a.txt", b"hello", access=False)
+        self.assertEqual(response.status_code, 403)
+
+    def test_404_when_ai_disabled(self):
+        response = self._post("a.txt", b"hello", enabled=False)
+        self.assertEqual(response.status_code, 404)
+
+    def test_text_file_works_for_text_only_model(self):
+        response = self._post("notes.txt", "Привет".encode("utf-8"))
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual(payload["kind"], "text")
+        self.assertEqual(payload["text"], "Привет")
+        self.assertNotIn("data", payload)
+
+    def test_image_requires_vision(self):
+        response = self._post(
+            "pic.png", _PNG_BYTES, model="Ollama_DeepSeek_V4_Pro_Cloud",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(json.loads(response.content)["code"], "file_requires_vision")
+
+    def test_image_with_vision_returns_token_not_bytes(self):
+        from ai.services.file_upload import attachment_owner, take_image_token
+
+        response = self._post("pic.png", _PNG_BYTES, model="Ollama_Gemma_4_Cloud")
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual(payload["kind"], "image")
+        self.assertTrue(payload["token"])
+        self.assertNotIn("data", payload)
+        self.assertNotIn("base64", response.content.decode())
+        stored = take_image_token(payload["token"], attachment_owner(self.user))
+        self.assertEqual(stored["data"], _PNG_BYTES)
+
+    def test_invalid_file_returns_400(self):
+        response = self._post("bad.exe", b"x")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content)["code"], "file_unsupported_type")
+
+    def test_cache_failure_returns_503(self):
+        from ai.services.file_upload import FileValidationError
+
+        with patch(
+            "ai.views.store_image_token",
+            side_effect=FileValidationError("file_store_unavailable"),
+        ):
+            response = self._post("pic.png", _PNG_BYTES, model="Ollama_Gemma_4_Cloud")
+        self.assertEqual(response.status_code, 503)
+
+    def test_legacy_pdf_route_alias(self):
+        from django.urls import reverse
+
+        self.assertEqual(reverse("upload_file"), "/ai/api/file/")
+        self.assertEqual(reverse("upload_pdf"), "/ai/api/pdf/")
+
+
+class ConsumerAttachmentTests(TestCase):
+    """WS: гейты вложений, токен → images, эхо/лог без байтов."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="ws-file-user", password="x")
+
+    def _consumer(self):
+        from ai.consumers import MyConsumer
+
+        consumer = MyConsumer()
+        consumer.scope = {"session": {}}
+        consumer.user = self.user
+        consumer.user_info = {}
+        consumer.user_id = "ws-file-user"
+        consumer.client_id = "cid"
+        consumer.send = AsyncMock()
+        consumer.composer = MagicMock()
+        consumer.composer.compose = AsyncMock(return_value=("COMPOSED", "chat"))
+        consumer.prompt_resolver = MagicMock()
+        consumer.prompt_resolver.resolve_context_names = AsyncMock(
+            return_value=(None, None, None),
+        )
+        consumer.formatter = MagicMock()
+        # Эхо «Вы: …» формируется ДО вызова модели; подменяем на сам display_message.
+        consumer.formatter.format_user_processing.side_effect = (
+            lambda start_str, display_message, language: display_message
+        )
+        consumer.formatter.format_duration.return_value = "1s"
+        consumer.formatter.format_success.return_value = "OK"
+        consumer.formatter.format_simple_success.return_value = "ERR"
+        consumer.log_writer = MagicMock()
+        consumer.log_writer.create = AsyncMock(return_value=object())
+        consumer.log_writer.update_success = AsyncMock()
+        consumer.log_writer.update_error = AsyncMock()
+        consumer._get_identity_for_log = MagicMock(return_value={
+            "user": self.user,
+            "username": "ws-file-user",
+            "external_user_id": "1",
+            "user_full_name": "U",
+        })
+        consumer.caller = MagicMock()
+        consumer.caller.call = AsyncMock(return_value=SimpleNamespace(
+            is_error=False, response_text="ANSWER", tokens=5,
+            model_title="T", prompt_tokens=2,
+        ))
+        return consumer
+
+    @staticmethod
+    def _run(consumer, data):
+        async_to_sync(consumer._handle_message)(data)
+
+    @staticmethod
+    def _sent(consumer):
+        return [call.kwargs.get("text_data", "") for call in consumer.send.await_args_list]
+
+    def test_unknown_kind_rejected(self):
+        consumer = self._consumer()
+        self._run(consumer, {
+            "type": "1", "value": "Ollama_Gemma_4_Cloud",
+            "file": {"kind": "zip", "name": "a.zip"},
+        })
+        self.assertIn("не поддерживается", "\n".join(self._sent(consumer)))
+        consumer.caller.call.assert_not_awaited()
+
+    def test_inline_image_bytes_rejected(self):
+        consumer = self._consumer()
+        self._run(consumer, {
+            "type": "1", "value": "Ollama_Gemma_4_Cloud",
+            "file": {"kind": "image", "name": "pic.png", "token": "t", "data": _PNG_BYTES},
+        })
+        self.assertIn("Не удалось прочитать файл", "\n".join(self._sent(consumer)))
+        consumer.caller.call.assert_not_awaited()
+
+    def test_image_requires_vision(self):
+        consumer = self._consumer()
+        self._run(consumer, {
+            "type": "1", "value": "Ollama_DeepSeek_V4_Pro_Cloud",
+            "file": {"kind": "image", "name": "pic.png", "token": "t"},
+        })
+        self.assertIn("со зрением", "\n".join(self._sent(consumer)))
+        consumer.caller.call.assert_not_awaited()
+
+    def test_expired_image_token_rejected(self):
+        consumer = self._consumer()
+        self._run(consumer, {
+            "type": "1", "value": "Ollama_Gemma_4_Cloud",
+            "file": {"kind": "image", "name": "pic.png", "token": "missing"},
+        })
+        self.assertIn("Вложение устарело", "\n".join(self._sent(consumer)))
+        consumer.caller.call.assert_not_awaited()
+
+    def test_image_token_flows_to_caller_without_ws_bytes(self):
+        from ai.services.file_upload import attachment_owner, store_image_token
+
+        token = store_image_token(
+            attachment_owner(self.user), "pic.png", "image/png", _PNG_BYTES,
+        )
+        consumer = self._consumer()
+        data = {
+            "type": "1", "value": "Ollama_Gemma_4_Cloud", "message": "Что тут?",
+            "file": {"kind": "image", "name": "pic.png", "token": token},
+        }
+        self._run(consumer, data)
+
+        compose_data = consumer.composer.compose.await_args.args[0]
+        self.assertEqual(compose_data["file"]["kind"], "image")
+        self.assertNotIn("data", compose_data["file"])
+        self.assertNotIn("token", compose_data["file"])
+
+        call_kwargs = consumer.caller.call.await_args.kwargs
+        self.assertEqual(call_kwargs["images"], [{"mime": "image/png", "data": _PNG_BYTES}])
+        log_message = consumer.log_writer.create.await_args.kwargs["message"]
+        self.assertNotIn("base64", log_message)
+        sent = "\n".join(self._sent(consumer))
+        self.assertNotIn("base64", sent)
+        self.assertIn("📎 pic.png", sent)
+
+    def test_legacy_pdf_normalized_and_composed(self):
+        consumer = self._consumer()
+        data = {
+            "type": "1", "value": "Ollama_DeepSeek_V4_Pro_Cloud", "message": "Read it",
+            "pdf": {"name": "doc.pdf", "pages": 2, "text": "PDF TEXT"},
+        }
+        self._run(consumer, data)
+
+        self.assertNotIn("pdf", data)
+        self.assertEqual(data["file"]["kind"], "pdf")
+        compose_data = consumer.composer.compose.await_args.args[0]
+        self.assertEqual(compose_data["file"]["text"], "PDF TEXT")
+        sent = "\n".join(self._sent(consumer))
+        self.assertIn("📎 doc.pdf", sent)
+        self.assertNotIn("PDF TEXT", sent)
+        self.assertEqual(
+            consumer.log_writer.create.await_args.kwargs["message"], "COMPOSED",
+        )
+        self.assertIsNone(consumer.caller.call.await_args.kwargs["images"])
+
+    def test_text_attachment_available_to_text_only_model(self):
+        consumer = self._consumer()
+        self._run(consumer, {
+            "type": "3", "value": "Ollama_DeepSeek_V4_Pro_Cloud",
+            "message": "Find the error", "code": "print(1)",
+            "file": {"kind": "text", "name": "a.py", "text": "CODE"},
+        })
+        call_kwargs = consumer.caller.call.await_args.kwargs
+        self.assertIsNone(call_kwargs["images"])
+        compose_data = consumer.composer.compose.await_args.args[0]
+        self.assertEqual(compose_data["file"]["kind"], "text")
+
+
+class ProviderImagePayloadTests(SimpleTestCase):
+    """Multimodal-проводка: Ollama images, OpenRouter content parts, без base64 в истории."""
+
+    def test_ollama_message_carries_raw_image_bytes(self):
+        from ai.model_clients import ollama
+
+        captured = {}
+
+        class _Chunk:
+            message = SimpleNamespace(content="ok", thinking="")
+            done_reason = "stop"
+            eval_count = 1
+            prompt_eval_count = 1
+
+        class _Client:
+            def chat(self, **kwargs):
+                captured.update(kwargs)
+                return iter([_Chunk()])
+
+        images = [{"mime": "image/png", "data": _PNG_BYTES}]
+        with patch.object(ollama, "_get_client", return_value=_Client()):
+            ollama._stream_once("m", "hi", 0.7, 100, images=images)
+        self.assertEqual(captured["messages"][0]["images"], [_PNG_BYTES])
+
+    def test_openrouter_uses_data_url_but_history_stays_text(self):
+        import base64
+        import asyncio
+
+        from ai.model_clients import _base, openrouter
+        from ai.model_clients.history import conversation_history
+
+        captured = {}
+
+        class _Response:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {
+                    "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"completion_tokens": 1, "prompt_tokens": 1},
+                }
+
+        def _fake_post(url, json=None, headers=None, proxies=None, timeout=None):
+            captured["payload"] = json
+            return _Response()
+
+        user_id = "img-test-openrouter"
+        conversation_history.reset(user_id)
+        images = [{"mime": "image/png", "data": _PNG_BYTES}]
+        # В main OpenRouter делегирует в _base.ask_openai_compatible, поэтому
+        # патчим HTTP-вызов общего OpenAI-совместимого клиента.
+        with patch.object(_base.requests, "post", side_effect=_fake_post):
+            asyncio.run(openrouter._ask_openrouter("hi", user_id, "m", images=images))
+
+        current = captured["payload"]["messages"][-1]["content"]
+        self.assertIsInstance(current, list)
+        self.assertEqual(current[0], {"type": "text", "text": "hi"})
+        expected = "data:image/png;base64," + base64.b64encode(_PNG_BYTES).decode("ascii")
+        self.assertEqual(current[1]["image_url"]["url"], expected)
+
+        history = conversation_history.get(user_id)
+        self.assertEqual(history[0], {"role": "user", "content": "hi"})
+        self.assertNotIn("base64", json.dumps(history))
+        conversation_history.reset(user_id)
+
+
+async def _text_only_handler(message, client_id, **kwargs):
+    return ("ok", 0, False, False, 0)
+
+
+async def _ollama_like_handler(message, client_id, *, images=None):
+    _ollama_like_handler.seen = images
+    return ("ok", 0, False, False, 0)
+
+
+# Проводник провайдера определяется хвостом __module__ — эмулируем Ollama.
+_ollama_like_handler.__module__ = "ai.model_clients.ollama"
+
+
+class _StubRegistry:
+    def __init__(self, handler):
+        self._handler = handler
+
+    def get(self, key):
+        return {"handler": self._handler} if key == "Stub" else None
+
+    def keys(self):
+        return ["Stub"]
+
+    def handler(self, key):
+        return self._handler if key == "Stub" else None
+
+    def title(self, key):
+        return "Stub title"
+
+    def title_to_key(self):
+        return {}
+
+
+class ModelCallerImageGateTests(SimpleTestCase):
+    """Защита в глубину: images не уходят text-only провайдеру."""
+
+    def test_text_only_provider_rejects_images(self):
+        from ai.services.model_caller import ModelCaller
+
+        caller = ModelCaller(_StubRegistry(_text_only_handler))
+        result = async_to_sync(caller.call)(
+            "hi", "c", "Stub", language="Russian",
+            images=[{"mime": "image/png", "data": _PNG_BYTES}],
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn("со зрением", result.response_text)
+
+    def test_image_provider_receives_images(self):
+        from ai.services.model_caller import ModelCaller
+
+        caller = ModelCaller(_StubRegistry(_ollama_like_handler))
+        images = [{"mime": "image/png", "data": _PNG_BYTES}]
+        result = async_to_sync(caller.call)("hi", "c", "Stub", images=images)
+        self.assertFalse(result.is_error)
+        self.assertEqual(_ollama_like_handler.seen, images)
+
+    def test_text_only_call_without_images_still_works(self):
+        from ai.services.model_caller import ModelCaller
+
+        caller = ModelCaller(_StubRegistry(_text_only_handler))
+        result = async_to_sync(caller.call)("hi", "c", "Stub")
+        self.assertFalse(result.is_error)
+
+    def test_supports_images_whitelist(self):
+        from ai.model_clients import supports_images
+
+        self.assertFalse(supports_images(_text_only_handler))
+        self.assertTrue(supports_images(_ollama_like_handler))
 
 
 class TopPanelIncludeTests(SimpleTestCase):
@@ -2334,14 +2938,24 @@ class TopPanelIncludeTests(SimpleTestCase):
         return render_to_string("ai/_top_panel.html", context)
 
     def test_active_page_marks_only_its_mode(self):
-        self.assertIn('/ai/chat/" selected', self._render("chat"))
-        self.assertNotIn('/ai/solve-problem/" selected', self._render("chat"))
-        self.assertIn('/ai/solve-problem/" selected', self._render("solve"))
-        self.assertIn('/ai/find-error/" selected', self._render("find_error"))
+        import re
+
+        def selected(panel, link):
+            # Разметка может переносить строку между data-link и selected —
+            # проверяем whitespace-независимо.
+            return re.search(
+                re.escape(f'data-link="{link}"') + r'\s+selected', panel,
+            ) is not None
+
+        chat = self._render("chat")
+        self.assertTrue(selected(chat, "/ai/chat/"))
+        self.assertFalse(selected(chat, "/ai/solve-problem/"))
+        self.assertTrue(selected(self._render("solve"), "/ai/solve-problem/"))
+        self.assertTrue(selected(self._render("find_error"), "/ai/find-error/"))
         panel = self._render("my_models")
-        self.assertNotIn('/ai/chat/" selected', panel)
-        self.assertNotIn('/ai/solve-problem/" selected', panel)
-        self.assertNotIn('/ai/find-error/" selected', panel)
+        self.assertFalse(selected(panel, "/ai/chat/"))
+        self.assertFalse(selected(panel, "/ai/solve-problem/"))
+        self.assertFalse(selected(panel, "/ai/find-error/"))
 
     def test_model_option_carries_vision_flag_for_client_gate(self):
         from ai.model_clients import registry
@@ -2372,6 +2986,64 @@ class TopPanelIncludeTests(SimpleTestCase):
             user_models_options=[{"key": "User_1", "title": "Mine", "supports_vision": True}],
         )
         self.assertIn('data-vision="1"', panel)
+
+
+class AttachmentMarkupTests(TestCase):
+    """Единая разметка вложения на всех трёх клиентских страницах.
+
+    Кнопка «📎 Файл» видна всегда (не только vision-моделям): документы
+    принимает любая модель. Картинки отсекает клиентский/серверный
+    vision-гейт, а не скрытие контрола.
+    """
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.user = get_user_model().objects.create_user(
+            username="attach-markup-user", password="x",
+        )
+
+    def _render(self, view, url):
+        request = self.factory.get(url)
+        request.user = self.user
+        request.session = {}
+        request.user_info = {"userId": "attach-markup-user"}
+        request.COOKIES = {"userId": "attach-markup-user"}
+        with patch(
+            "ai.views.AIAppSettings.get_solo",
+            return_value=SimpleNamespace(is_enabled=True),
+        ), patch("ai.views.get_available_model_options", return_value=[]):
+            response = view(request)
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode("utf-8")
+
+    def _assert_attachment_markup(self, html):
+        self.assertIn('id="fileAttach"', html)
+        self.assertIn('id="fileInput"', html)
+        self.assertIn('id="fileAttachBtn"', html)
+        self.assertIn('id="fileAttachStatus"', html)
+        # Обёртка не скрыта: контрол доступен при любой модели.
+        wrapper = re.search(r'<div class="file-attach" id="fileAttach"[^>]*>', html)
+        self.assertIsNotNone(wrapper)
+        self.assertNotIn("hidden", wrapper.group(0))
+        self.assertRegex(html, r'data-max-mb="\d+"')
+        for ext in (".pdf", ".docx", ".xlsx", ".png", ".webp", ".py", ".txt"):
+            self.assertIn(ext, html)
+        # PDF-only UI не должен вернуться.
+        self.assertNotIn('id="pdfAttach"', html)
+        self.assertNotIn('id="pdfInput"', html)
+
+    def test_chat_page_has_universal_attachment(self):
+        self._assert_attachment_markup(self._render(chat_view, "/ai/chat/"))
+
+    def test_solve_page_has_universal_attachment(self):
+        from ai.views import decide_task_view
+
+        self._assert_attachment_markup(self._render(decide_task_view, "/ai/solve-problem/"))
+
+    def test_find_error_page_has_universal_attachment(self):
+        from ai.views import find_error_view
+
+        self._assert_attachment_markup(self._render(find_error_view, "/ai/find-error/"))
 
 
 class ArmReportTests(SimpleTestCase):
@@ -3763,6 +4435,95 @@ class BatchSaveSolutionsTests(TestCase):
         )
 
 
+class BatchSolutionExamplesToggleTests(TestCase):
+    """Чекбокс «учитывать решённые задачи» в пакетном решении.
+
+    Отмечен (по умолчанию) — в промпт пары подмешивается пример из кэша
+    TaskSolution; снят — модель получает только промпт и условие.
+    """
+
+    def setUp(self):
+        from ai.models import Task, TaskSolution
+
+        self.user = get_user_model().objects.create_user(
+            username="examples-toggle", password="x",
+        )
+        self.lang = ProgrammingLanguage.objects.create(language_name="Pascal")
+        self.topic = Topic.objects.create(
+            topic_name_ru="Списки", programming_language=self.lang,
+        )
+        self.task = Task.objects.create(
+            node_id=7101, task_id=8101, name="A", statement="Сложите a и b",
+            topic=self.topic, programming_language=self.lang, file_extension=".pas",
+        )
+        # Пример — ДРУГАЯ задача той же темы/языка (текущая исключается).
+        TaskSolution.objects.create(
+            task_node_id=7199,
+            programming_language_id=self.lang.id,
+            topic_id=self.topic.id,
+            topic_name="Списки",
+            code="program example; begin end.",
+            file_extension=".pas",
+            verdict=TaskSolution.VERDICT_PASSED,
+        )
+
+    def _run(self, use_solution_examples):
+        import time as _t
+        from ai import arm_runner
+
+        seen = []
+
+        async def handler(messages, conv_id):
+            seen.append(messages)
+            return ("program a; begin writeln(1); end.", 12)
+
+        def dl_ok(sid, node_id, code, ext, **kw):
+            return {
+                "verdict": "solved", "comment": "Все тесты успешно пройдены",
+                "submit_error": "", "queue_id": 11, "code_sent": code,
+            }
+
+        run_id = "examples-" + uuid.uuid4().hex[:8]
+        now_ts = _t.time()
+        arm_runner._jobs[run_id] = {
+            "run_id": run_id, "run_type": "batch", "status": "running",
+            "error_message": "", "total_models": 1, "total_pairs": 1,
+            "completed_pairs": 0, "completed_models": 0,
+            "current_model_key": "FakeModel", "current_model_title": "FakeModel",
+            "current_task_node_id": "", "current_task_name": "",
+            "results": [], "report": None,
+            "created_at_ts": now_ts, "updated_at_ts": now_ts,
+        }
+        try:
+            with patch("ai.arm_runner._test_solution_on_dl", dl_ok):
+                arm_runner._run_batch_job_worker(
+                    run_id, [self.task.node_id],
+                    [{"key": "FakeModel", "title": "FakeModel", "handler": handler}],
+                    self.user.id, "DLSID-1",
+                    ui_language="Русский", dl_test=True,
+                    solve_file_extension=".pas", solve_prog_lang_name="Pascal",
+                    programming_language_id=self.lang.id,
+                    course_id=1450,
+                    run_params={"use_solution_examples": use_solution_examples},
+                    use_solution_examples=use_solution_examples,
+                )
+        finally:
+            arm_runner._jobs.pop(run_id, None)
+        self.assertTrue(seen, "модель не вызывалась")
+        return seen[0]
+
+    def test_examples_included_by_default(self):
+        message = self._run(True)
+        self.assertIn("Пример ранее принятого решения", message)
+        self.assertIn("program example; begin end.", message)
+
+    def test_prompt_only_when_examples_disabled(self):
+        message = self._run(False)
+        self.assertNotIn("Пример ранее принятого решения", message)
+        self.assertNotIn("Опыт этого прогона", message)
+        self.assertNotIn("program example; begin end.", message)
+
+
 class TaskModelTests(TestCase):
     """Task model basics (DL task reference for batch-solve ARM)."""
 
@@ -4050,7 +4811,11 @@ class OllamaNumPredictTests(SimpleTestCase):
 
     def test_default_32768_and_env_override(self):
         from ai.model_clients import ollama
-        self.assertEqual(ollama._default_num_predict(), 32768)
+        # Дефолт проверяем БЕЗ .env: локальный .env может задавать
+        # OLLAMA_NUM_PREDICT (settings читает его через load_dotenv).
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OLLAMA_NUM_PREDICT", None)
+            self.assertEqual(ollama._default_num_predict(), 32768)
         with patch.dict(os.environ, {"OLLAMA_NUM_PREDICT": "2048"}):
             self.assertEqual(ollama._default_num_predict(), 2048)
         with patch.dict(os.environ, {"OLLAMA_NUM_PREDICT": "16"}):
@@ -4138,7 +4903,7 @@ class OllamaNoThinkTests(SimpleTestCase):
         from asyncio import run as _run
         from ai.model_clients import ollama
         seen = {"think": "not-called"}
-        def fake_chat_sync(model, msg, temperature, num_predict, think=None):
+        def fake_chat_sync(model, msg, temperature, num_predict, think=None, images=None):
             seen["think"] = think
             return ("program p;", 5, "", "stop", 3)
         handler = ollama.nothink_handler(ollama.ask_Ollama_Gemma_4_Cloud_async)
@@ -4173,7 +4938,7 @@ class OllamaNoThinkTests(SimpleTestCase):
         from asyncio import run as _run
         from ai.model_clients import ollama
         seen = {"think": "not-called"}
-        def fake_chat_sync(model, msg, temperature, num_predict, think=None):
+        def fake_chat_sync(model, msg, temperature, num_predict, think=None, images=None):
             seen["think"] = think
             return ("код", 9, "", "stop", 3)
         with patch.object(ollama, "_chat_sync", fake_chat_sync):
@@ -6477,14 +7242,35 @@ class UpdateLogAdminViewMixin:
         site_module.ai_admin_site.admin_view = original_admin_view
         return response
 
+    def _call_unwrapped(self, view_name, request, *args, **kwargs):
+        """Вызвать view из ai.admin.updates в обход admin_view (как _call_view)."""
+        import importlib
+        import ai.admin.site as site_module
+
+        original_admin_view = site_module.ai_admin_site.admin_view
+        site_module.ai_admin_site.admin_view = (
+            lambda view, cacheable=False: view
+        )
+        try:
+            import ai.admin.updates as updates_module
+            importlib.reload(updates_module)
+            return getattr(updates_module, view_name)(request, *args, **kwargs)
+        finally:
+            site_module.ai_admin_site.admin_view = original_admin_view
+            importlib.reload(updates_module)
+
 
 class UpdateLogAdminTests(UpdateLogAdminViewMixin, TestCase):
     """Tests for the admin updates view: access control, filtering, search."""
 
     def setUp(self):
         self.factory = RequestFactory()
-        # Очищаем данные от миграции 0026, чтобы тесты были изолированы
+        # Очищаем данные от миграции 0026, чтобы тесты были изолированы.
         UpdateLog.objects.all().delete()
+        # canonical_author_map() кэшируется в памяти процесса на 60 с —
+        # без сброса фильтр по автору видел ники из предыдущих тестов/сидов.
+        from ai.models import invalidate_canonical_author_cache
+        invalidate_canonical_author_cache()
         self.superuser = get_user_model().objects.create_superuser(
             username="upd_admin", password="***", email="admin@test.com",
         )
@@ -6592,6 +7378,41 @@ class UpdateLogAdminTests(UpdateLogAdminViewMixin, TestCase):
         # И автора скрытой записи нет в дропдауне.
         self.assertNotContains(response, 'value="whmi2"')
 
+    def test_superuser_sees_hide_button(self):
+        """Кнопка «Скрыть» на «Обновлениях» — только суперюзеру."""
+        response = self._call_view(self._make_request(self.superuser))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Скрыть")
+        self.assertContains(response, "csrfmiddlewaretoken")
+
+    def test_hide_view_hides_entry_and_forbids_non_superuser(self):
+        """Hide-эндпоинт: суперюзер скрывает запись, обычный — 403."""
+        request = RequestFactory().post(
+            f"/ai/admin/updates/{self.u1.id}/hide/",
+        )
+        request.user = self.superuser
+        request.session = {}
+        response = self._call_unwrapped(
+            "admin_update_hide_view", request, self.u1.id,
+        )
+        self.assertEqual(response.status_code, 302)
+        self.u1.refresh_from_db()
+        self.assertTrue(self.u1.hidden)
+
+        # Возвращаем запись в видимые и проверяем запрет.
+        UpdateLog.objects.filter(pk=self.u1.pk).update(hidden=False)
+        request = RequestFactory().post(
+            f"/ai/admin/updates/{self.u1.id}/hide/",
+        )
+        request.user = self.normal_user
+        request.session = {}
+        response = self._call_unwrapped(
+            "admin_update_hide_view", request, self.u1.id,
+        )
+        self.assertEqual(response.status_code, 403)
+        self.u1.refresh_from_db()
+        self.assertFalse(self.u1.hidden)
+
 
 class UpdateLogDateDedupeTests(UpdateLogAdminViewMixin, TestCase):
     """Дедупликация дат на «Обновлениях» (ТЗ 2026-10-19): несколько коммитов
@@ -6601,6 +7422,8 @@ class UpdateLogDateDedupeTests(UpdateLogAdminViewMixin, TestCase):
     def setUp(self):
         self.factory = RequestFactory()
         UpdateLog.objects.all().delete()
+        from ai.models import invalidate_canonical_author_cache
+        invalidate_canonical_author_cache()
         self.superuser = get_user_model().objects.create_superuser(
             username="dedupe_admin", password="***", email="admin@test.com",
         )
@@ -6622,17 +7445,45 @@ class UpdateLogDateDedupeTests(UpdateLogAdminViewMixin, TestCase):
         )
 
     def test_same_day_date_rendered_once(self):
+        import re
+
         response = self._call_view(self._make_request(self.superuser))
         self.assertEqual(response.status_code, 200)
-        # Три записи дня 27.07 — дата в таблице только в первой из них.
-        self.assertContains(response, "27.07.2026", count=1)
-        self.assertContains(response, "22.06.2026", count=1)
+        # Три записи дня 27.07 — дата в ВИДИМОЙ ячейке только в первой.
+        # data-modal-* атрибуты строки тоже несут дату (для модалки) — их
+        # не считаем, иначе тест ловил бы каждую строку.
+        html = response.content.decode()
+        cell_dates = re.findall(
+            r'<td style="padding: 8px; border-bottom: 1px solid #eee;">\s*'
+            r'27\.07\.2026\s*</td>',
+            html,
+        )
+        self.assertEqual(len(cell_dates), 1)
+        cell_dates_22 = re.findall(
+            r'<td style="padding: 8px; border-bottom: 1px solid #eee;">\s*'
+            r'22\.06\.2026\s*</td>',
+            html,
+        )
+        self.assertEqual(len(cell_dates_22), 1)
         # Сами записи при этом все на месте (дата ≠ строка записи).
         self.assertContains(response, "первый за день")
         self.assertContains(response, "второй за день")
         self.assertContains(response, "третий за день")
         self.assertContains(response, "записей: 4")
 
+    def test_details_rendered_for_modal(self):
+        """UpdateLog.details попадает в скрытый span модалки «Обновлений»."""
+        UpdateLog.objects.create(
+            commit_date="2026-07-28",
+            description="С подробностями",
+            author="whmi1",
+            commit_hash="details1",
+            details="Описание PR\nВторая строка",
+        )
+        response = self._call_view(self._make_request(self.superuser))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-modal-text="details"')
+        self.assertContains(response, "Описание PR")
 
 class UpdateLogAdminActionTests(TestCase):
     """Действия UpdateLogAdmin: публикация скрытых и скрытие любых записей."""
@@ -6810,7 +7661,10 @@ class SyncUpdateLogNoMergesTests(TestCase):
             cmd_mod.sys, "stderr", new=MagicMock()
         ):
             run.return_value = SimpleNamespace(
-                stdout="a1|2026-10-01|whmi1|feat: note",
+                stdout=(
+                    "a1\x1ffull1\x1f2026-10-01\x1fwhmi1\x1ffeat: note"
+                    "\x1fтело коммита\x1e"
+                ),
                 stderr="",
             )
             cmd_mod.Command().handle(rebuild=False)
@@ -6830,9 +7684,10 @@ class SyncUpdateLogInteractiveTests(TestCase):
         self.cmd_mod = importlib.import_module("ai.management.commands.sync_update_log")
 
     GIT_OUTPUT = (
-        "h1|2026-10-05|whmi1|feat: add smoke test\n"
-        "h2|2026-10-04|Archi|fix: small patch\n"
-        "h3|2026-10-03|Kirill Karlow|docs: update readme\n"
+        "h1\x1ff1\x1f2026-10-05\x1fwhmi1\x1ffeat: add smoke test"
+        "\x1fОписание PR: smoke test\x1e"
+        "h2\x1ff2\x1f2026-10-04\x1fArchi\x1ffix: small patch\x1f\x1e"
+        "h3\x1ff3\x1f2026-10-03\x1fKirill Karlow\x1fdocs: update readme\x1f\x1e"
     )
 
     def _run_handle(self, answers, interactive=True, isatty=True):
@@ -6916,6 +7771,33 @@ class SyncUpdateLogInteractiveTests(TestCase):
     def test_auto_mode_imports_visible(self):
         self._run_handle([], interactive=False)  # input не должен вызываться
         self.assertEqual(UpdateLog.objects.filter(hidden=False).count(), 3)
+
+    def test_commit_body_is_stored_as_details(self):
+        """Тело коммита (описание PR у squash-мержа) попадает в details."""
+        self._run_handle("a")
+        self.assertEqual(
+            UpdateLog.objects.get(commit_hash="h1").details,
+            "Описание PR: smoke test",
+        )
+        # У коммитов без тела details остаётся пустым.
+        self.assertEqual(UpdateLog.objects.get(commit_hash="h2").details, "")
+
+    def test_backfill_details_fetches_pr_body(self):
+        UpdateLog.objects.create(
+            commit_date="2026-10-05", description="старое", author="whmi1",
+            commit_hash="abc",
+        )
+        with patch.object(
+            self.cmd_mod, "_github_repo_slug", return_value="owner/repo"
+        ), patch.object(
+            self.cmd_mod, "_resolve_full_hash", return_value="fullabc"
+        ), patch.object(
+            self.cmd_mod, "_fetch_pr_details", return_value="PR body"
+        ):
+            out = StringIO()
+            call_command("sync_update_log", "--backfill-details", stdout=out)
+        self.assertEqual(UpdateLog.objects.get(commit_hash="abc").details, "PR body")
+        self.assertIn("Обновлено описаний: 1", out.getvalue())
 
 
 class UpdateLogModelTests(TestCase):
@@ -11450,21 +12332,24 @@ class PromptModeTests(TestCase):
         self.solve_prompt.refresh_from_db()
         self.assertEqual(self.solve_prompt.mode, Prompt.MODE_SOLVE)
 
-    # --- Старые URL /ai/admin/arm/find-error… удалены ---
+    # --- «Пакетный поиск ошибок»: канонический URL рядом с /arm/solve/ ---
 
-    def test_arm_find_error_urls_removed(self):
+    def test_arm_find_error_urls(self):
         from django.urls import reverse
         from django.urls.exceptions import NoReverseMatch
-        for name in ("ai_arm_find_error", "ai_arm_find_error_start", "ai_arm_find_error_status"):
+
+        self.assertTrue(reverse("ai_arm_find_error").endswith("/ai/admin/arm/find-error/"))
+        # Старые подстраницы удалённого ARM-скрипта не возвращаются.
+        for name in ("ai_arm_find_error_start", "ai_arm_find_error_status"):
             with self.assertRaises(NoReverseMatch):
                 reverse(name)
 
-    def test_arm_find_error_pages_404(self):
+    def test_arm_find_error_page_present(self):
         from ai.admin.urls import get_ai_admin_urls
-        from django.urls import resolve, Resolver404
-        # URL-паттерны отсутствуют в таблице маршрутов админки.
+
         patterns = [str(p.pattern) for p in get_ai_admin_urls()]
-        self.assertFalse(any("find-error" in p for p in patterns))
+        self.assertTrue(any("arm/find-error/" in p for p in patterns))
+        self.assertFalse(any("find-error/start" in p or "find-error/status" in p for p in patterns))
 
 
 # ===================================================================
@@ -15682,6 +16567,122 @@ class PinnedBatchRunsTests(TestCase):
         resp = rerun_arm_batch_view(request, log_id=self.log.id)
         self.assertEqual(resp.status_code, 403)
 
+    def test_tabs_split_batch_pins_by_language(self):
+        """4 вкладки: batch-пин с CMPA → «Реши задачу» С-МПА, с i86 → АСМ."""
+        from ai.models import AIModelTestRun
+
+        self.log.programming_language_name = "CMPA"
+        self.log.save(update_fields=["programming_language_name"])
+        asm_run = "e" * 32
+        asm_log = AIRequestLog.objects.create(
+            user=self.operator, source="arm", mode="batch_solve",
+            message=f"Batch solve run {asm_run}",
+            status=AIRequestLog.STATUS_SUCCESS, sent_at=timezone.now(),
+            programming_language_name="Ассемблер i86",
+        )
+        AIModelTestRun.objects.create(
+            run_id=asm_run, run_type=AIModelTestRun.RUN_TYPE_BATCH,
+            status=AIModelTestRun.STATUS_COMPLETED,
+            programming_language_name="Ассемблер i86",
+        )
+        self.toggle_view(self._post(f"/x/{self.log.id}/pin/", self.operator), self.log.id)
+        self.toggle_view(self._post(f"/x/{asm_log.id}/pin/", self.operator), asm_log.id)
+
+        def page(tab=None):
+            params = {"tab": tab} if tab else {}
+            request = RequestFactory().get(self.pin_url_prefix, params)
+            request.user = self.operator
+            SessionMiddleware(lambda req: None).process_request(request)
+            resp = self.page_view(request)
+            self.assertEqual(resp.status_code, 200)
+            return resp
+
+        cmpa = page("solve_cmpa")
+        self.assertEqual([r["id"] for r in cmpa.context_data["rows"]], [self.log.id])
+        asm = page("solve_asm")
+        self.assertEqual([r["id"] for r in asm.context_data["rows"]], [asm_log.id])
+        counts = {t["key"]: t["count"] for t in cmpa.context_data["pinned_tabs"]}
+        self.assertEqual(
+            counts,
+            {"solve_asm": 1, "solve_cmpa": 1, "find_asm": 0, "find_cmpa": 0},
+        )
+        # Без ?tab — первая непустая вкладка (solve_asm идёт первой).
+        default = page()
+        self.assertEqual(default.context_data["selected_tab"], "solve_asm")
+        self.assertEqual([r["id"] for r in default.context_data["rows"]], [asm_log.id])
+
+    def test_pinned_tab_classifier_for_lab_languages(self):
+        from ai.admin.pinned import _pinned_tab
+
+        self.assertEqual(
+            _pinned_tab({
+                "is_lab": True,
+                "row": {"programming_language_name": "Ассемблер i8086"},
+            }),
+            "find_asm",
+        )
+        self.assertEqual(
+            _pinned_tab({
+                "is_lab": True,
+                "row": {"programming_language_name": "C-MPA (С-МПА)"},
+            }),
+            "find_cmpa",
+        )
+        # Старый lab-прогон без языка: основной язык поиска ошибок — C-MPA.
+        self.assertEqual(
+            _pinned_tab({"is_lab": True, "row": {"programming_language_name": "—"}}),
+            "find_cmpa",
+        )
+        self.assertEqual(
+            _pinned_tab({
+                "is_lab": False,
+                "row": {"programming_language_name": "CMPA"},
+            }),
+            "solve_cmpa",
+        )
+
+    def test_superuser_can_unpin_foreign_pin(self):
+        from ai.models import AIPinnedBatchRun
+
+        pin = AIPinnedBatchRun.objects.create(user=self.other, log=self.log)
+        request = RequestFactory().post(
+            f"/x/{self.log.id}/pin/", data={"pin_id": pin.pk},
+        )
+        request.user = self.operator
+        SessionMiddleware(lambda req: None).process_request(request)
+        response = self.toggle_view(request, self.log.id)
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertFalse(data["pinned"])
+        self.assertEqual(data["removed_pin_id"], pin.pk)
+        self.assertEqual(data["removed_user_id"], self.other.pk)
+        self.assertFalse(AIPinnedBatchRun.objects.filter(pk=pin.pk).exists())
+
+    def test_non_superuser_cannot_unpin_foreign_pin(self):
+        from ai.models import AIModelTestRun, AIPinnedBatchRun
+
+        staff = get_user_model().objects.create_user(
+            username="pin_staff", password="x", is_staff=True,
+        )
+        log = AIRequestLog.objects.create(
+            user=staff, source="arm", mode="batch_solve",
+            message=f"Batch solve run {'f' * 32}",
+            status=AIRequestLog.STATUS_SUCCESS, sent_at=timezone.now(),
+        )
+        AIModelTestRun.objects.create(
+            run_id="f" * 32, run_type=AIModelTestRun.RUN_TYPE_BATCH,
+            status=AIModelTestRun.STATUS_COMPLETED,
+        )
+        pin = AIPinnedBatchRun.objects.create(user=self.other, log=log)
+        request = RequestFactory().post(
+            f"/x/{log.id}/pin/", data={"pin_id": pin.pk},
+        )
+        request.user = staff
+        SessionMiddleware(lambda req: None).process_request(request)
+        response = self.toggle_view(request, log.id)
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(AIPinnedBatchRun.objects.filter(pk=pin.pk).exists())
+
 
 class AIDevTaskBoardTests(_AdminViewRequestMixin, TestCase):
     """Доска «Таски» (/ai/admin/tasks/, ai/admin/tasks.py).
@@ -17697,7 +18698,7 @@ class AIAccessGroupsAdminTests(_AdminViewRequestMixin, TestCase):
         # группами вручную; служебных групп для них нет).
         self.assertIn('value="page.emails"', html)
         self.assertIn('value="page.check_ai"', html)
-        self.assertIn("Проверка на ИИ", html)
+        self.assertIn("Проверка на ИИ-генерацию", html)
         self.assertIn('value="page.mgmt_shared_prompt"', html)
         self.assertIn("Видеть все промпты", html)
         self.assertIn("Запускать прогоны", html)
@@ -18564,8 +19565,13 @@ class WizardUserPageContextTests(TestCase):
         self.assertIn("async function aiLoadTaskFromUrl", common)
         fe = (base / "find_error.js").read_text(encoding="utf-8")
         self.assertIn("aiLoadTaskFromUrl(document.getElementById('taskText')", fe)
+        # «В чём ошибка?» передаёт nodeId — по нему сервер подмешивает
+        # эталон (принятое решение), если задача решена.
+        self.assertIn("nodeId: window.AI_TASK_NODE_ID", fe)
         ct = (base / "chat_template.js").read_text(encoding="utf-8")
-        self.assertIn("aiLoadTaskFromUrl(document.getElementById('messageText')", ct)
+        # Чат передаёт textarea переменной messageText (не getElementById на
+        # месте) — маркер проверяет сам вызов общего лоадера.
+        self.assertIn("aiLoadTaskFromUrl(messageText", ct)
 
 
 class AIWizardSeenAdminPermissionTests(_AdminViewRequestMixin, TestCase):
@@ -19348,8 +20354,8 @@ class ModelStatusCapabilityBadgeTests(SimpleTestCase):
             },
         ])
         caps = rows[0]["cap_classes"]
-        # Все три способности реализованы в приложении (vision — загрузка PDF
-        # в чат, ai/services/pdf_upload.py), поэтому все бейджи зелёные.
+        # Все три способности реализованы в приложении (vision — приём
+        # изображений, ai/services/file_upload.py), поэтому все бейджи зелёные.
         # is_active на классы не влияет.
         self.assertEqual(caps["text"]["class"], "cap-on")
         self.assertEqual(caps["vision"]["class"], "cap-on")
@@ -19425,8 +20431,8 @@ class ModelStatusCapabilityBadgeTests(SimpleTestCase):
             caps = registry.capabilities(key)
             self.assertFalse(caps["vision"], key)
             self.assertTrue(caps["reasoning"], key)
-        # Все три способности реализованы в приложении: vision — приём PDF
-        # в чате (ai/services/pdf_upload.py), text — чат, reasoning — think.
+        # Все три способности реализованы в приложении: vision — приём
+        # изображений (ai/services/file_upload.py), text — чат, reasoning — think.
         self.assertTrue(IMPLEMENTED_CAPABILITIES["text"])
         self.assertTrue(IMPLEMENTED_CAPABILITIES["vision"])
         self.assertTrue(IMPLEMENTED_CAPABILITIES["reasoning"])
@@ -20034,12 +21040,12 @@ class ArmPauseViewTests(TestCase):
 
 
 # ===================================================================
-# Журнал запросов: 5 фильтров и 11 колонок (по ТЗ) + «Добавить запись»
+# Журнал запросов: 5 фильтров и 12 колонок (по ТЗ) + «Добавить запись»
 # ===================================================================
 
 class RequestLogFiltersUiTests(TestCase):
     """Форма журнала оставляет только фильтры Режим/Модель/ФИО/С/По
-    (q/ID/Статус/Задача убраны); таблица — 11 колонок «Кто отправлял → ★»;
+    (q/ID/Статус/Задача убраны); таблица — 12 колонок «Кто отправлял → ★»;
     localStorage-персистентность знает только оставшиеся поля. Кнопок
     «Фильтровать»/«Обновить таблицу»/«Добавить запись» НЕТ (динамический
     фильтр применяет всё сам); под фильтрами — «Дневной отчёт» → «Сбросить»."""
@@ -20119,12 +21125,10 @@ class RequestLogFiltersUiTests(TestCase):
         self.assertIn("loadLazyResponse(detailRow);", js)
 
     def test_table_columns_order(self):
-        """Одна шапка журнала — 11 колонок (admin/ai/_ai_journal_head.html):
+        """Одна шапка журнала — 12 колонок (admin/ai/_ai_journal_head.html):
         ★, Кто отправлял, Отправлен, Режим, Прогон, Язык, Тема, Промпт,
-        Модель, Пары, Статус. Слитые воедино данные (получен/время,
-        курс/расширение, счётчики пар, «Детали») не потеряны: получен/время
-        и курс/расширение — sub-строками, пары — «решено/всего」 в «Парах»,
-        детали — по клику на строку."""
+        Модель, Кейсы, Пары, Статус. «Кейсы» — поиск ошибок, «Пары» —
+        пакетное решение; у неподходящего типа стоит «—»."""
         from django.template.loader import get_template
         head = get_template("admin/ai/_ai_journal_head.html").template.source
         order = [
@@ -20136,12 +21140,13 @@ class RequestLogFiltersUiTests(TestCase):
             "<th>Тема</th>",
             "<th>Промпт</th>",
             "<th>Модель</th>",
-            "<th title=\"Решено / всего пар\">Пары</th>",
+            "<th title=\"Поиск ошибок: точных / всего кейсов\">Кейсы</th>",
+            "<th title=\"Пакетное решение: решено / не решено / всего пар\">Пары</th>",
             "<th>Статус</th>",
         ]
         positions = [head.index(item) for item in order]
         self.assertEqual(positions, sorted(positions))
-        self.assertEqual(head.count("<th"), 11)
+        self.assertEqual(head.count("<th"), 12)
         self.assertNotIn("<th>ID</th>", head)
         self.assertNotIn("<th>Источник</th>", head)
         # Развёртки — colspan ЗАВЕДОМО больше числа колонок (браузер
@@ -20736,7 +21741,7 @@ class TestDataGenerateTests(TestCase):
             "/ai/admin/test_data/emit_request/", HTTP_X_REQUESTED_WITH="XMLHttpRequest",
         )
         request.user = user
-        with patch("ai.admin.test_data.pick_mode", return_value=mode):
+        with patch("ai.admin.test_data.view.pick_mode", return_value=mode):
             return test_data_emit_request_view(request)
 
     def _last_log(self):
@@ -21143,7 +22148,8 @@ class SettingsPagesAlignmentTests(TestCase):
         # состав пар).
         self.assertIn('title="Отправлен; sub-строкой — получен · длительность"', src)
         self.assertIn('title="Название прогона; sub-строкой — курс · расширение"', src)
-        self.assertIn('title="Решено / всего пар">Пары</th>', src)
+        self.assertIn('title="Поиск ошибок: точных / всего кейсов">Кейсы</th>', src)
+        self.assertIn('title="Пакетное решение: решено / не решено / всего пар">Пары</th>', src)
         self.assertIn("★", src)
         # ★ — закрепление пакета; в обычной строке ячейка пустая.
         log_row = self._read("ai", "templates", "admin", "ai", "_ai_log_row.html")
@@ -21680,7 +22686,7 @@ class KeyedPageAccessTests(_AdminViewRequestMixin, TestCase):
         self.assertTrue(
             AIAdminGroupPermission.objects.filter(key="page.emails").exists())
         check = AIAdminGroupPermission.objects.get(key="page.check_ai")
-        self.assertEqual(check.label, "Проверка на ИИ")
+        self.assertEqual(check.label, "Проверка на ИИ-генерацию")
         self.assertEqual(check.section, AIAdminGroupPermission.SECTION_PAGE)
 
 
@@ -24176,7 +25182,7 @@ class EducationBackfillTests(TestCase):
 # ===================================================================
 
 class CanUseAiGateTests(TestCase):
-    """Флаг DL ``canUseAi`` (dl-rest-api.json, UserInfo.canUseAi).
+    """Флаг DL ``canUseAi`` (docs/dl-rest-api.json, UserInfo.canUseAi).
 
     Правило: флага нет — разрешено («неизвестно» ≠ «запрещено»); явный
     ``False`` — запрещено. Серверный гейт — 403 на страницах чата и закрытие
@@ -24398,10 +25404,14 @@ class CanUseAiClientTests(SimpleTestCase):
 
     def test_close_handlers_show_disabled_message(self):
         sources = self._js()
-        for name, src in sources.items():
-            self.assertIn("isAiDisabledClose(event)", src, name)
-            # Событие передаётся, чтобы фронт дописал код причины из reason.
-            self.assertIn("showAiDisabledMessage(event)", src, name)
+        # Обработчик 4404 ЖИВЁТ В ОДНОМ месте — общий initWebSocket в
+        # ai-common.js (DRY); страницы лишь зовут initWebSocket().
+        common = sources["ai-common.js"]
+        self.assertIn("isAiDisabledClose(event)", common)
+        # Событие передаётся, чтобы фронт дописал код причины из reason.
+        self.assertIn("showAiDisabledMessage(event)", common)
+        for name in ("find_error.js", "decide_task.js"):
+            self.assertIn("initWebSocket(", sources[name], name)
 
     def test_disabled_close_code_matches_server(self):
         from ai.consumers import AI_DISABLED_CLOSE_CODE
@@ -24978,7 +25988,7 @@ class TokensAjaxPartialTests(_AdminViewRequestMixin, TestCase):
 class CanUseAiHttpGateTests(TestCase):
     """Гейт DL «canUseAi» на HTTP-эндпоинтах отправки/опроса решения.
 
-    Флаг запрета AI в курсе (dl-rest-api.json, UserInfo.canUseAi) должен
+    Флаг запрета AI в курсе (docs/dl-rest-api.json, UserInfo.canUseAi) должен
     закрывать не только страницу чата и WS, но и отправку решения на
     проверку: код сгенерировать нельзя, проверять нечего.
     """
@@ -27811,6 +28821,41 @@ class FindErrorCatalogTests(SimpleTestCase):
         self.assertIn("21.", suffix)
 
 
+class FindErrorCatalogDbTests(TestCase):
+    """Дополнительные коды: каталог расширяется импортом error_N.txt."""
+
+    def tearDown(self):
+        from django.core.cache import cache
+        from ai.models import FindErrorCode
+        from ai.services.find_error_catalog import CATALOG_CACHE_KEY
+
+        FindErrorCode.objects.filter(code=99).delete()
+        cache.delete(CATALOG_CACHE_KEY)
+
+    def test_add_code_extends_catalog_and_parser(self):
+        from django.core.cache import cache
+        from ai.models import FindErrorCode
+        from ai.services.find_error_catalog import (
+            CATALOG_CACHE_KEY,
+            add_error_code,
+            build_eval_suffix,
+            get_error_catalog,
+            valid_error_codes,
+        )
+        from ai.grading import parse_error_codes
+
+        cache.delete(CATALOG_CACHE_KEY)
+        self.assertTrue(add_error_code(99, "новая ошибка"))
+        self.assertEqual(get_error_catalog()[99], "новая ошибка")
+        self.assertIn(99, valid_error_codes())
+        self.assertIn("99. новая ошибка", build_eval_suffix())
+        self.assertEqual(parse_error_codes("КОДЫ: 3, 99"), [3, 99])
+        # Существующий код не перетирается и уже есть в БД (сид-миграция).
+        self.assertFalse(add_error_code(3, "иное"))
+        self.assertTrue(FindErrorCode.objects.filter(code=3).exists())
+        self.assertNotEqual(FindErrorCode.objects.get(code=3).label, "иное")
+
+
 class ParseErrorCodesTests(SimpleTestCase):
     def test_parses_last_line_variants(self):
         from ai.grading import parse_error_codes
@@ -28106,14 +29151,20 @@ class PromptLabRunnerTests(TransactionTestCase):
         self.assertEqual(report["models"][0]["cases"], 2)
         # JSONField отдаёт ключи словаря строками после чтения из БД.
         self.assertEqual(report["models"][0]["per_code"]["21"]["missed"], 1)
-        # Один вызов модели на каждую пару «модель × кейс».
-        self.assertEqual(AIRequestLog.objects.count(), 2)
+        # Частота найденных кодов не зависит от разметки.
+        self.assertEqual(report["models"][0]["detected_codes"], {"3": 2})
+        # Журнал: ОДНА запись на прогон (как у пакетного решения), а не на
+        # пару — пер-ячеечные данные живут в PromptLabResult.
+        self.assertEqual(AIRequestLog.objects.count(), 1)
         log = AIRequestLog.objects.first()
-        self.assertEqual(log.mode, AIRequestLog.MODE_PROMPT_DEBUG)
+        self.assertEqual(log.mode, AIRequestLog.MODE_FIND_ERROR_BATCH)
         self.assertEqual(log.source, AIRequestLog.SOURCE_ARM)
+        self.assertEqual(log.lab_run_id, run.run_id)
         self.assertEqual(log.batch_run_id, "")
-        self.assertEqual(log.tokens, 5)
-        self.assertEqual(log.tokens_prompt, 10)
+        self.assertEqual(log.status, AIRequestLog.STATUS_SUCCESS)
+        self.assertEqual(log.tokens, 10)
+        self.assertEqual(log.tokens_prompt, 20)
+        self.assertEqual(log.model_names, ["Test"])
 
     def test_validation_errors(self):
         from ai.prompt_lab_runner import PromptLabError, start_prompt_lab_run
@@ -28150,6 +29201,256 @@ class PromptLabRunnerTests(TransactionTestCase):
         run.refresh_from_db()
         self.assertEqual(run.status, PromptLabRun.STATUS_CANCELLED)
         self.assertFalse(cancel_prompt_lab_run(run.run_id))
+
+
+class PromptLabJournalTests(TestCase):
+    """Прогон «Пакетного поиска ошибок» в журнале запросов: одна строка,
+    счётчики из PromptLabResult, снапшот со статистикой кодов."""
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.user = get_user_model().objects.create_user(
+            username="labjournal", password="x", is_staff=True, is_superuser=True,
+        )
+        self.run = PromptLabRun.objects.create(
+            run_id=uuid.uuid4().hex,
+            user=self.user,
+            status=PromptLabRun.STATUS_COMPLETED,
+            prompt_name="Поиск",
+            run_name="Подпись прогона",
+            language_name="C-MPA",
+            topic_name="Массив",
+            model_titles=["Модель A"],
+            case_count=2,
+            finished_at=timezone.now(),
+            report={"models": [], "overall": {}, "results": 2, "errors": 0},
+        )
+        PromptLabResult.objects.create(
+            run=self.run, case=None, case_ref="ds/1", case_name="1",
+            group_name="Группа", model_key="M1", model_title="Модель A",
+            status=PromptLabResult.STATUS_OK, exact_match=True,
+        )
+        PromptLabResult.objects.create(
+            run=self.run, case=None, case_ref="ds/2", case_name="2",
+            group_name="Группа", model_key="M1", model_title="Модель A",
+            status=PromptLabResult.STATUS_ERROR, exact_match=False,
+        )
+        self.log = AIRequestLog.objects.create(
+            user=self.user,
+            username=self.user.username,
+            source=AIRequestLog.SOURCE_ARM,
+            mode=AIRequestLog.MODE_FIND_ERROR_BATCH,
+            lab_run_id=self.run.run_id,
+            sent_at=timezone.now() - timedelta(seconds=5),
+            received_at=timezone.now(),
+            status=AIRequestLog.STATUS_SUCCESS,
+            model_names=["Модель A"],
+            message=f"Prompt lab run {self.run.run_id}",
+            prompt_name="Поиск",
+        )
+
+    def _request(self, path="/ai/admin/ai/request_logs/", data=None):
+        request = self.factory.get(path, data or {})
+        request.user = self.user
+        return request
+
+    def test_is_lab_run_log(self):
+        from ai.admin.request_logs import _is_lab_run_log
+
+        self.assertTrue(_is_lab_run_log(self.log))
+        self.log.lab_run_id = ""
+        self.assertFalse(_is_lab_run_log(self.log))
+
+    def test_journal_row_uses_run_counters(self):
+        from ai.admin.request_logs import build_journal_rows
+
+        entries = build_journal_rows(self._request(), [self.log])
+        self.assertEqual(len(entries), 1)
+        self.assertTrue(entries[0]["is_lab"])
+        row = entries[0]["row"]
+        self.assertEqual(row["lab_run_id"], self.run.run_id)
+        self.assertEqual(row["cases_total"], 2)
+        self.assertEqual(row["cases_exact"], 1)
+        self.assertEqual(row["cases_errors"], 1)
+        self.assertEqual(row["model_display"], "Модель A")
+        self.assertEqual(row["run_name"], "Подпись прогона")
+        self.assertEqual(row["programming_language_name"], "C-MPA")
+        self.assertEqual(row["topics_display"], "Массив")
+        self.assertIn("/lab-snapshot/", row["snapshot_url"])
+
+    def test_journal_table_renders_lab_row(self):
+        """Партиал журнала реально рендерит строку и развёртку лаборатории."""
+        from django.core.paginator import Paginator
+        from django.template.loader import render_to_string
+
+        from ai.admin.request_logs import build_journal_rows
+        from ai.constants import MOSCOW_TZ
+
+        entries = build_journal_rows(self._request(), [self.log])
+        html = render_to_string("admin/ai/request_logs_table.html", {
+            "rows": entries,
+            "filters_query": "",
+            "moscow_tz": MOSCOW_TZ,
+            "page_obj": Paginator([1], 1).get_page(1),
+        })
+        self.assertIn("ai-lab-row", html)
+        self.assertIn("ai-lab-detail", html)
+        self.assertIn("lab-snapshot", html)
+        self.assertIn("<th title=\"Поиск ошибок: точных / всего кейсов\">Кейсы</th>", html)
+        self.assertIn("<th title=\"Пакетное решение: решено / не решено / всего пар\">Пары</th>", html)
+
+    def test_snapshot_returns_report_and_catalog(self):
+        from ai.admin.request_logs import admin_lab_snapshot_view
+
+        response = admin_lab_snapshot_view(self._request(), self.log.pk)
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["snapshot"]["run_id"], self.run.run_id)
+        # Каталог кодов — из services/find_error_catalog (единственный источник).
+        self.assertEqual(data["error_catalog"]["3"], "переменная не инициализирована перед использованием")
+
+    def test_live_counters(self):
+        from ai.admin.request_logs import admin_lab_counters_view
+
+        response = admin_lab_counters_view(self._request(
+            "/ai/admin/ai/request_logs/lab-counters/",
+            {"run_ids": self.run.run_id},
+        ))
+        data = json.loads(response.content)
+        info = data["runs"][self.run.run_id]
+        self.assertEqual(info["exact"], 1)
+        self.assertEqual(info["errors"], 1)
+        self.assertEqual(info["cases_total"], 2)
+        self.assertEqual(info["status_display"], "Выполнен")
+        self.assertTrue(info["finished"])
+
+    def test_lab_row_supports_pin_and_toggle(self):
+        """Прогон поиска ошибок закрепляется тем же ★, что и пакетное решение."""
+        from ai.admin.pinned import admin_pinned_run_toggle_view
+        from ai.admin.request_logs import build_journal_rows
+        from ai.models import AIPinnedBatchRun
+
+        entries = build_journal_rows(self._request(), [self.log])
+        row = entries[0]["row"]
+        self.assertTrue(row["is_own"])
+        self.assertFalse(row["pinned"])
+        self.assertIn(f"/{self.log.pk}/pin/", row["pin_url"])
+
+        request = self.factory.post(f"/ai/admin/ai/request_logs/{self.log.pk}/pin/")
+        request.user = self.user
+        response = admin_pinned_run_toggle_view(request, self.log.pk)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(json.loads(response.content)["pinned"])
+        self.assertTrue(
+            AIPinnedBatchRun.objects.filter(user=self.user, log=self.log).exists()
+        )
+
+        entries = build_journal_rows(self._request(), [self.log])
+        self.assertTrue(entries[0]["row"]["pinned"])
+
+        # Повторный ★ снимает закрепление.
+        response = admin_pinned_run_toggle_view(request, self.log.pk)
+        self.assertFalse(json.loads(response.content)["pinned"])
+        self.assertFalse(
+            AIPinnedBatchRun.objects.filter(user=self.user, log=self.log).exists()
+        )
+
+    def test_running_lab_run_cannot_be_pinned(self):
+        from ai.admin.pinned import admin_pinned_run_toggle_view
+
+        self.run.status = PromptLabRun.STATUS_RUNNING
+        self.run.save(update_fields=["status"])
+        request = self.factory.post(f"/ai/admin/ai/request_logs/{self.log.pk}/pin/")
+        request.user = self.user
+        response = admin_pinned_run_toggle_view(request, self.log.pk)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("выполняется", json.loads(response.content)["message"])
+
+    def test_pinned_page_renders_lab_row(self):
+        from ai.admin.pinned import admin_pinned_runs_view
+        from ai.models import AIPinnedBatchRun
+
+        from django.contrib.sessions.backends.db import SessionStore
+
+        AIPinnedBatchRun.objects.create(user=self.user, log=self.log)
+        request = self.factory.get("/ai/admin/pinned-runs/")
+        request.user = self.user
+        request.session = SessionStore()
+        response = admin_pinned_runs_view(request)
+        response.render()
+        html = response.content.decode()
+        self.assertIn("ai-lab-row", html)
+        self.assertIn("ai-lab-detail", html)
+        self.assertIn("Избранное", html)
+
+
+class PromptLabBaselineTests(TestCase):
+    """Предполётная проверка: программа проходит DL → модель не вызывается."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="labbaseline", password="x", is_staff=True,
+        )
+        self.language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        self.group = FindErrorCaseGroup.objects.create(
+            dataset="baseline", name="Задача", source_ref="baseline/task",
+            programming_language=self.language, statement="Условие",
+            file_extension=".mpc", dl_node_id=123, dl_course_id=1450,
+        )
+        self.case = FindErrorCase.objects.create(
+            group=self.group, name="1", source_ref="baseline/task/1",
+            code="int a;\nvoid main() {}\n", labels_status="known",
+        )
+
+    def test_passed_baseline_skips_model(self):
+        from unittest.mock import AsyncMock, patch
+
+        from ai.prompt_lab_runner import _run_cell
+
+        run = PromptLabRun.objects.create(
+            run_id="run-baseline", status=PromptLabRun.STATUS_RUNNING,
+            case_count=1, case_ids=[self.case.pk],
+            model_keys=["M"], model_titles=["M"],
+            pipeline=PromptLabRun.PIPELINE_DETECT,
+        )
+        handler = AsyncMock(side_effect=AssertionError("модель не должна вызываться"))
+        model = {"key": "M", "title": "M", "handler": handler}
+        with patch(
+            "ai.prompt_lab_runner._test_solution_on_dl",
+            return_value={"verdict": "solved", "comment": "Все тесты пройдены"},
+        ):
+            _run_cell(
+                run=run, run_id=run.run_id, case=self.case, model=model,
+                models=[model], fixer_mode=PromptLabRun.FIXER_SAME,
+                fixer_model=None, prompt_id=None, session_id="SID",
+            )
+        handler.assert_not_called()
+        result = PromptLabResult.objects.get(run=run, model_key="M")
+        self.assertEqual(result.metrics_status, PromptLabResult.METRICS_INVALID)
+        self.assertEqual(result.baseline_status, "passed")
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.baseline_status, "passed")
+
+    def test_build_report_counts_invalid_separately(self):
+        from ai.prompt_lab_runner import _build_report
+
+        run = PromptLabRun.objects.create(
+            run_id="run-invalid-report", status=PromptLabRun.STATUS_COMPLETED,
+            case_count=1, model_keys=["M"], model_titles=["M"],
+        )
+        PromptLabResult.objects.create(
+            run=run, case=self.case, case_ref=self.case.source_ref,
+            case_name="1", group_name="Задача", model_key="M", model_title="M",
+            status=PromptLabResult.STATUS_OK,
+            metrics_status=PromptLabResult.METRICS_INVALID,
+            baseline_status="passed",
+        )
+        report = _build_report(run)
+        self.assertEqual(report["overall"]["invalid"], 1)
+        self.assertEqual(report["overall"]["scored"], 0)
+        self.assertEqual(report["overall"]["unscored"], 0)
+        self.assertEqual(report["models"][0]["invalid"], 1)
 
 
 class PromptLabAdminTests(_AdminViewRequestMixin, TestCase):
@@ -28203,7 +29504,7 @@ class PromptLabAdminTests(_AdminViewRequestMixin, TestCase):
         source = get_template(
             "admin/ai/prompt_lab.html",
         ).template.source
-        self.assertIn("prompt_lab/index.css' %}?v=2", source)
+        self.assertIn("prompt_lab/index.css' %}?v=8", source)
         css = (
             Path(settings.BASE_DIR) / "static/admin/ai/prompt_lab/index.css"
         ).read_text(encoding="utf-8")
@@ -28212,16 +29513,319 @@ class PromptLabAdminTests(_AdminViewRequestMixin, TestCase):
         for hardcoded in ("#fff", "#ffffff", "#ddd", "#f6f6f6"):
             self.assertNotIn(hardcoded, css.lower())
 
-    def test_start_endpoint_rejects_empty_payload(self):
+    def test_page_has_task_and_program_steps(self):
+        """Страница разделена на выбор задач и выбор программ; язык — из БД,
+        ручного поля расширения и старого импорта больше нет."""
+        from ai.admin.prompt_lab import admin_prompt_lab_view
+
+        response = self._call(self.staff, admin_prompt_lab_view)
+        response.render()
+        html = response.content.decode()
+        self.assertIn("labLanguage", html)
+        self.assertIn("labTaskLoadTreeBtn", html)
+        self.assertIn("labConfirmTasksBtn", html)
+        self.assertIn("labProgramsDlFetchBtn", html)
+        self.assertIn("labConfirmProgramsBtn", html)
+        self.assertIn("labRunName", html)
+        self.assertIn("data-tasks-dl-url", html)
+        self.assertIn("Ошибки (шт.)", html)
+        self.assertIn("Проверка DL", html)
+        self.assertNotIn("labOnlyProblems", html)
+        self.assertNotIn("labPipeline", html)
+        self.assertIn("data-programs-db-url", html)
+        self.assertNotIn("labApiExtension", html)
+        self.assertNotIn("labUiLanguage", html)
+        self.assertNotIn("labEvalSuffix", html)
+        self.assertNotIn("labApiFolder", html)
+        self.assertNotIn("labApiNodes", html)
+
+    def test_start_forces_russian_and_eval_suffix(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
         from ai.admin.prompt_lab import admin_prompt_lab_start_view
 
+        with patch("ai.admin.prompt_lab.start_prompt_lab_run") as start:
+            start.return_value = SimpleNamespace(run_id="run-forced")
+            response = self._call(
+                self.staff, admin_prompt_lab_start_view,
+                method="post", path="/ai/admin/prompts/lab/start/",
+                data=json.dumps({
+                    "case_ids": [1], "model_keys": ["M"],
+                    "run_name": "Мой прогон",
+                    "ui_language": "en", "include_eval_suffix": False,
+                }),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        kwargs = start.call_args.kwargs
+        self.assertEqual(kwargs["ui_language"], "ru")
+        self.assertTrue(kwargs["include_eval_suffix"])
+        self.assertEqual(kwargs["run_name"], "Мой прогон")
+        self.assertEqual(kwargs["pipeline"], PromptLabRun.PIPELINE_DETECT_REPAIR_TEST)
+
+    def _zip_upload(self, files, name="dataset.zip"):
+        import io
+        import zipfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for path, content in files:
+                archive.writestr(path, content)
+        return SimpleUploadedFile(
+            name, buffer.getvalue(), content_type="application/zip",
+        )
+
+    def test_tasks_archive_inspect_and_import(self):
+        from ai.admin.prompt_lab_selection import (
+            admin_lab_tasks_archive_import_view,
+            admin_lab_tasks_archive_inspect_view,
+        )
+
+        language = ProgrammingLanguage.objects.create(language_name="Pascal")
+        upload = self._zip_upload([
+            ("tasks/task1.txt",
+             "https://dl.gsu.by/task.jsp?nid=123&cid=1450\nНайдите ошибку"),
+            ("tasks/task1/bad.pas", "program x; begin end."),
+            ("tasks/task2.txt", "nid=124&cid=1450\nВторое условие"),
+        ])
         response = self._call(
-            self.staff, admin_prompt_lab_start_view,
-            method="post", path="/ai/admin/prompts/lab/start/",
-            data=json.dumps({}), content_type="application/json",
+            self.staff, admin_lab_tasks_archive_inspect_view,
+            method="post", path="/ai/admin/prompts/lab/tasks/archive/inspect/",
+            data={"archive": upload},
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual(payload["counts"]["tasks"], 2)
+        self.assertTrue(payload["token"])
+
+        response = self._call(
+            self.staff, admin_lab_tasks_archive_import_view,
+            method="post", path="/ai/admin/prompts/lab/tasks/archive/import/",
+            data=json.dumps({
+                "token": payload["token"],
+                "paths": ["tasks/task1.txt"],
+                "language_id": language.pk,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertEqual(len(data["groups"]), 1)
+        group = FindErrorCaseGroup.objects.get(pk=data["groups"][0]["id"])
+        self.assertEqual(group.dl_node_id, 123)
+        self.assertEqual(group.dl_course_id, 1450)
+        self.assertEqual(group.programming_language_id, language.pk)
+        self.assertEqual(group.file_extension, ".pas")
+        self.assertIn("Найдите ошибку", group.statement)
+        self.assertFalse(group.cases.exists())
+
+    def test_archive_token_is_bound_to_user(self):
+        from ai.admin.prompt_lab_selection import (
+            admin_lab_tasks_archive_import_view,
+            admin_lab_tasks_archive_inspect_view,
+        )
+
+        language = ProgrammingLanguage.objects.create(language_name="Pascal")
+        other = get_user_model().objects.create_user(
+            username="labother", password="x", is_staff=True,
+        )
+        upload = self._zip_upload([
+            ("t.txt", "nid=1&cid=1450\nУсловие"),
+        ])
+        response = self._call(
+            self.staff, admin_lab_tasks_archive_inspect_view,
+            method="post", path="/ai/admin/prompts/lab/tasks/archive/inspect/",
+            data={"archive": upload},
+        )
+        token = json.loads(response.content)["token"]
+        response = self._call(
+            other, admin_lab_tasks_archive_import_view,
+            method="post", path="/ai/admin/prompts/lab/tasks/archive/import/",
+            data=json.dumps({
+                "token": token, "paths": ["t.txt"],
+                "language_id": language.pk,
+            }),
+            content_type="application/json",
         )
         self.assertEqual(response.status_code, 400)
-        self.assertFalse(json.loads(response.content)["ok"])
+        self.assertFalse(FindErrorCaseGroup.objects.filter(source_ref__contains="t.txt").exists())
+
+    def test_tasks_dl_import_creates_groups_without_cases(self):
+        from unittest.mock import patch
+
+        from ai.admin.prompt_lab_selection import admin_lab_tasks_dl_view
+
+        language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        with patch("ai.dl_api_client.fetch_task_info", return_value={
+            "name": "Задача DL", "statement": "Условие", "taskId": 55,
+        }):
+            response = self._call(
+                self.staff, admin_lab_tasks_dl_view,
+                method="post", path="/ai/admin/prompts/lab/tasks/dl/",
+                data=json.dumps({
+                    "session_id": "SID", "course_id": 1450,
+                    "node_ids": [777], "language_id": language.pk,
+                }),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertEqual(len(data["groups"]), 1)
+        group = FindErrorCaseGroup.objects.get(pk=data["groups"][0]["id"])
+        self.assertEqual(group.dl_node_id, 777)
+        self.assertEqual(group.dl_task_id, 55)
+        self.assertFalse(group.cases.exists())
+
+    def test_db_task_and_program_search(self):
+        from ai.admin.prompt_lab_selection import (
+            admin_lab_programs_db_view,
+            admin_lab_tasks_db_view,
+        )
+
+        language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="search_ds", name="Задача поиска", source_ref="search_ds/1",
+            programming_language=language, statement="Условие",
+        )
+        case = FindErrorCase.objects.create(
+            group=group, name="bad", source_ref="search_ds/1/bad",
+            code="int a;", status=FindErrorCase.STATUS_READY,
+        )
+        response = self._call(
+            self.staff, admin_lab_tasks_db_view,
+            method="post", path="/ai/admin/prompts/lab/tasks/db/",
+            data=json.dumps({"language_id": language.pk, "query": "поиска"}),
+            content_type="application/json",
+        )
+        payload = json.loads(response.content)
+        self.assertEqual([item["id"] for item in payload["groups"]], [group.pk])
+
+        response = self._call(
+            self.staff, admin_lab_programs_db_view,
+            method="post", path="/ai/admin/prompts/lab/programs/db/",
+            data=json.dumps({"group_ids": [group.pk], "query": "bad"}),
+            content_type="application/json",
+        )
+        payload = json.loads(response.content)
+        self.assertEqual([item["id"] for item in payload["cases"]], [case.pk])
+
+    def test_programs_archive_inspect_and_import(self):
+        from ai.admin.prompt_lab_selection import (
+            admin_lab_programs_archive_import_view,
+            admin_lab_programs_archive_inspect_view,
+        )
+
+        language = ProgrammingLanguage.objects.create(language_name="Pascal")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="archprog", name="task1", source_ref="archprog/task1",
+            programming_language=language, dl_node_id=123, dl_course_id=1450,
+        )
+        upload = self._zip_upload([
+            ("programs/task1/bad.pas", "program x; begin end."),
+        ])
+        response = self._call(
+            self.staff, admin_lab_programs_archive_inspect_view,
+            method="post", path="/ai/admin/prompts/lab/programs/archive/inspect/",
+            data={
+                "archive": upload,
+                "extension": ".pas",
+                "group_ids": json.dumps([group.pk]),
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual(payload["counts"]["files"], 1)
+        self.assertTrue(payload["token"])
+
+        response = self._call(
+            self.staff, admin_lab_programs_archive_import_view,
+            method="post", path="/ai/admin/prompts/lab/programs/archive/import/",
+            data=json.dumps({
+                "token": payload["token"],
+                "selections": [{
+                    "path": "programs/task1/bad.pas",
+                    "group_id": group.pk,
+                }],
+                "language_id": language.pk,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertEqual(len(data["cases"]), 1)
+        case = FindErrorCase.objects.get(pk=data["cases"][0]["id"])
+        self.assertEqual(case.group_id, group.pk)
+        self.assertIn("program x", case.code)
+
+    def test_programs_dl_fetch_and_import(self):
+        from unittest.mock import patch
+
+        from ai.admin.prompt_lab_selection import (
+            admin_lab_programs_dl_fetch_view,
+            admin_lab_programs_dl_import_view,
+        )
+
+        language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="dlprog", name="Задача", source_ref="dlprog/1",
+            programming_language=language, dl_node_id=123, dl_course_id=1450,
+        )
+        solutions = {"solutions": [
+            {"code": "int bad;", "isCorrect": False, "queueId": 9},
+            {"code": "int bad2;", "isCorrect": False, "queueId": 10},
+        ]}
+        with patch("ai.dl_api_client.get_solutions_from_dl", return_value=solutions):
+            response = self._call(
+                self.staff, admin_lab_programs_dl_fetch_view,
+                method="post", path="/ai/admin/prompts/lab/programs/dl/fetch/",
+                data=json.dumps({
+                    "session_id": "SID", "group_ids": [group.pk],
+                    "extension": ".mpc",
+                }),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertEqual(len(payload["programs"]), 2)
+        program = payload["programs"][0]
+
+        with patch("ai.services.find_error_import._api_reference",
+                   return_value=("", "")):
+            response = self._call(
+                self.staff, admin_lab_programs_dl_import_view,
+                method="post", path="/ai/admin/prompts/lab/programs/dl/import/",
+                data=json.dumps({
+                    "session_id": "SID", "language_id": language.pk,
+                    "programs": [program],
+                }),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertEqual(len(data["cases"]), 1)
+        self.assertTrue(FindErrorCase.objects.filter(group=group).exists())
+
+    def test_load_tree_endpoint(self):
+        from unittest.mock import patch
+
+        from ai.admin.prompt_lab import admin_prompt_lab_load_tree_view
+
+        tree = {"tree": [{"nodeId": 7, "name": "Задача", "isFolder": False}],
+                "task_count": 1, "stale": False}
+        with patch("ai.admin.prompt_lab.load_course_tree", return_value=tree):
+            response = self._call(
+                self.staff, admin_prompt_lab_load_tree_view,
+                method="post", path="/ai/admin/prompts/lab/tree/",
+                data=json.dumps({"course_id": 1450}),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["task_count"], 1)
+        self.assertEqual(payload["tree"][0]["nodeId"], 7)
 
     def test_status_and_export(self):
         from ai.admin.prompt_lab import (
@@ -28440,7 +30044,7 @@ class FindErrorPromptDocsTests(SimpleTestCase):
         self.assertEqual(chapter.min_role, "prompt_developer")
         document = read_chapter_markdown("find-error-prompt")
         self.assertIn("КОДЫ", document["text"])
-        self.assertIn("Лаборатория промптов", document["text"])
+        self.assertIn("Пакетный поиск ошибок", document["text"])
 
 
 class DebugFlagTests(SimpleTestCase):
@@ -28497,3 +30101,791 @@ class DebugFlagTests(SimpleTestCase):
             prod_fn()
             dev_fn()
         self.assertEqual(calls, ["dev"])
+
+
+class FindErrorArchiveImportTests(TestCase):
+    """ZIP-импорт базы «В чём ошибка?»: форматы A/B и защита распаковки."""
+
+    def _upload(self, files, name="dataset.zip"):
+        import io
+        import zipfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for path, content in files:
+                archive.writestr(path, content)
+        return SimpleUploadedFile(
+            name, buffer.getvalue(), content_type="application/zip",
+        )
+
+    def test_import_labeled_archive_with_reference(self):
+        from ai.services.find_error_import import import_archive
+
+        upload = self._upload([
+            ("task/info.txt", "Найти ошибки"),
+            ("task/correct.mpc", "int __bits(8) a[20];\nvoid main() {}\n"),
+            ("task/1/1.mpc", "int a;\nvoid main() {}\n"),
+            ("task/1/error_3.txt", "Переменная не инициализирована."),
+        ])
+        batch = import_archive(uploaded_file=upload, user=None, dataset_key="ds")
+        self.assertEqual(batch.status, batch.STATUS_READY)
+        self.assertEqual(batch.counts["cases"], 1)
+        self.assertEqual(batch.counts["labeled_cases"], 1)
+        self.assertEqual(batch.counts["groups_with_reference"], 1)
+        group = FindErrorCaseGroup.objects.get(source_ref="ds/task")
+        self.assertEqual(group.reference_source, "archive")
+        self.assertIn("int __bits(8)", group.reference_code)
+        case = FindErrorCase.objects.get(source_ref="ds/task/1")
+        self.assertEqual(case.labels_status, "known")
+        self.assertEqual([label.code for label in case.labels.all()], [3])
+
+    def test_unlabeled_archive_marks_labels_unknown(self):
+        from ai.services.find_error_import import import_archive
+
+        upload = self._upload([
+            ("task/info.txt", "Условие"),
+            ("task/a.mpc", "int a;\n"),
+            ("task/b.mpc", "int b;\n"),
+        ])
+        batch = import_archive(uploaded_file=upload, user=None, dataset_key="ds2")
+        self.assertEqual(batch.counts["cases"], 2)
+        self.assertEqual(batch.counts["labeled_cases"], 0)
+        cases = FindErrorCase.objects.filter(group__dataset="ds2")
+        self.assertEqual(cases.count(), 2)
+        self.assertTrue(all(case.labels_status == "unknown" for case in cases))
+
+    def test_unknown_error_code_is_added_to_catalog(self):
+        from django.core.cache import cache
+
+        from ai.models import FindErrorCode
+        from ai.services.find_error_catalog import CATALOG_CACHE_KEY
+        from ai.services.find_error_import import import_archive
+
+        cache.delete(CATALOG_CACHE_KEY)
+        FindErrorCode.objects.filter(code=99).delete()
+        upload = self._upload([
+            ("task/info.txt", "Условие"),
+            ("task/1/1.mpc", "int a;"),
+            ("task/1/error_99.txt", "Новая ошибка из датасета"),
+        ])
+        batch = import_archive(uploaded_file=upload, user=None, dataset_key="ds99")
+        self.assertEqual(batch.counts["labeled_cases"], 1)
+        extra = FindErrorCode.objects.get(code=99)
+        self.assertEqual(extra.label, "Новая ошибка из датасета")
+        case = FindErrorCase.objects.get(source_ref="ds99/task/1")
+        self.assertEqual([label.code for label in case.labels.all()], [99])
+        FindErrorCode.objects.filter(code=99).delete()
+        cache.delete(CATALOG_CACHE_KEY)
+
+    def test_zip_slip_rejected(self):
+        from ai.services.find_error_import import (
+            FindErrorImportError,
+            import_archive,
+        )
+
+        upload = self._upload([("../evil.txt", "x")])
+        with self.assertRaises(FindErrorImportError):
+            import_archive(uploaded_file=upload, user=None, dataset_key="ds3")
+
+    def test_service_files_like_pycache_are_skipped(self):
+        from ai.services.find_error_import import import_archive
+
+        upload = self._upload([
+            ("task/info.txt", "Условие"),
+            ("task/a.mpc", "int a;\n"),
+            ("task/__pycache__/reencode.cpython-313.pyc", "\x00\x01"),
+            (".DS_Store", "\x00\x01"),
+            (".gitignore", "__pycache__/"),
+        ])
+        batch = import_archive(uploaded_file=upload, user=None, dataset_key="ds-ignored")
+        self.assertEqual(batch.status, batch.STATUS_READY)
+        self.assertEqual(batch.counts["cases"], 1)
+
+    def test_unsupported_file_rejected(self):
+        from ai.services.find_error_import import (
+            FindErrorImportError,
+            import_archive,
+        )
+
+        upload = self._upload([("task/a.exe", "MZ")])
+        with self.assertRaises(FindErrorImportError):
+            import_archive(uploaded_file=upload, user=None, dataset_key="ds4")
+
+    def test_symlink_rejected(self):
+        import io
+        import zipfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from ai.services.find_error_import import (
+            FindErrorImportError,
+            import_archive,
+        )
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            info = zipfile.ZipInfo("task/link.mpc")
+            info.external_attr = (0o120777 << 16)
+            archive.writestr(info, "target")
+        upload = SimpleUploadedFile(
+            "bad.zip", buffer.getvalue(), content_type="application/zip",
+        )
+        with self.assertRaises(FindErrorImportError):
+            import_archive(uploaded_file=upload, user=None, dataset_key="ds5")
+
+
+class FindErrorPipelineMetricsTests(TestCase):
+    """Отчёт конвейера: разметка/без разметки и repair-метрики."""
+
+    def setUp(self):
+        self.language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        self.group = FindErrorCaseGroup.objects.create(
+            dataset="pipeline", name="Задача", source_ref="pipeline/task",
+            programming_language=self.language, statement="Условие",
+            file_extension=".mpc",
+        )
+        self.run = PromptLabRun.objects.create(
+            run_id=uuid.uuid4().hex, status=PromptLabRun.STATUS_COMPLETED,
+            case_count=2, model_keys=["m1"], model_titles=["M1"],
+        )
+
+    def _case(self, name, labels_status, code="int a;"):
+        case = FindErrorCase.objects.create(
+            group=self.group, name=name, source_ref=f"pipeline/task/{name}",
+            code=code, labels_status=labels_status,
+        )
+        if labels_status == "known":
+            FindErrorCaseLabel.objects.create(case=case, code=3, text="x")
+        return case
+
+    def test_unscored_cases_do_not_inflate_metrics(self):
+        from ai.prompt_lab_runner import _build_report
+
+        known = self._case("1", "known")
+        unknown = self._case("2", "unknown")
+        PromptLabResult.objects.create(
+            run=self.run, case=known, model_key="m1", model_title="M1",
+            status="ok", metrics_status="scored", labels_status="known",
+            parsed_codes=[3], expected_codes=[3], matched_codes=[3],
+            exact_match=True, precision=1.0, recall=1.0, f1=1.0,
+            baseline_status="failed", dl_status="passed", dl_attempts=1,
+        )
+        PromptLabResult.objects.create(
+            run=self.run, case=unknown, model_key="m1", model_title="M1",
+            status="ok", metrics_status="unscored", labels_status="unknown",
+            parsed_codes=[], expected_codes=[], baseline_status="failed",
+            dl_status="failed", dl_failure_reason="compile_error", dl_attempts=1,
+        )
+        report = _build_report(self.run)
+        self.assertEqual(report["overall"]["scored"], 1)
+        self.assertEqual(report["overall"]["unscored"], 1)
+        self.assertEqual(report["overall"]["exact_rate"], 1.0)
+        self.assertEqual(report["overall"]["repair"]["applicable"], 2)
+        self.assertEqual(report["overall"]["repair"]["passed_first"], 1)
+        self.assertEqual(report["overall"]["repair"]["compile_errors"], 1)
+
+
+class FindErrorDetectionMessageTests(TestCase):
+    """Правильная программа подаётся только детектору и только по режиму."""
+
+    def setUp(self):
+        self.language = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        self.group = FindErrorCaseGroup.objects.create(
+            dataset="msg", name="Задача", source_ref="msg/task",
+            programming_language=self.language, statement="Условие",
+            reference_code="int correct;",
+            reference_source="manual",
+        )
+        self.case = FindErrorCase.objects.create(
+            group=self.group, name="1", source_ref="msg/task/1",
+            code="int buggy;",
+        )
+
+    def test_reference_block_added_in_auto_mode(self):
+        from ai.prompt_lab_runner import _compose_case_message
+
+        message, used = _compose_case_message(
+            self.case, "ru", None, False, reference_mode="auto",
+        )
+        self.assertTrue(used)
+        self.assertIn("Правильная программа", message)
+        self.assertIn("int correct;", message)
+
+    def test_reference_block_skipped_in_ignore_mode(self):
+        from ai.prompt_lab_runner import _compose_case_message
+
+        message, used = _compose_case_message(
+            self.case, "ru", None, False, reference_mode="ignore",
+        )
+        self.assertFalse(used)
+        self.assertNotIn("int correct;", message)
+
+
+class FindErrorPipelineRunnerTests(TransactionTestCase):
+    """Последовательный конвейер: fix и DL-этап на фейковых моделях/DL."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="pipeliner", password="x", is_staff=True,
+        )
+        self.lang = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        self.group = FindErrorCaseGroup.objects.create(
+            dataset="pipe", name="Задача", source_ref="pipe/task",
+            programming_language=self.lang, statement="Условие",
+            file_extension=".mpc", dl_node_id=123, dl_course_id=1415,
+        )
+        self.case = FindErrorCase.objects.create(
+            group=self.group, name="1", source_ref="pipe/task/1",
+            code="int a;\nvoid main() {}\n", labels_status="known",
+            baseline_status="failed",
+        )
+        FindErrorCaseLabel.objects.create(case=self.case, code=3, text="init")
+
+    def _wait(self, run, timeout=8.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            run.refresh_from_db()
+            if run.status not in (
+                PromptLabRun.STATUS_RUNNING, PromptLabRun.STATUS_PAUSED,
+            ):
+                return run
+            time.sleep(0.05)
+        self.fail("Прогон не завершился за отведённое время")
+
+    def test_detect_repair_saves_fixed_code(self):
+        from ai.prompt_lab_runner import start_prompt_lab_run
+
+        async def handler(message, client_id):
+            if "Ошибки, которые нужно исправить" in message:
+                return "CODE:\n```cmpa\nint __bits(8) a;\nvoid main() {}\n```", 5, False, False, 10
+            return "Разбор.\nКОДЫ: 3", 5, False, False, 10
+
+        models = [{"key": "Ollama_test", "title": "Test", "handler": handler}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models):
+            run = start_prompt_lab_run(
+                user=self.user, case_ids=[self.case.pk],
+                model_keys=["Ollama_test"], pipeline=PromptLabRun.PIPELINE_DETECT_REPAIR,
+            )
+            run = self._wait(run)
+        result = run.results.get()
+        self.assertEqual(result.fix_status, PromptLabResult.FIX_STATUS_OK)
+        self.assertIn("int __bits(8) a;", result.fixed_code)
+        self.assertEqual(result.dl_status, PromptLabResult.DL_STATUS_NOT_RUN)
+
+    def test_dl_stage_passed(self):
+        from ai.prompt_lab_runner import start_prompt_lab_run
+
+        async def handler(message, client_id):
+            if "Ошибки, которые нужно исправить" in message:
+                return "CODE:\n```cmpa\nint __bits(8) a;\nvoid main() {}\n```", 5, False, False, 10
+            return "Разбор.\nКОДЫ: 3", 5, False, False, 10
+
+        solved = {
+            "verdict": "solved", "comment": "Все тесты пройдены",
+            "submit_error": "", "queue_id": 77, "cancelled": False,
+            "unauthorized": False,
+        }
+        failed = {
+            "verdict": "failed", "comment": "Wrong answer [test1]",
+            "submit_error": "", "queue_id": 76, "cancelled": False,
+            "unauthorized": False,
+        }
+
+        def fake_dl(_session_id, _node_id, code, *_args, **_kwargs):
+            # Сначала проверяется исходник (должен не проходить), затем фикс.
+            return solved if "int __bits(8)" in (code or "") else failed
+
+        models = [{"key": "Ollama_test", "title": "Test", "handler": handler}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models), \
+             patch("ai.prompt_lab_runner._test_solution_on_dl", side_effect=fake_dl):
+            run = start_prompt_lab_run(
+                user=self.user, case_ids=[self.case.pk],
+                model_keys=["Ollama_test"],
+                pipeline=PromptLabRun.PIPELINE_DETECT_REPAIR_TEST,
+                session_id="SID",
+            )
+            run = self._wait(run)
+        result = run.results.get()
+        self.assertEqual(result.dl_status, PromptLabResult.DL_STATUS_PASSED)
+        self.assertEqual(result.dl_queue_id, 77)
+        self.assertEqual(result.baseline_status, "failed")
+        self.assertEqual(run.report["overall"]["repair"]["passed_first"], 1)
+
+    def test_oracle_without_labels_skips_fix(self):
+        from ai.prompt_lab_runner import start_prompt_lab_run
+
+        self.case.labels_status = "unknown"
+        self.case.save(update_fields=["labels_status"])
+        self.case.labels.all().delete()
+
+        async def handler(message, client_id):
+            return "Разбор.\nКОДЫ: 3", 5, False, False, 10
+
+        models = [{"key": "Ollama_test", "title": "Test", "handler": handler}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models):
+            run = start_prompt_lab_run(
+                user=self.user, case_ids=[self.case.pk],
+                model_keys=["Ollama_test"],
+                pipeline=PromptLabRun.PIPELINE_DETECT_REPAIR,
+                fixer_mode=PromptLabRun.FIXER_ORACLE,
+            )
+            run = self._wait(run)
+        result = run.results.get()
+        self.assertEqual(result.fix_status, PromptLabResult.FIX_STATUS_SKIPPED)
+        self.assertEqual(result.metrics_status, "unscored")
+
+    def test_reference_require_filters_unreferenced_cases(self):
+        from ai.prompt_lab_runner import PromptLabError, start_prompt_lab_run
+
+        models = [{"key": "Ollama_test", "title": "Test", "handler": AsyncMock()}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models):
+            with self.assertRaises(PromptLabError):
+                start_prompt_lab_run(
+                    user=self.user, case_ids=[self.case.pk],
+                    model_keys=["Ollama_test"],
+                    reference_mode=PromptLabRun.REFERENCE_REQUIRE,
+                )
+
+
+class FindErrorApiImportTests(TestCase):
+    """Импорт из DL API: ошибочные посылки без разметки + эталон."""
+
+    def test_import_from_dl_api(self):
+        from ai.models import FindErrorImportBatch
+        from ai.services.find_error_import import import_from_dl_api
+
+        with patch(
+            "ai.services.find_error_import.fetch_task_info",
+            return_value={"statement": "Условие", "name": "Задача", "taskId": 55},
+        ), patch(
+            "ai.services.find_error_import.get_solutions_from_dl",
+            return_value={"solutions": [
+                {"code": "int bad;", "isCorrect": False, "queueId": 9},
+                {"code": "int bad2;", "isCorrect": False, "queueId": 10},
+            ]},
+        ), patch(
+            "ai.services.find_error_import._api_reference",
+            return_value=("int good;", "task_solution_cache"),
+        ):
+            batch = import_from_dl_api(
+                user=None, session_id="SID", course_id=1415, node_ids=[2564284],
+            )
+        self.assertEqual(batch.status, FindErrorImportBatch.STATUS_READY)
+        self.assertEqual(batch.counts["cases"], 2)
+        group = FindErrorCaseGroup.objects.get(source_ref="dl_api_1415/2564284")
+        self.assertEqual(group.dl_task_id, 55)
+        self.assertEqual(group.reference_source, "task_solution_cache")
+        self.assertTrue(all(
+            case.labels_status == "unknown" for case in group.cases.all()
+        ))
+
+
+class FetchFindErrorReferencesTests(TestCase):
+    def test_cache_source_fills_reference(self):
+        from django.core.management import call_command
+        from io import StringIO
+
+        lang = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="refs", name="Задача", source_ref="refs/task",
+            programming_language=lang, dl_node_id=2564284,
+            file_extension=".mpc",
+        )
+        TaskSolution.objects.create(
+            task_node_id=2564284, programming_language_id=lang.pk,
+            file_extension=".mpc", code="int good;", verdict="passed",
+            queue_id=5,
+        )
+        out = StringIO()
+        call_command(
+            "fetch_find_error_references", dataset="refs", source="cache",
+            stdout=out,
+        )
+        group.refresh_from_db()
+        self.assertEqual(group.reference_code, "int good;")
+        self.assertEqual(group.reference_source, "cache")
+        self.assertTrue(group.reference_hash)
+
+
+class PromptLabWorkerQueueTests(TransactionTestCase):
+    """Worker-режим: web только ставит задание, прогресс/пауза — в БД."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="labworker", password="x", is_staff=True,
+        )
+        lang = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        self.group = FindErrorCaseGroup.objects.create(
+            dataset="wq", name="Задача", source_ref="wq/task",
+            programming_language=lang, statement="Условие",
+        )
+        self.case = FindErrorCase.objects.create(
+            group=self.group, name="1", source_ref="wq/task/1", code="int a;",
+        )
+        FindErrorCaseLabel.objects.create(case=self.case, code=3)
+
+    def test_start_enqueues_without_local_thread(self):
+        from ai.prompt_lab_runner import start_prompt_lab_run
+
+        models = [{"key": "Ollama_test", "title": "Test", "handler": AsyncMock()}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models), \
+             patch("ai.services.job_queue.enqueue", return_value=True) as enq:
+            run = start_prompt_lab_run(
+                user=self.user, case_ids=[self.case.pk],
+                model_keys=["Ollama_test"], executor="worker",
+            )
+        self.assertEqual(run.executor, PromptLabRun.EXECUTOR_WORKER)
+        self.assertEqual(run.status, PromptLabRun.STATUS_RUNNING)
+        enq.assert_called_once()
+        self.assertEqual(run.results.count(), 0)
+
+    def test_pause_resume_worker_via_db(self):
+        from ai.prompt_lab_runner import pause_prompt_lab_run, resume_prompt_lab_run
+
+        run = PromptLabRun.objects.create(
+            run_id=uuid.uuid4().hex, status=PromptLabRun.STATUS_RUNNING,
+            executor=PromptLabRun.EXECUTOR_WORKER,
+        )
+        self.assertTrue(pause_prompt_lab_run(run.run_id))
+        run.refresh_from_db()
+        self.assertEqual(run.status, PromptLabRun.STATUS_PAUSED)
+        self.assertTrue(resume_prompt_lab_run(run.run_id))
+        run.refresh_from_db()
+        self.assertEqual(run.status, PromptLabRun.STATUS_RUNNING)
+
+    def test_snapshot_progress_from_db_for_worker(self):
+        from ai.prompt_lab_runner import get_prompt_lab_snapshot
+
+        run = PromptLabRun.objects.create(
+            run_id=uuid.uuid4().hex, status=PromptLabRun.STATUS_RUNNING,
+            executor=PromptLabRun.EXECUTOR_WORKER,
+            queue_total=10, queue_done=4,
+            current_case_ref="wq/task/1", heartbeat_at=timezone.now(),
+        )
+        snap = get_prompt_lab_snapshot(run.run_id)
+        self.assertEqual(snap["progress"]["done"], 4)
+        self.assertEqual(snap["progress"]["total"], 10)
+        self.assertEqual(snap["executor"], PromptLabRun.EXECUTOR_WORKER)
+
+
+class PromptLabWorkerCommandTests(TestCase):
+    def test_once_with_empty_queue_exits(self):
+        from django.core.management import call_command
+        from io import StringIO
+
+        out = StringIO()
+        with patch(
+            "ai.management.commands.run_prompt_lab_worker.requeue_processing",
+            return_value=0,
+        ), patch(
+            "ai.management.commands.run_prompt_lab_worker.reserve",
+            return_value=None,
+        ), patch(
+            "ai.management.commands.run_prompt_lab_worker.mark_worker_alive",
+        ):
+            call_command("run_prompt_lab_worker", once=True, stdout=out)
+        self.assertIn("worker запущен", out.getvalue())
+
+
+class PromptLabExecutorFallbackTests(TransactionTestCase):
+    def test_auto_falls_back_inline_without_live_worker(self):
+        from ai.prompt_lab_runner import start_prompt_lab_run
+
+        user = get_user_model().objects.create_user(
+            username="fallback", password="x", is_staff=True,
+        )
+        lang = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="fb", name="Задача", source_ref="fb/task",
+            programming_language=lang, statement="Условие",
+        )
+        case = FindErrorCase.objects.create(
+            group=group, name="1", source_ref="fb/task/1", code="int a;",
+        )
+        models = [{"key": "Ollama_test", "title": "Test", "handler": AsyncMock()}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models), \
+             patch("ai.prompt_lab_runner._run_sequential"), \
+             patch.dict(os.environ, {"AI_PROMPT_LAB_WORKER": "1"}), \
+             patch("ai.services.job_queue.worker_alive", return_value=False):
+            run = start_prompt_lab_run(
+                user=user, case_ids=[case.pk], model_keys=["Ollama_test"],
+            )
+        self.assertEqual(run.executor, PromptLabRun.EXECUTOR_INLINE)
+
+
+class ArmWorkerQueueTests(TransactionTestCase):
+    def setUp(self):
+        from ai.models import AIModelTestRun
+
+        self.AIModelTestRun = AIModelTestRun
+        self.user = get_user_model().objects.create_user(
+            username="armworker", password="x", is_staff=True,
+        )
+        self.handlers = {
+            "Ollama_test": {"title": "Test", "handler": AsyncMock()},
+        }
+
+    def test_start_enqueues_without_local_job(self):
+        from ai import arm_runner
+
+        with patch("ai.arm_runner.get_runtime_model_handlers",
+                   return_value=self.handlers), \
+             patch("ai.arm_runner.is_arm_solve_model", return_value=True), \
+             patch("ai.services.job_queue.enqueue", return_value=True) as enq, \
+             patch("ai.services.job_queue.worker_alive", return_value=True):
+            run_id, error = arm_runner.start_batch_solve_run(
+                [101], ["Ollama_test"], self.user.pk, "SID",
+                executor="worker",
+            )
+        self.assertEqual(error, "")
+        self.assertNotIn(run_id, arm_runner._jobs)
+        run = self.AIModelTestRun.objects.get(run_id=run_id)
+        self.assertEqual(run.executor, self.AIModelTestRun.EXECUTOR_WORKER)
+        enq.assert_called_once()
+
+    def test_update_job_writes_progress_to_db(self):
+        from ai import arm_runner
+
+        run = self.AIModelTestRun.objects.create(
+            run_id=uuid.uuid4().hex, status=self.AIModelTestRun.STATUS_RUNNING,
+            executor=self.AIModelTestRun.EXECUTOR_WORKER,
+        )
+        arm_runner._jobs[run.run_id] = {
+            "run_id": run.run_id, "completed_pairs": 3, "total_pairs": 10,
+            "current_task_name": "Задача", "current_model_key": "m1",
+        }
+        try:
+            arm_runner._update_job(run.run_id, completed_pairs=3)
+        finally:
+            arm_runner._jobs.pop(run.run_id, None)
+        run.refresh_from_db()
+        self.assertEqual(run.progress_done, 3)
+        self.assertEqual(run.progress_total, 10)
+        self.assertEqual(run.current_task_name, "Задача")
+        self.assertIsNotNone(run.heartbeat_at)
+
+    def test_pause_worker_without_local_job(self):
+        from ai import arm_runner
+
+        run = self.AIModelTestRun.objects.create(
+            run_id=uuid.uuid4().hex, status=self.AIModelTestRun.STATUS_RUNNING,
+            executor=self.AIModelTestRun.EXECUTOR_WORKER,
+        )
+        self.assertTrue(arm_runner.pause_arm_run(run.run_id))
+        run.refresh_from_db()
+        self.assertEqual(run.status, self.AIModelTestRun.STATUS_PAUSED)
+        self.assertTrue(arm_runner.resume_arm_run(run.run_id))
+        run.refresh_from_db()
+        self.assertEqual(run.status, self.AIModelTestRun.STATUS_RUNNING)
+
+
+class ArmWorkerCommandTests(TestCase):
+    def test_once_with_empty_queue_exits(self):
+        from django.core.management import call_command
+        from io import StringIO
+
+        out = StringIO()
+        with patch(
+            "ai.management.commands.run_arm_worker.requeue_processing",
+            return_value=0,
+        ), patch(
+            "ai.management.commands.run_arm_worker.reserve",
+            return_value=None,
+        ), patch(
+            "ai.management.commands.run_arm_worker.mark_worker_alive",
+        ):
+            call_command("run_arm_worker", once=True, stdout=out)
+        self.assertIn("ARM worker запущен", out.getvalue())
+
+
+class MetricsViewTests(TestCase):
+    def _get(self, **kwargs):
+        from django.test import RequestFactory
+        from ai.metrics import metrics_view
+
+        return metrics_view(RequestFactory().get("/ai/metrics", **kwargs))
+
+    def test_metrics_disabled(self):
+        from django.test import override_settings
+
+        with override_settings(PROMETHEUS_ENABLED=False):
+            response = self._get()
+        self.assertEqual(response.status_code, 404)
+
+    def test_metrics_enabled_and_token(self):
+        from django.test import override_settings
+
+        with override_settings(PROMETHEUS_ENABLED=True, PROMETHEUS_TOKEN=""):
+            response = self._get()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"process_resident_memory_bytes", response.content)
+
+        with override_settings(PROMETHEUS_ENABLED=True, PROMETHEUS_TOKEN="secret"):
+            self.assertEqual(self._get().status_code, 403)
+            self.assertEqual(
+                self._get(HTTP_AUTHORIZATION="Bearer secret").status_code,
+                200,
+            )
+
+
+class CheckAiWorkerCommandTests(TestCase):
+    def test_once_processes_one_and_exits(self):
+        from django.core.management import call_command
+        from io import StringIO
+
+        out = StringIO()
+        with patch(
+            "ai.management.commands.run_check_ai_worker.process_next_file",
+            return_value=False,
+        ) as process:
+            call_command("run_check_ai_worker", once=True, stdout=out)
+        process.assert_called_once()
+        self.assertIn("Check-AI worker запущен", out.getvalue())
+
+
+class GitHubPrVerdictTests(TestCase):
+    """Машинная проверка PR: GitHub-ник + заголовок → активный таск."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(username="pr_dev", password="x")
+        self.other = User.objects.create_user(username="pr_other", password="x")
+        self.alias = AuthorAlias.objects.create(
+            nick="gh-pr-dev", full_name="Иванов Иван", user=self.user,
+        )
+        self.task = AIDevTask.objects.create(
+            title="Сделать кнопку", taken_by=self.user,
+        )
+        self.factory = RequestFactory()
+        self.token = "github-pr-test-token"
+
+    @staticmethod
+    def _json(response):
+        return json.loads(response.content)
+
+    def _call(self, payload, token="__default__"):
+        from ai.views import github_pr_verdict_view
+
+        headers = {}
+        if token != "__default__":
+            if token is not None:
+                headers["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+        else:
+            headers["HTTP_AUTHORIZATION"] = f"Bearer {self.token}"
+        request = self.factory.post(
+            "/ai/api/github/pr-verdict/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            **headers,
+        )
+        with patch.dict(os.environ, {"AI_GITHUB_PR_TOKEN": self.token}):
+            return github_pr_verdict_view(request)
+
+    def test_disabled_when_token_not_configured(self):
+        from ai.views import github_pr_verdict_view
+
+        request = self.factory.post(
+            "/ai/api/github/pr-verdict/",
+            data="{}",
+            content_type="application/json",
+        )
+        with patch.dict(os.environ, {"AI_GITHUB_PR_TOKEN": ""}):
+            response = github_pr_verdict_view(request)
+        self.assertEqual(response.status_code, 503)
+
+    def test_rejects_missing_or_wrong_token(self):
+        payload = {"author": "gh-pr-dev", "title": "Сделать кнопку"}
+        self.assertEqual(self._call(payload, token=None).status_code, 401)
+        self.assertEqual(self._call(payload, token="wrong").status_code, 401)
+
+    def test_allows_task_taken_by_author(self):
+        response = self._call({"author": "gh-pr-dev", "title": "Сделать кнопку"})
+        self.assertEqual(response.status_code, 200)
+        data = self._json(response)
+        self.assertTrue(data["allowed"])
+        self.assertEqual(data["task_id"], self.task.pk)
+
+    def test_login_case_insensitive_and_at_prefix(self):
+        for login in ("GH-PR-DEV", "@gh-pr-dev"):
+            with self.subTest(login=login):
+                data = self._json(self._call(
+                    {"author": login, "title": "Сделать кнопку"},
+                ))
+                self.assertTrue(data["allowed"])
+
+    def test_unknown_alias_is_denied(self):
+        data = self._json(self._call({"author": "nobody", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+        self.assertIn("не найден", data["reason"])
+
+    def test_alias_without_user_is_denied(self):
+        AuthorAlias.objects.create(nick="gh-no-user", full_name="Петров Пётр")
+        data = self._json(self._call({"author": "gh-no-user", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+        self.assertIn("не привязана", data["reason"])
+
+    def test_duplicate_alias_case_variants_are_denied(self):
+        AuthorAlias.objects.create(
+            nick="GH-PR-DEV", full_name="Иванов Иван", user=self.user,
+        )
+        data = self._json(self._call({"author": "gh-pr-dev", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+        self.assertIn("несколько записей", data["reason"])
+
+    def test_task_taken_by_other_person_is_denied(self):
+        AuthorAlias.objects.create(
+            nick="gh-other", full_name="Петров Пётр", user=self.other,
+        )
+        data = self._json(self._call({"author": "gh-other", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+        self.assertIn("Нет активного таска", data["reason"])
+
+    def test_closed_task_is_denied(self):
+        AIDevTask.objects.filter(pk=self.task.pk).update(closed_at=timezone.now())
+        data = self._json(self._call({"author": "gh-pr-dev", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+
+    def test_title_must_match_exactly(self):
+        data = self._json(self._call(
+            {"author": "gh-pr-dev", "title": "сделать кнопку"},
+        ))
+        self.assertFalse(data["allowed"])
+
+    def test_ambiguous_tasks_are_denied(self):
+        AIDevTask.objects.create(title="Сделать кнопку", taken_by=self.user)
+        data = self._json(self._call({"author": "gh-pr-dev", "title": "Сделать кнопку"}))
+        self.assertFalse(data["allowed"])
+        self.assertIn("несколько", data["reason"])
+
+
+class LinkAuthorAliasesCommandTests(TestCase):
+    """Заполнение AuthorAlias.user по ФИО (однозначные совпадения)."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="lnk_user", password="x",
+            first_name="Иван", last_name="Иванов",
+        )
+        self.alias = AuthorAlias.objects.create(
+            nick="lnk_nick", full_name="Иванов Иван",
+        )
+
+    def test_dry_run_does_not_save(self):
+        out = StringIO()
+        call_command("link_author_aliases", "--dry-run", stdout=out)
+        self.alias.refresh_from_db()
+        self.assertIsNone(self.alias.user)
+        self.assertIn("Иванов Иван", out.getvalue())
+
+    def test_unambiguous_match_is_linked(self):
+        call_command("link_author_aliases", stdout=StringIO())
+        self.alias.refresh_from_db()
+        self.assertEqual(self.alias.user_id, self.user.pk)
+
+    def test_ambiguous_match_is_not_linked(self):
+        get_user_model().objects.create_user(
+            username="lnk_user_2", password="x",
+            first_name="Иван", last_name="Иванов",
+        )
+        call_command("link_author_aliases", stdout=StringIO())
+        self.alias.refresh_from_db()
+        self.assertIsNone(self.alias.user)

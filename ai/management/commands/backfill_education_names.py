@@ -1,6 +1,6 @@
 """Дозагрузка названий вуза/школы и группы из DL (education.schoolName/groupName).
 
-REST API (dl-rest-api.json, версия 1.4.2) в блоке ``EducationInfo`` отдаёт
+REST API (docs/dl-rest-api.json, версия 1.4.2) в блоке ``EducationInfo`` отдаёт
 человекочитаемые названия учебного заведения и группы рядом с ID. Раньше
 названий в API не было — их вели вручную в справочнике ``DLEducationName``.
 Теперь названия приходят из DL и сохраняются в ``ExternalDLAccount``.

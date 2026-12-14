@@ -513,6 +513,54 @@
     border-radius: 10px;
 }
 
+/* Вложение — вторичная кнопка в том же ряду, что «Очистить контекст»:
+   тот же рост/радиус, без акцентного фона. Файл приложен — спокойный
+   голубой акцент (класс .has-file ставит ai-common.js::updateFileUi). */
+.ai-page--dialogue .file-attach {
+    flex: 0 1 auto;
+    gap: 6px;
+    height: auto;
+    min-height: 0;
+    min-width: 0;
+    margin: 0;
+    max-width: 100%;
+}
+
+.ai-page--dialogue .file-attach-btn,
+.ai-page--dialogue .file-attach-clear {
+    height: 38px !important;
+    min-height: 38px;
+    padding: 0 16px !important;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 14px;
+    font-weight: 600;
+    box-shadow: none;
+}
+
+.ai-page--dialogue .file-attach-clear {
+    width: 38px !important;
+    padding: 0 !important;
+}
+
+.ai-page--dialogue .file-attach-btn:hover:not(:disabled) {
+    background: var(--bg-accordion);
+    color: var(--text-primary);
+}
+
+.ai-page--dialogue .file-attach.has-file .file-attach-btn {
+    border-color: var(--accent-blue);
+    background: var(--bg-msg-user);
+    color: var(--accent-blue);
+}
+
+.ai-page--dialogue .file-attach-status {
+    max-width: 180px;
+    color: var(--text-muted);
+}
+
 /* Рабочие режимы: переписка слева, редактор задачи справа. */
 .ai-page--problem .blo {
     --editor-width: 42%;
@@ -644,6 +692,13 @@
     justify-content: flex-start;
 }
 
+/* В узкой панели задачи блок вложения забирает остаток строки, а длинное
+   имя файла обрезается многоточием — иначе кнопки уезжают на вторую строку. */
+.ai-page--problem .file-attach {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
 .ai-page--problem .dv .buttons-block button {
     min-height: 38px;
     height: auto;
@@ -755,5 +810,351 @@
     .ai-page--problem .dv textarea {
         flex-basis: 68px;
         min-height: 68px;
+    }
+}
+
+/* --- Вид чата как в shadcn AI Elements ----------------------------------- */
+/*
+ * Лента переписки без общей карточки: сообщения лежат прямо на фоне
+ * страницы, а карточкой оформлен только композер внизу. Реплика
+ * пользователя — приглушённый пузырь справа, ответ модели — обычный текст
+ * слева на всю ширину. Эти правила идут после общих .ai-page--dialogue,
+ * поэтому перебивают каркас; задачные режимы они не затрагивают.
+ */
+
+.ai-page--dialogue #content {
+    background: var(--bg-body);
+}
+
+.ai-page--chat .blo {
+    width: 100%;
+    max-width: 780px;
+    margin: 0 auto;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.ai-page--chat #messages {
+    padding: 24px 16px 8px 16px;
+}
+
+.ai-page--dialogue #messages > li {
+    margin-bottom: 26px;
+    gap: 6px;
+}
+
+/* Подпись роли — тихий текст над сообщением, но клик по нему по-прежнему
+   сворачивает и разворачивает панель. */
+.ai-page--dialogue #messages > li > .accordion {
+    padding: 0 2px;
+    border-radius: 0;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.ai-page--dialogue #messages > li > .accordion:hover,
+.ai-page--dialogue #messages > li > .accordion:focus-visible {
+    background: transparent;
+    color: var(--text-primary);
+    text-decoration: underline;
+}
+
+/* Пользователь: пузырь справа, приглушённый фон, широкая скруглённая рамка. */
+.ai-page--dialogue #messages > li.msg-user > .panel {
+    width: fit-content;
+    max-width: min(100%, 600px);
+    padding: 10px 16px;
+    border: 0;
+    border-radius: 20px;
+    background: var(--bg-accordion);
+    box-shadow: none;
+}
+
+.ai-page--dialogue #messages > li.msg-user .chat-request {
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 1.55;
+}
+
+/* Ответ модели: без пузыря, как текст ассистента в AI Elements. */
+.ai-page--dialogue #messages > li.msg-assistant > .panel {
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.ai-page--dialogue .chat-reply {
+    font-size: 15px;
+    line-height: 1.7;
+}
+
+.ai-page--dialogue .chat-message-details {
+    margin-top: 10px;
+    border-top-color: var(--border-soft);
+}
+
+/* Отказ DL остаётся заметной плашкой. */
+.ai-page--dialogue #messages > li > .ai-disabled-notice {
+    border-radius: 12px;
+}
+
+/* Пустой чат: без радиального градиента и иконки-карточки — заголовок,
+   подсказка и чипы-примеры по центру, как стартовый экран AI Elements. */
+.ai-page--dialogue #messages:empty + .chat-empty:not([hidden]) {
+    padding: 24px 16px 8px 16px;
+    border-radius: 0;
+    background: none;
+}
+
+.ai-page--dialogue .chat-empty-content {
+    max-width: 560px;
+}
+
+.ai-page--dialogue .chat-empty-icon {
+    width: 44px;
+    height: 44px;
+    margin-bottom: 14px;
+    border-radius: 12px;
+    background: var(--bg-accordion);
+    color: var(--text-secondary);
+}
+
+.ai-page--dialogue .chat-empty-icon span::after {
+    background: var(--bg-accordion);
+}
+
+.ai-page--dialogue .chat-empty h1 {
+    font-size: clamp(22px, 3vw, 28px);
+    letter-spacing: -0.02em;
+    font-weight: 600;
+}
+
+.ai-page--dialogue .chat-empty p {
+    margin: 8px 0 22px;
+    font-size: 15px;
+}
+
+.ai-page--dialogue .chat-examples {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+}
+
+.ai-page--dialogue .chat-examples button,
+.ai-page--dialogue .problem-starter-action {
+    width: auto;
+    min-height: 34px;
+    padding: 6px 14px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.3;
+    text-align: center;
+}
+
+.ai-page--dialogue .chat-examples button:hover,
+.ai-page--dialogue .problem-starter-action:hover {
+    border-color: var(--accent-blue);
+    background: var(--bg-think);
+    color: var(--text-primary);
+}
+
+/* Композер: отдельная карточка снизу — поле ввода сверху, ряд действий
+   (модель, PDF, «Очистить», отправка) снизу. */
+.ai-page--chat .dv {
+    padding: 8px 16px 18px 16px;
+}
+
+.ai-page--chat .dv form {
+    gap: 6px;
+    padding: 10px 10px 10px 14px;
+    border-radius: 24px;
+    background: var(--bg-surface);
+    box-shadow: 0 4px 20px var(--shadow);
+}
+
+.ai-page--chat #messageText {
+    height: 52px;
+    min-height: 52px;
+    max-height: 160px;
+    padding: 6px 2px;
+    border-radius: 0;
+    font-size: 15px;
+}
+
+.ai-page--chat .dv .buttons-block {
+    margin-top: 0;
+    gap: 6px;
+}
+
+.ai-page--chat .dv .buttons-block button {
+    height: 34px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.ai-page--chat .dv .buttons-block button[type="submit"] {
+    padding: 0 18px;
+    border-radius: 999px;
+    font-weight: 600;
+}
+
+/* Селектор модели — компактная «таблетка», как модель-селектор в AI Elements. */
+.ai-page--chat .composer-model {
+    gap: 6px;
+}
+
+.ai-page--chat .composer-model #select,
+.ai-page--chat .composer-model .think-toggle {
+    height: 32px;
+    border-radius: 999px;
+    font-size: 13px;
+}
+
+/* Вложение в чате — та же «таблетка», что остальные действия композера. */
+.ai-page--chat .file-attach {
+    gap: 4px;
+}
+
+.ai-page--chat .file-attach-btn {
+    height: 32px !important;
+    min-height: 32px;
+    padding: 0 14px !important;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: none;
+}
+
+.ai-page--chat .file-attach-clear {
+    width: 32px !important;
+    height: 32px !important;
+    min-height: 32px;
+    padding: 0 !important;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    box-shadow: none;
+}
+
+.ai-page--chat .file-attach.has-file .file-attach-btn {
+    border-color: var(--accent-blue);
+    background: var(--bg-msg-user);
+    color: var(--accent-blue);
+}
+
+@media (max-width: 720px) {
+    .ai-page--chat .blo {
+        width: 100%;
+        margin-top: 0;
+        border-radius: 0;
+    }
+
+    .ai-page--chat #messages {
+        padding: 16px 12px 8px 12px;
+    }
+
+    .ai-page--chat .dv {
+        padding: 6px 12px 12px 12px;
+    }
+
+    .ai-page--dialogue #messages > li.msg-user > .panel {
+        max-width: 88%;
+    }
+}
+
+/* --- Задачные режимы в том же стиле ------------------------------------- */
+/*
+ * «Реши задачу» и «В чём ошибка» устроены как две колонки: слева лента
+ * переписки, справа форма условия/кода. Лента оформлена общими правилами
+ * выше, здесь — прозрачный каркас страницы и карточка формы справа, та же,
+ * что композер в чате.
+ */
+
+.ai-page--problem #content {
+    background: var(--bg-body);
+}
+
+.ai-page--problem .blo {
+    width: 100%;
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 0 16px 16px 16px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.ai-page--problem #messages {
+    padding: 24px 20px 8px 0;
+}
+
+.ai-page--problem #messages:empty + .chat-empty:not([hidden]) {
+    padding: 24px 20px 8px 0;
+}
+
+.ai-page--problem .chat-empty-content {
+    max-width: 520px;
+}
+
+/* Форма условия/кода — карточка справа. */
+.ai-page--problem .dv {
+    padding: 16px 0 16px 16px;
+    border-inline-start: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+.ai-page--problem .dv form {
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    background: var(--bg-surface);
+    box-shadow: 0 4px 20px var(--shadow);
+}
+
+.ai-page--problem .dv textarea {
+    border-radius: 12px;
+}
+
+@media (max-width: 720px) {
+    .ai-page--problem .blo {
+        padding: 0 8px 8px 8px;
+    }
+
+    .ai-page--problem #messages {
+        padding: 16px 12px 8px 0;
+    }
+
+    .ai-page--problem #messages:empty + .chat-empty:not([hidden]) {
+        padding: 16px 12px 8px 0;
+    }
+
+    .ai-page--problem .dv {
+        padding: 8px 0;
+    }
+
+    .ai-page--problem .dv form {
+        padding: 12px;
+        border-radius: 16px;
     }
 }

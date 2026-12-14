@@ -922,7 +922,8 @@ def delete_user_model(user, model_pk) -> tuple:
     return True, ""
 
 
-async def call_user_model(model, message: str, client_id: str = "") -> tuple:
+async def call_user_model(model, message: str, client_id: str = "",
+                          images: list[dict] | None = None) -> tuple:
     """Вызов ЛИЧНОЙ модели (OpenAI-совместимый chat/completions).
 
     Возвращает кортеж провайдера: ``(content, completion_tokens, is_error,
@@ -942,9 +943,28 @@ async def call_user_model(model, message: str, client_id: str = "") -> tuple:
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    content = message
+    if images:
+        if not model.supports_vision:
+            return "Эта модель не умеет работать с изображениями.", 0, True, False, 0
+        # OpenAI-совместимые content parts: текст + image_url (data URL).
+        import base64
+
+        parts = [{"type": "text", "text": message}]
+        for image in images:
+            if not isinstance(image, dict) or not image.get("data"):
+                continue
+            encoded = base64.b64encode(image["data"]).decode("ascii")
+            mime = image.get("mime") or "image/png"
+            parts.append({
+                "type": "image_url",
+                "image_url": {"url": f"data:{mime};base64,{encoded}"},
+            })
+        if len(parts) > 1:
+            content = parts
     payload = {
         "model": model.model_id,
-        "messages": [{"role": "user", "content": message}],
+        "messages": [{"role": "user", "content": content}],
         "max_tokens": int(model.max_tokens or 8000),
         "stream": False,
     }

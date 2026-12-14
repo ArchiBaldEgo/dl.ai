@@ -306,7 +306,6 @@ if getattr(settings, "AI_ENABLE_GROQ", False):
 if getattr(settings, "AI_ENABLE_SAMBANOVA", False):
     _MODELS.update(_sambanova_models())
 
-
 _DEFAULT_CAPABILITIES = _TEXT_ONLY
 
 

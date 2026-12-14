@@ -1,0 +1,23 @@
+{% comment %}
+Развёртка строки прогона «Пакетного поиска ошибок».
+
+Содержимое (сводка по моделям, статистика кодов ошибок, сетка кейсов)
+рисует static/admin/ai/prompt_lab/journal.js по AJAX-снапшоту
+(row.snapshot_url → admin_lab_snapshot_view). В HTML страницы тяжёлые
+результаты не вшиваются.
+
+Ожидает в контексте: row (build_lab_rows_for_logs).
+{% endcomment %}
+<tr class="ai-lab-detail" hidden>
+  <td colspan="1000">
+    <div class="ai-lab-detail-body"></div>
+    <div class="ai-lab-detail-actions">
+      {% if row.lab_run_id %}
+        <a class="resend-btn" href="/ai/admin/prompts/lab/export/?run_id={{ row.lab_run_id }}">Скачать CSV</a>
+      {% endif %}
+      {% if row.lab_page_url %}
+        <a class="resend-btn" href="{{ row.lab_page_url }}">Открыть в «Пакетном поиске ошибок» →</a>
+      {% endif %}
+    </div>
+  </td>
+</tr>

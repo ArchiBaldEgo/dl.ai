@@ -49,7 +49,7 @@ from django.views.decorators.http import require_GET, require_POST
 from django.shortcuts import redirect
 
 from ..constants import BUILTIN_GROUP_DEVELOPER, MOSCOW_TZ
-from ..models import AIDevTask, AIAccessGroup, ExternalDLAccount,DevTaskDirection
+from ..models import AIDevTask, AIAccessGroup, ExternalDLAccount, DevTaskDirection
 from ..services.education_backfill import schedule_education_backfill
 from ..services.education_directory import education_title_maps, group_display
 from ..services.task_developers import (
@@ -253,6 +253,7 @@ def admin_tasks_view(request):
             "kind_label": kind_labels.get(task.kind, task.kind),
             "direction": task.direction,
             "direction_label": DIRECTION_LABELS.get(task.direction, ""),
+
             "priority_no": task.priority_no,
             "title": task.title,
             "description": task.description,
@@ -526,7 +527,7 @@ def admin_task_edit_view(request, task_id):
     task.description = (payload.get("description") or "").strip()
     task.estimate = (payload.get("estimate") or "").strip()[:100]
     direction = (payload.get("direction") or "").strip()
-    if direction and direction not in Direction.values:
+    if direction and not DevTaskDirection.objects.filter(code=direction, is_active=True).exists():
         return JsonResponse(
             {"ok": False, "message": "Неизвестное направление работы"}, status=400
         )
@@ -735,7 +736,7 @@ def admin_task_assign_view(request, task_id):
         )
         
     from ai.admin.emails.funcs import send_task_assign_notification
-    send_task_assign_notification(assignee, request.user)
+    send_task_assign_notification(task, assignee, request.user)
         
     return JsonResponse({
         "ok": True,

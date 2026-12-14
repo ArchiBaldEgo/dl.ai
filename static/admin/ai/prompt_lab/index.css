@@ -1,4 +1,4 @@
-/* Лаборатория промптов — в стиле остальных страниц /ai/admin/.
+/* Пакетный поиск ошибок — в стиле остальных страниц /ai/admin/.
    Цвета берём из переменных Django-админки (admin/css/base.css +
    dark_mode.css): страница автоматически следует светлой/тёмной теме.
    НЕ хардкодить светлые hex-цвета — в тёмной теме это даёт белые карточки. */
@@ -18,8 +18,9 @@
 
 .lab-grid { display: flex; gap: 18px; flex-wrap: wrap; }
 .lab-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; min-width: 220px; }
-.lab-field > span { font-size: 12px; color: var(--body-quiet-color); text-transform: uppercase; letter-spacing: .02em; }
-.lab-field select, .lab-field input[type="search"] { padding: 5px 7px; min-width: 220px; }
+/* Как у «Пакетного решения»: обычная подпись 13px, без uppercase. */
+.lab-field > span { font-size: 13px; color: var(--body-quiet-color); }
+.lab-field select, .lab-field input[type="search"] { padding: 6px 10px; min-width: 220px; }
 .lab-filters { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; }
 .lab-filter-check { margin-bottom: 10px; }
 
@@ -61,7 +62,14 @@
   border-radius: 4px;
   color: var(--body-fg);
 }
-.lab-message { margin: 8px 0; color: var(--error-fg); min-height: 1em; }
+/* Сообщения о ходе операции — нейтральные; красный только у ошибок,
+   которым явно назначен класс. Раньше все сообщения были красными. */
+.lab-message { margin: 8px 0; color: var(--body-quiet-color); min-height: 1em; }
+.lab-message-error { color: var(--error-fg); }
+.lab-message-success { color: var(--body-fg); }
+
+/* hidden у кнопок: .lab-btn задаёт display, который перебивает UA-стиль. */
+.lab-wrap [hidden] { display: none !important; }
 .lab-links { margin-top: 8px; }
 .lab-links a { color: var(--link-fg); }
 
@@ -78,6 +86,10 @@
 .lab-status-cancelled { background: var(--darkened-bg); color: var(--body-quiet-color); }
 .lab-exact { background: var(--message-success-bg); color: var(--body-fg); }
 .lab-partial { background: var(--message-warning-bg); color: var(--body-fg); }
+.lab-tone-good { background: var(--message-success-bg); color: var(--body-fg); }
+.lab-tone-warn { background: var(--message-warning-bg); color: var(--body-fg); }
+.lab-tone-bad { background: var(--message-error-bg); color: var(--body-fg); }
+.lab-tone-neutral { background: var(--darkened-bg); color: var(--body-quiet-color); }
 
 .lab-run-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
 .lab-run-actions { display: flex; gap: 8px; align-items: center; }
@@ -106,4 +118,243 @@
 @media (max-width: 900px) {
   .lab-case-row { grid-template-columns: 22px 1fr; }
   .lab-case-codes, .lab-case-flags { grid-column: 2; text-align: left; }
+}
+
+/* Нативные элементы: <dialog>, <progress>, drag&drop. */
+dialog.lab-detail {
+  width: min(1100px, 94vw);
+  max-height: 88vh;
+  overflow: auto;
+  margin: auto;
+  padding: 16px 20px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--body-bg);
+  color: var(--body-fg);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .35);
+}
+dialog.lab-detail::backdrop {
+  background: rgba(0, 0, 0, .5);
+}
+dialog.lab-detail[open] { display: block; }
+
+progress#labProgressBar {
+  width: min(520px, 60vw);
+  height: 12px;
+  accent-color: var(--primary);
+}
+
+.lab-dropzone {
+  border: 1px dashed var(--border-color);
+  border-radius: 8px;
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.lab-dropzone:hover,
+.lab-dropzone-active {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+.lab-dropzone em {
+  color: var(--body-quiet-color);
+  font-size: 13px;
+  font-style: normal;
+}
+.lab-dropzone input[type="file"] { max-width: 100%; }
+
+/* Нативный фокус и уважение к reduced-motion. */
+.lab-wrap button:focus-visible,
+.lab-wrap a:focus-visible,
+.lab-wrap select:focus-visible,
+.lab-wrap input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lab-progress-fill,
+  .lab-dropzone { transition: none; }
+  .arm-spinner { animation: none; }
+}
+
+/* === Понятный пошаговый интерфейс ===================================== */
+.lab-form { margin: 0; }
+.lab-step { padding: 20px 22px; }
+.lab-step-head { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 16px; }
+.lab-step-head h2 { margin: 0 0 2px; font-size: 20px; }
+.lab-step-num {
+  flex: 0 0 34px; width: 34px; height: 34px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--primary); color: var(--primary-fg);
+  font-weight: 700; font-size: 16px;
+}
+.lab-visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
+.lab-source {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px; border: 0; margin: 0 0 16px; padding: 0;
+}
+.lab-source-option {
+  display: flex; align-items: flex-start; gap: 10px;
+  border: 1px solid var(--border-color); border-radius: 8px;
+  padding: 12px 14px; cursor: pointer; background: var(--body-bg);
+  transition: border-color .15s ease, background .15s ease;
+}
+.lab-source-option:hover { border-color: var(--primary); }
+.lab-source-option:has(input:checked) {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, var(--body-bg));
+}
+.lab-source-option input { margin-top: 3px; }
+.lab-source-option strong { display: block; font-size: 14px; }
+.lab-source-option small { display: block; color: var(--body-quiet-color); font-size: 12px; line-height: 1.35; }
+.lab-source-panel { margin-top: 4px; }
+.lab-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+.lab-actions-end { justify-content: flex-end; }
+.lab-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+
+.lab-field small { color: var(--body-quiet-color); font-size: 12px; line-height: 1.35; }
+.lab-field select, .lab-field input { width: 100%; box-sizing: border-box; }
+.lab-field-wide { min-width: min(520px, 100%); flex: 1 1 420px; }
+.lab-subhead { margin: 18px 0 8px; font-size: 16px; }
+.lab-option { margin-top: 10px; }
+
+/* Кнопки: одна система для всех действий. */
+.lab-btn {
+  appearance: none; display: inline-flex; align-items: center; justify-content: center;
+  gap: 6px; min-height: 38px; padding: 8px 16px; border-radius: 7px;
+  border: 1px solid var(--border-color); background: var(--body-bg);
+  color: var(--body-fg); font-size: 14px; line-height: 1.2; cursor: pointer;
+  text-decoration: none; white-space: nowrap; box-sizing: border-box;
+}
+.lab-btn:hover { background: var(--darkened-bg); border-color: var(--body-quiet-color); }
+.lab-btn:active { transform: translateY(1px); }
+.lab-btn-primary {
+  background: var(--primary); border-color: var(--primary);
+  color: var(--primary-fg); font-weight: 600;
+}
+.lab-btn-primary:hover { background: var(--primary); filter: brightness(1.08); border-color: var(--primary); }
+.lab-btn-danger { color: #b42318; border-color: #b42318; }
+.lab-btn-danger:hover { background: color-mix(in srgb, #b42318 12%, transparent); }
+.lab-btn-lg { min-height: 46px; padding: 11px 24px; font-size: 15px; }
+.lab-btn-sm { min-height: 30px; padding: 4px 10px; font-size: 13px; }
+.lab-btn[disabled] { opacity: .5; cursor: not-allowed; transform: none; }
+.lab-btn[disabled]:hover { background: var(--body-bg); border-color: var(--border-color); }
+
+.lab-launch {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  flex-wrap: wrap; margin: 18px 0 6px; padding: 16px 20px;
+  border: 1px solid var(--border-color); border-radius: 10px;
+  background: var(--body-bg); box-shadow: 0 4px 16px rgba(0, 0, 0, .10);
+}
+.lab-launch-info strong { display: block; font-size: 15px; }
+.lab-launch-info small { color: var(--body-quiet-color); font-size: 12px; }
+
+@media (max-width: 700px) {
+  .lab-launch { position: static; }
+  .lab-btn-lg { width: 100%; }
+}
+
+.lab-subhead-row {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin: 18px 0 8px;
+}
+.lab-subhead-row .lab-subhead { margin: 0; }
+.lab-models-scroll {
+  max-height: 300px; overflow: auto; padding: 4px;
+  border: 1px solid var(--hairline-color); border-radius: 8px;
+  background: var(--darkened-bg);
+}
+
+/* --- Дерево DL и группы кейсов --------------------------------------- */
+.lab-dl-tree {
+  margin-top: 12px;
+  max-height: 360px;
+  overflow: auto;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline-color);
+  border-radius: 8px;
+  background: var(--darkened-bg);
+}
+.lab-dl-tree:empty { display: none; }
+.lab-case-tree { margin: 0; }
+.lab-case-tree .arm-tree-task { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.lab-case-tree .arm-tree-task-name { font-size: 13px; }
+.lab-case-codes { color: var(--body-quiet-color); font-size: 12px; margin-left: auto; }
+.lab-group-count { color: var(--body-quiet-color); font-size: 12px; margin-left: auto; }
+.lab-case-flags em { color: #b54708; font-style: normal; font-size: 11px; }
+
+/* --- Блок исправления и свёрнутые детали ----------------------------- */
+.lab-repair-options {
+  margin: 16px 0;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--hairline-color);
+  border-radius: 8px;
+}
+.lab-repair-options legend { padding: 0 6px; font-weight: 600; }
+.lab-repair-options[hidden] { display: none; }
+.lab-advanced {
+  margin: 14px 0;
+  border: 1px solid var(--hairline-color);
+  border-radius: 8px;
+  padding: 10px 14px;
+  background: var(--darkened-bg);
+}
+.lab-advanced > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 15px;
+  padding: 2px 0;
+}
+.lab-advanced[open] > summary { margin-bottom: 8px; }
+
+/* --- сопоставление файлов архива задачам ------------------------------- */
+.lab-mapping {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--hairline-color);
+  border-radius: 8px;
+  background: var(--darkened-bg);
+}
+.lab-map-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(220px, 1fr);
+  gap: 10px;
+  align-items: center;
+  margin: 6px 0;
+}
+.lab-map-row select { width: 100%; }
+
+/* Строка «исходная программа проходит DL» — не ошибка модели. */
+.lab-row-invalid td { color: var(--body-quiet-color); font-style: italic; }
+
+/* Задачи без программ в базе — видимы, но не выбираются. */
+.dl-tree-task-check:disabled + .arm-tree-task-name { color: var(--body-quiet-color); }
+
+/* Компактная таблица результатов: кейс и модель широкие, «Отправлено»
+   фиксированной ширины без секунд, «Ошибки» узкие, исправления/DL широкие. */
+.lab-results-compact th:nth-child(1) { width: 28%; }
+.lab-results-compact th:nth-child(2) { width: 18%; }
+.lab-results-compact th:nth-child(3) { width: 9%; }
+.lab-results-compact th:nth-child(4) { width: 6%; text-align: center; }
+.lab-results-compact th:nth-child(5) { width: 16%; }
+.lab-results-compact th:nth-child(6) { width: 16%; }
+.lab-results-compact th:nth-child(7) { width: 7%; }
+.lab-results-compact .lab-sent { white-space: nowrap; }
+.lab-results-compact .lab-errors-count { text-align: center; white-space: nowrap; }
+.lab-results-compact .lab-detail-cell { text-align: center; white-space: nowrap; }
+
+/* Детали результата: исходник и исправление рядом, ниже ответ и запрос. */
+.lab-compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.lab-compare h4 { margin: 0 0 6px; }
+.lab-compare pre { max-height: 320px; overflow: auto; }
+@media (max-width: 800px) {
+  .lab-compare { grid-template-columns: 1fr; }
 }

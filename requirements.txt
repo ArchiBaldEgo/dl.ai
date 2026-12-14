@@ -53,3 +53,8 @@ pypdf==6.19.0
 # Scheduled events
 apscheduler==3.11.3
 tzlocal==5.4.5
+# Observability (optional at runtime): Sentry включается только при SENTRY_DSN,
+# /metrics — только при PROMETHEUS_ENABLED. py-spy используется через docker exec.
+sentry-sdk==2.19.2
+prometheus-client==0.21.1
+py-spy==0.4.0

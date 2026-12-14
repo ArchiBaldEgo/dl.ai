@@ -16,7 +16,7 @@ from ..external_auth import (
 def can_use_ai(user_info: dict | None) -> bool:
     """Разрешено ли пользователю использовать AI в текущем курсе.
 
-    Флаг ``canUseAi`` приходит из DL ``get-user-info`` (dl-rest-api.json,
+    Флаг ``canUseAi`` приходит из DL ``get-user-info`` (docs/dl-rest-api.json,
     UserInfo.canUseAi) и означает «AI в текущем курсе разрешён». Раньше
     приложение его НЕ читало — запрет DL молча игнорировался.
 
@@ -78,7 +78,7 @@ _WS_CLOSE_REASON_MAX_BYTES = 123
 def ai_restriction_details(user_info: dict | None) -> tuple[str, str]:
     """``(code, message)`` причины отказа из ``UserInfo.aiRestriction``.
 
-    dl-rest-api.json 1.4.5: DL отдаёт объект ТОЛЬКО при ``canUseAi=false`` —
+    docs/dl-rest-api.json 1.4.5: DL отдаёт объект ТОЛЬКО при ``canUseAi=false`` —
     одна основная причина (глобальный запрет, ограничение курса или
     соревнование). ``message`` — готовый текст для пользователя, ``code`` —
     машиночитаемый идентификатор (например, ``COMPETITION_AI_DISABLED``).
@@ -112,7 +112,7 @@ def format_ai_disabled_reason(user_info: dict | None) -> str:
 def ai_disabled_reason(request) -> str | None:
     """Причина, по которой AI пользователю недоступен (или ``None``).
 
-    DL отдаёт флаг ``canUseAi`` (dl-rest-api.json, UserInfo.canUseAi) — «разрешено
+    DL отдаёт флаг ``canUseAi`` (docs/dl-rest-api.json, UserInfo.canUseAi) — «разрешено
     ли использование AI в текущем курсе» — и при отказе объект
     ``aiRestriction`` с текстом и кодом причины. Раньше приложение его НЕ
     читало — запрет DL молча игнорировался; теперь текст DL выводится как есть.

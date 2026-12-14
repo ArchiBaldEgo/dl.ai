@@ -4,11 +4,13 @@
 (кода 19 в каталоге нет). Каталог не хранится в БД: миграция не нужна,
 подписи меняются вместе с кодом, а метки кейсов ссылаются на код числом.
 
-Служебный суффикс ``build_eval_suffix()`` дописывает лаборатория промптов —
+Служебный суффикс ``build_eval_suffix()`` дописывает «Пакетный поиск ошибок» —
 в production-промпт он НЕ входит: студент видит только человеческий разбор.
 """
 
 from __future__ import annotations
+
+from django.core.cache import cache
 
 # Код → короткая подпись для UI и служебной инструкции. Формулировки — по
 # ``error.txt``, сокращённые до одной строки.
@@ -36,12 +38,66 @@ ERROR_CATALOG: dict[int, str] = {
     22: "в задаче отсутствует массив",
 }
 
-# Только эти коды допустимы в метках и в строке ``КОДЫ:``. Парсер и админка
-# фильтруют по этому множеству; расширение каталога — правка таблицы выше.
+# Базовые коды (до расширений из датасетов). Для проверок «код допустим»
+# используйте valid_error_codes(): она учитывает FindErrorCode.
 VALID_ERROR_CODES: frozenset[int] = frozenset(ERROR_CATALOG)
+
+# Кэш объединённого каталога: статика + FindErrorCode. Короткий TTL, чтобы
+# worker подхватывал дополнения из web-процесса; add_error_code сбрасывает
+# ключ немедленно.
+CATALOG_CACHE_KEY = "ai:find_error_catalog:merged"
+CATALOG_CACHE_TTL = 300
 
 # Метка «ошибок нет» в служебной строке.
 NO_CODES_TOKEN = "—"
+
+
+def get_error_catalog() -> dict[int, str]:
+    """Статический каталог + дополнительные коды из БД."""
+    cached = cache.get(CATALOG_CACHE_KEY)
+    if cached is not None:
+        return cached
+    merged = dict(ERROR_CATALOG)
+    try:
+        from ..models import FindErrorCode
+
+        merged.update(
+            FindErrorCode.objects.values_list("code", "label")
+        )
+    except Exception:  # noqa: BLE001 — каталог не должен ронять страницу
+        # Например, до применения миграции или при недоступной БД.
+        pass
+    cache.set(CATALOG_CACHE_KEY, merged, CATALOG_CACHE_TTL)
+    return merged
+
+
+def valid_error_codes() -> frozenset[int]:
+    return frozenset(get_error_catalog())
+
+
+def add_error_code(code: int, label: str) -> bool:
+    """Добавить код вне статического каталога (True — создан новый).
+
+    Используется импортом ``error_N.txt``: описание берётся из файла, чтобы
+    новый номер сразу участвовал в метриках и инструкции ``КОДЫ:``.
+    """
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        return False
+    from ..models import FindErrorCode
+
+    text = (label or "").strip()[:512]
+    existing = FindErrorCode.objects.filter(code=code).first()
+    if existing is not None:
+        # Не перетираем описание, уже отредактированное в админке.
+        if text and not existing.label:
+            existing.label = text
+            existing.save(update_fields=["label", "updated_at"])
+        return False
+    FindErrorCode.objects.create(code=code, label=text)
+    cache.delete(CATALOG_CACHE_KEY)
+    return True
 
 
 def build_eval_suffix() -> str:
@@ -50,8 +106,9 @@ def build_eval_suffix() -> str:
     Добавляется ТОЛЬКО в лаборатории промптов (после production-сообщения),
     чтобы метрики считались детерминированно. В промпт студента не входит.
     """
+    catalog = get_error_catalog()
     catalog_lines = "\n".join(
-        f"{code}. {ERROR_CATALOG[code]}" for code in sorted(ERROR_CATALOG)
+        f"{code}. {catalog[code]}" for code in sorted(catalog)
     )
     return (
         "СЛУЖЕБНАЯ ИНСТРУКЦИЯ (только для автоматической проверки, "

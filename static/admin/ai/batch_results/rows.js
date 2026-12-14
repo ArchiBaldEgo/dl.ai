@@ -52,14 +52,17 @@ window.AiBatchRows = (function () {
         btn.classList.toggle('ai-log-pin-btn-active', !!data.pinned);
         btn.textContent = data.pinned ? '★' : '☆';
         btn.title = data.pinned
-          ? 'Убрать из «Закреплённых»'
-          : 'Закрепить в «Закреплённых пакетных решениях»';
-        // Страница «Закреплённые»: сняли закрепление — строка уходит со
+          ? 'Убрать из избранного'
+          : 'Добавить в избранное';
+        // Страница «Избранное»: сняли закрепление — строка уходит со
         // страницы (и её развёртка). Признак — таблица .ai-pinned-table.
         var tr = btn.closest('tr');
         if (!data.pinned && tr && tr.closest('.ai-pinned-table')) {
           var detail = tr.nextElementSibling;
-          if (detail && detail.classList.contains('ai-batch-detail')) { detail.remove(); }
+          if (detail && (detail.classList.contains('ai-batch-detail')
+                         || detail.classList.contains('ai-lab-detail'))) {
+            detail.remove();
+          }
           tr.remove();
         }
       })

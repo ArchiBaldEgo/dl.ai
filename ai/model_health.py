@@ -711,6 +711,15 @@ def _manual_refresh_worker():
 def trigger_model_health_refresh_async():
     global _manual_refresh_started
 
+    # В тестах/локальном режиме self-heal на рендере страниц выключен: иначе
+    # daemon-поток пишет AIModelHealthRun параллельно с TestCase (SQLite) и
+    # ломает сценарии guard'а (UNIQUE constraint window_date). Ручной
+    # админ-refresh идёт другим путём (run_model_health_check(force=True)).
+    if os.getenv("AI_DISABLE_HEALTH_SCHEDULER", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }:
+        return False
+
     window_date = get_health_window_date()
     with _manual_refresh_lock:
         if _manual_refresh_started or _has_recent_running_run(window_date):

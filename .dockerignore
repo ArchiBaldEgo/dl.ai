@@ -53,19 +53,25 @@ WebKimi/chrome*
 WebKimi/chromium*
 
 # Non-runtime files — not needed in the web image (collectstatic rebuilds
-# staticfiles in-container via the static_volume; doc/*.docx and *.md are not
+# staticfiles in-container via the static_volume; docs/*.docx and *.md are not
 # served; scripts/ and backups/ run on the host, not in the container).
 staticfiles/
-doc/
 docs/
 backups/
 scripts/
 test_db.sqlite3
+*.sqlite3
+logs/
 .tmp_*/
 *.md
 Dockerfile
 docker-compose.yml
 .dockerignore
 .github/
+
+# Legacy/runtime-каталоги: код пулов живёт в WebPools/, а эти каталоги
+# содержат только старые профили/кэши и не нужны в образе.
+WebDeepseek/
+bot/
 
 .claude/
