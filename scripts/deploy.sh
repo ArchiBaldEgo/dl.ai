@@ -25,6 +25,18 @@ if [ -z "${DLAI_DEPLOY_CHILD:-}" ]; then
     exec bash -c "$(cat "$0")"
 fi
 
+# systemd EnvironmentFile=/etc/environment может отдать логин прокси с сырым
+# "\" (DOMAIN\user): Docker/BuildKit парсит такой URL как хост «http» и
+# сборка падает. Приводим к URL-encoded виду (%5C), как в .env и у docker
+# daemon (docker info показывает корректный прокси).
+for _proxy_var in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy PROXY; do
+    _proxy_val="${!_proxy_var:-}"
+    if [ -n "$_proxy_val" ]; then
+        export "$_proxy_var"="${_proxy_val//\\/%5C}"
+    fi
+done
+unset _proxy_var _proxy_val
+
 PROJECT_DIR="${DLAI_PROJECT_DIR:-/home/archi/dlai}"
 HEALTH_URL="${DLAI_HEALTH_URL:-http://127.0.0.1:8000/health}"
 HEALTH_TRIES="${DLAI_HEALTH_TRIES:-60}"
