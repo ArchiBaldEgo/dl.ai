@@ -46,7 +46,7 @@ def send_update_log_email(log: UpdateLog) -> None:
   text = f"""Обновление от {display_name} ({author_email}) от {format_date(str(log.commit_date))}:
     {log.description}
   """
-  
+  #
   # В ПРОДУ ПОПРАВИТЬ
   
   send_email_message_dl(
