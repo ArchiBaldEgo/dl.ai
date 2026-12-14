@@ -43,8 +43,9 @@ def send_update_log_email(log: UpdateLog) -> None:
   
   
   title = f"На dl.ai вышло обновление"
-  text = f"""Обновление от {display_name} ({author_email}) от {format_date(str(log.commit_date))}:
+  text = f"""Обновление от {display_name} [{format_date(str(log.commit_date))}]:
     {log.description}
+  {log.details}
   """
   #
   # В ПРОДУ ПОПРАВИТЬ
