@@ -4,7 +4,7 @@
 Функции связанные с работой с email
 """
 
-from ai.models import UpdateLog
+from ai.models import UpdateLog, AuthorAlias, canonical_author_map
 from ai.email import send_email_message_dl, get_email_of_user
 import logging
 
@@ -12,7 +12,6 @@ import os
 from ai.debug import not_debug_only
 
 logger = logging.getLogger(__name__)
-
 
 def _dolinsky_email() -> str:
   """Email Долинского из справочника.
@@ -35,8 +34,16 @@ def send_update_log_email(log: UpdateLog) -> None:
   author_name = display_name_for_user(log.author)
   author_email = log.author
   
+  author_map = AuthorAlias.display_map()
+  canon = canonical_author_map()
+  display_name = author_map.get(
+                canon.get(author_name.lower(), log.author) if log.author else author_name,
+                log.author,
+            )
+  
+  
   title = f"На dl.ai вышло обновление"
-  text = f"""Обновление от {author_name} ({author_email}) от {format_date(str(log.commit_date))}:
+  text = f"""Обновление от {display_name} ({author_email}) от {format_date(str(log.commit_date))}:
     {log.description}
   """
   
