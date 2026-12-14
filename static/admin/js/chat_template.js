@@ -208,6 +208,7 @@ document.getElementById("selectLang").addEventListener("change", function() {
     updateChatCopy();
 });
 
+let popup = document.getElementById("model-select-popup");
 let availableModels = JSON.parse(document.getElementById("available-models-data").textContent);
 let filters = [];
 let modelTags = document.getElementById("model-select-popup-models").children;
@@ -239,12 +240,19 @@ document.getElementById("model-select-filter-reasoning").addEventListener("chang
     updateModelList("reasoning", event.target.checked);
 });
 
-document.getElementById("model-select-button").addEventListener("click", function() {
-    let popup = document.getElementById("model-select-popup");
-    if (popup.style.display === "flex") {
-	popup.style.display = "none";
+document.getElementById("model-select-button").addEventListener("click", function(event) {
+    event.stopPropagation();
+    if (!popup.classList.contains("active")) {
+	popup.classList.add("active");
     } else {
-	popup.style.display = "flex";
+	popup.classList.remove("active");
+    }
+});
+
+document.addEventListener("click", function(event) {
+    if (popup.classList.contains("active") && !popup.contains(event.target)) {
+	console.log(popup.classList.contains("active") && !popup.contains(event.target) && !popupBtn.contains(event.target));
+	popup.classList.remove("active");
     }
 });
 
