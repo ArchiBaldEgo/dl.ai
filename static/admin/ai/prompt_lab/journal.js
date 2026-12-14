@@ -145,7 +145,7 @@
     var mainTable = el('table', 'lab-table arm-summary-table');
     var mainHead = el('thead');
     var mainRow = el('tr');
-    ['Модель', 'Кейсов', 'Ошибок вызова', 'Не ошибочных', 'Точных ответов',
+    ['Модель', 'Кейсов (всего)', 'Ошибок вызова', 'Не ошибочных', 'Точных ответов',
      'Точность', 'Полнота', 'Прошло DL (1-я попытка)'].forEach(function (h) {
       mainRow.appendChild(el('th', null, h));
     });
