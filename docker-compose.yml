@@ -1,74 +1,62 @@
 # docker-compose.yml
+#
+# Сервисы разделены по назначению:
+#   web            — Django/Channels/Daphne (без Node и Chromium);
+#   scheduler      — APScheduler (тот же Python-слой);
+#   deepseek-pool  — Node + Chromium, :3000 (внутренняя сеть);
+#   kimi-pool      — Node + Chromium, :3001 (внутренняя сеть);
+#   db / redis / redis-channels / nginx.
+#
+# Разделение даёт изоляцию памяти: OOM/утечка Chromium не убивает Daphne,
+# а web-образ не тащит Node/Chromium-зависимости.
 
 name: "dlai${PROJ_PREFIX}"
+
+x-build-args: &build_args
+  # apt/pip ВСЕГДА через прокси: без него в corp-сети падает резолв.
+  HTTP_PROXY: "${HTTP_PROXY:-${RUNTIME_HTTP_PROXY:-}}"
+  HTTPS_PROXY: "${HTTPS_PROXY:-${RUNTIME_HTTPS_PROXY:-}}"
+  NO_PROXY: "${NO_PROXY:-${RUNTIME_NO_PROXY:-localhost,127.0.0.1,db,nginx,.local}}"
+  NPM_HTTP_PROXY: "${RUNTIME_HTTP_PROXY:-${HTTP_PROXY:-}}"
+  NPM_HTTPS_PROXY: "${RUNTIME_HTTPS_PROXY:-${HTTPS_PROXY:-}}"
+
+x-dns: &dns
+  - 10.1.1.3
+  - 10.1.1.13
+  - 1.1.1.1
+  - 8.8.8.8
+
 services:
-  # Основной сервис 
+  # ==================== WEB (Daphne) ====================
   web:
     container_name: "dl_ai_web${PROJ_PREFIX:-}"
-
-    
     build:
       context: .
       dockerfile: Dockerfile
-      args:
-        # apt/pip ВСЕГДА через прокси: без него в corp-сети падает резолв
-        # ('Temporary failure resolving deb.debian.org') — DNS 10.1.1.3/10.1.1.13
-        # ненадёжен, а HTTP-прокси резолвит имена сам. Fallback на RUNTIME_* —
-        # чтобы `docker compose --env-file .env build` работал без ручного export.
-        HTTP_PROXY: "${HTTP_PROXY:-${RUNTIME_HTTP_PROXY:-}}"
-        HTTPS_PROXY: "${HTTPS_PROXY:-${RUNTIME_HTTPS_PROXY:-}}"
-        NO_PROXY: "${NO_PROXY:-${RUNTIME_NO_PROXY:-localhost,127.0.0.1,db,nginx,.local}}"
-        # Puppeteer Chromium download needs the real corporate proxy.
-        NPM_HTTP_PROXY: "${RUNTIME_HTTP_PROXY:-${HTTP_PROXY:-}}"
-        NPM_HTTPS_PROXY: "${RUNTIME_HTTPS_PROXY:-${HTTPS_PROXY:-}}"
+      target: web
+      args: *build_args
     restart: unless-stopped
-    # Chrome-боты Kimi k3-эры: idle-рендерер kimi.com ~0.7-1.0ГБ, на генерации +0.4-0.6ГБ
-    # (жёсткое доказательство: 2g-LIMit ронял рендерер cgroup-OOM'ом на КАЖДОЙ отправке —
-    # «Page crashed!» в worker/logs/application.log). 3.5g хватает на одновременные
-    # генерации web Kimi + web DeepSeek; хост имеет 6.4ГБ (4.4ГБ доступно).
-    shm_size: 512m
-    mem_limit: 3.5g
-    oom_kill_disable: false
+    mem_limit: 1536m
     volumes:
       - .:/app
       - static_volume:/app/staticfiles
-      # Один общий node_modules (в корне репозитория) на оба бот-пула и на
-      # WebKimi/seed.js — раньше были два (WebDeepseek/ + WebKimi/) с
-      # идентичным набором зависимостей.
-      - WebPools_node_modules:/app/node_modules
-      # - WebPools_puppeteer_cache:/app/.puppeteer-cache
-      # Chrome для Puppeteer в ЛОКАЛЬНОЙ сборке не качается (install.js без
-      # прокси висит навсегда — см. Dockerfile), поэтому /opt/puppeteer-runtime
-      # в образе пуст и оба бот-пула падают на «Could not find Chrome». Отдаём
-      # кэш Chrome 115 хоста (~/.cache/puppeteer, путь как у npx puppeteer по
-      # умолчанию) как READ-ONLY источник: CMD локального режима копирует его
-      # в /opt/puppeteer-runtime на старте, если в образе Chrome нет. На проде
-      # каталог на хосте — пустая заглушка от compose, chrome в образе есть,
-      # копия не происходит.
-      - ${HOME:-/root}/.cache/puppeteer:/host-puppeteer-cache:ro
     ports:
       - "${AI_WEB_PORT:-8000}:8000"
     env_file:
       - .env
     environment:
-      # Берём ключ из терминала или из корневого .env.
       PANGRAM_API_KEY: "${PANGRAM_API_KEY:-}"
-    # NOTE: WebDeepseek/.env no longer exists — all bot vars (PORT, MAX_BOT_COUNT,
-    # BOT_USERNAME/BOT_PASSWORD, BOT_PROXY*, etc.) now live in the root .env.
-    # Do NOT remap PUPPETEER_PROXY_* -> BOT_PROXY* via `environment:` here.
-    # `environment:` overrides `env_file:`, so an explicit mapping with an empty
-    # fallback ("${PUPPETEER_PROXY_SERVER:-}") wipes BOT_PROXY* from .env,
-    # leaving the browser with NO proxy -> login can't reach chat.deepseek.com
-    # -> 401 not_autorized. WebPools/worker/bot.js resolveProxy() already
-    # falls back to PUPPETEER_PROXY_* when BOT_PROXY is empty, so both naming
-    # schemes work without any mapping here.
-    # Пулы без сидирования (Kimi требует ручного seed-логина) держат контейнер
-    # вечно unhealthy, поэтому проверка пулов гейтится: явный
-    # AI_POOL_HEALTHCHECK_DISABLED=1 ИЛИ локальный режим по единому правилу
-    # «нет прокси в окружении → локально» (ai/env_mode.py) — тогда проверяется
-    # только Daphne. С прокси (prod) и без флага — прежняя проверка байт-в-байт.
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      CHANNELS_REDIS_URL: "${CHANNELS_REDIS_URL:-redis://redis-channels:6379/0}"
+      # Пулы теперь отдельные контейнеры: имена сервисов вместо localhost.
+      BOT_POOL_URL: "http://deepseek-pool:3000"
+      KIMI_POOL_URL: "http://kimi-pool:3001"
+      # Долгие прогоны уходят в отдельные worker-контейнеры.
+      AI_PROMPT_LAB_WORKER: "1"
+      AI_ARM_WORKER: "1"
+      AI_CHECK_AI_WORKER: "1"
     healthcheck:
-      test: ["CMD-SHELL", "if [ \"$$AI_POOL_HEALTHCHECK_DISABLED\" = \"1\" ] || { [ -z \"$$HTTP_PROXY\" ] && [ -z \"$$HTTPS_PROXY\" ]; }; then curl -fsS http://localhost:8000/health >/dev/null; else curl -fsS http://localhost:8000/health >/dev/null && python3 -c \"import urllib.request,json,sys; d=json.load(urllib.request.urlopen('http://localhost:3000/health', timeout=5)); k=json.load(urllib.request.urlopen('http://localhost:3001/health', timeout=5)); sys.exit(0 if d.get('ok') and d.get('ready_count',0) > 0 and k.get('ok') else 1)\"; fi"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health >/dev/null"]
       interval: 30s
       timeout: 10s
       retries: 10
@@ -76,53 +64,195 @@ services:
     depends_on:
       - db
       - redis
-    # DNS для контейнера: daemon.json уже задаёт 10.1.1.3/10.1.1.13, но корп-DNS
-    # периодически не отвечает — fallback на публичные, чтобы smtp.gmail.com /
-    # dl.gsu.by резолвились даже при сбое корп-резолвера.
-    dns:
-      - 10.1.1.3
-      - 10.1.1.13
-      - 1.1.1.1
-      - 8.8.8.8
+      - redis-channels
+    dns: *dns
     networks:
       - shared-network
 
-  # Планировщик под самим основным сервисом
+  # ==================== SCHEDULER ====================
   scheduler:
+    container_name: "dl_ai_web_scheduler${PROJ_PREFIX:-}"
     build:
       context: .
       dockerfile: Dockerfile
-      args:
-        # Те же build-args, что у web: без них apt-base в scheduler-стадии не соберётся.
-        HTTP_PROXY: "${HTTP_PROXY:-${RUNTIME_HTTP_PROXY:-}}"
-        HTTPS_PROXY: "${HTTPS_PROXY:-${RUNTIME_HTTPS_PROXY:-}}"
-        NO_PROXY: "${NO_PROXY:-${RUNTIME_NO_PROXY:-localhost,127.0.0.1,db,nginx,.local}}"
-        NPM_HTTP_PROXY: "${RUNTIME_HTTP_PROXY:-${HTTP_PROXY:-}}"
-        NPM_HTTPS_PROXY: "${RUNTIME_HTTPS_PROXY:-${HTTPS_PROXY:-}}"
-    container_name: "dl_ai_web_scheduler${PROJ_PREFIX:-}"
+      target: scheduler
+      args: *build_args
     command: python manage.py scheduler
-    # Код монтируется с хоста, как у web: без этого scheduler крутит код
-    # ИЗ ОБРАЗА, правки в репозитории до него не доходят, а после prune
-    # старого образа контейнер нечем пересоздать. Раньше секции не было.
+    restart: unless-stopped
+    mem_limit: 512m
     volumes:
       - .:/app
     env_file: [.env]
-    depends_on: [db, redis]
-    restart: unless-stopped
-    # Тот же DNS-набор, что у web (scheduler импортирует ai.email).
-    dns:
-      - 10.1.1.3
-      - 10.1.1.13
-      - 1.1.1.1
-      - 8.8.8.8
+    environment:
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      CHANNELS_REDIS_URL: "${CHANNELS_REDIS_URL:-redis://redis-channels:6379/0}"
+      BOT_POOL_URL: "http://deepseek-pool:3000"
+      KIMI_POOL_URL: "http://kimi-pool:3001"
+    depends_on:
+      - db
+      - redis
+      - redis-channels
+    dns: *dns
     networks: [shared-network]
 
+  # ==================== PROMPT LAB WORKER ====================
+  prompt-lab-worker:
+    container_name: "dl_ai_prompt_lab_worker${PROJ_PREFIX:-}"
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: web
+      args: *build_args
+    command: python manage.py run_prompt_lab_worker
+    restart: unless-stopped
+    mem_limit: 1024m
+    # Даём текущей ячейке завершиться; незавершённое задание вернётся из
+    # processing в очередь при следующем старте.
+    stop_grace_period: 60s
+    volumes:
+      - .:/app
+    env_file: [.env]
+    environment:
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      # Очередь заданий живёт в Redis Channels (без LRU-вытеснения).
+      CHANNELS_REDIS_URL: "${CHANNELS_REDIS_URL:-redis://redis-channels:6379/0}"
+      BOT_POOL_URL: "http://deepseek-pool:3000"
+      KIMI_POOL_URL: "http://kimi-pool:3001"
+      AI_PROMPT_LAB_WORKER: "1"
+    depends_on:
+      db:
+        condition: service_started
+      redis:
+        condition: service_started
+      web:
+        condition: service_healthy
+    dns: *dns
+    networks: [shared-network]
+
+  # ==================== ARM WORKER ====================
+  arm-worker:
+    container_name: "dl_ai_arm_worker${PROJ_PREFIX:-}"
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: web
+      args: *build_args
+    command: python manage.py run_arm_worker
+    restart: unless-stopped
+    mem_limit: 1024m
+    stop_grace_period: 60s
+    volumes:
+      - .:/app
+    env_file: [.env]
+    environment:
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      CHANNELS_REDIS_URL: "${CHANNELS_REDIS_URL:-redis://redis-channels:6379/0}"
+      BOT_POOL_URL: "http://deepseek-pool:3000"
+      KIMI_POOL_URL: "http://kimi-pool:3001"
+      AI_ARM_WORKER: "1"
+    depends_on:
+      db:
+        condition: service_started
+      redis:
+        condition: service_started
+      web:
+        condition: service_healthy
+    dns: *dns
+    networks: [shared-network]
+
+  # ==================== CHECK-AI WORKER ====================
+  check-ai-worker:
+    container_name: "dl_ai_check_ai_worker${PROJ_PREFIX:-}"
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: web
+      args: *build_args
+    command: python manage.py run_check_ai_worker
+    restart: unless-stopped
+    mem_limit: 768m
+    stop_grace_period: 60s
+    volumes:
+      - .:/app
+    env_file: [.env]
+    environment:
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      BOT_POOL_URL: "http://deepseek-pool:3000"
+      KIMI_POOL_URL: "http://kimi-pool:3001"
+      AI_CHECK_AI_WORKER: "1"
+    depends_on:
+      db:
+        condition: service_started
+      web:
+        condition: service_healthy
+    dns: *dns
+    networks: [shared-network]
+
+  # ==================== BOT POOLS ====================
+  deepseek-pool:
+    container_name: "dl_ai_deepseek_pool${PROJ_PREFIX:-}"
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: pools
+      args: *build_args
+    command: ["node", "/app/WebPools/api/index.js", "--site=deepseek"]
+    restart: unless-stopped
+    # Kimi/DeepSeek idle-рендерер ~0.7–1.0 ГБ, на генерации +0.4–0.6 ГБ.
+    # Отдельный cgroup: OOM пула не должен убивать Daphne или второй пул.
+    mem_limit: 1536m
+    shm_size: 512m
+    oom_kill_disable: false
+    volumes:
+      - .:/app
+      - WebPools_node_modules:/app/node_modules
+      - ${HOME:-/root}/.cache/puppeteer:/host-puppeteer-cache:ro
+    env_file: [.env]
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=384"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+    dns: *dns
+    networks: [shared-network]
+
+  kimi-pool:
+    container_name: "dl_ai_kimi_pool${PROJ_PREFIX:-}"
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: pools
+      args: *build_args
+    command: ["node", "/app/WebPools/api/index.js", "--site=kimi"]
+    restart: unless-stopped
+    mem_limit: 2560m
+    shm_size: 512m
+    oom_kill_disable: false
+    volumes:
+      - .:/app
+      - WebPools_node_modules:/app/node_modules
+      - ${HOME:-/root}/.cache/puppeteer:/host-puppeteer-cache:ro
+    env_file: [.env]
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=384"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+    dns: *dns
+    networks: [shared-network]
+
+  # ==================== POSTGRES ====================
   db:
     image: postgres:14
     container_name: "dl_ai_db${PROJ_PREFIX:-}"
-    # Без restart-политики db не поднимался следом за остальными после
-    # перезагрузки WSL/хоста — web из-за этого циклился на migrate-retry.
     restart: unless-stopped
+    mem_limit: 1024m
     volumes:
       - postgres_data:/var/lib/postgresql/data
     environment:
@@ -132,12 +262,41 @@ services:
     networks:
       - shared-network
 
+  # ==================== PGBOUNCER (opt-in) ====================
+  # По умолчанию не стартует: включить `docker compose --profile pgbouncer up -d`
+  # и выставить DB_HOST=pgbouncer, DB_PORT=5432. Session pooling — безопасный
+  # режим для Django (transaction pooling может ломать server-side state).
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    container_name: "dl_ai_pgbouncer${PROJ_PREFIX:-}"
+    profiles: ["pgbouncer"]
+    restart: unless-stopped
+    mem_limit: 128m
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: "${DB_USER:-dlaibd}"
+      DB_PASSWORD: "${DB_PASSWORD:-dlaibd}"
+      DB_NAME: "${DB_NAME:-dl_ai}"
+      POOL_MODE: session
+      MAX_CLIENT_CONN: "200"
+      DEFAULT_POOL_SIZE: "20"
+      AUTH_TYPE: scram-sha-256
+      IGNORE_STARTUP_PARAMETERS: extra_float_digits,options
+    depends_on:
+      - db
+    networks:
+      - shared-network
+
+  # ==================== REDIS: CACHE ====================
   redis:
     image: redis:7-alpine
     container_name: "dl_ai_redis${PROJ_PREFIX:-}"
     restart: unless-stopped
-    volumes:
-      - redis_data:/data
+    mem_limit: 256m
+    # Кэш можно терять: без persistence, с вытеснением по LRU.
+    command: ["redis-server", "--save", "", "--appendonly", "no",
+              "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
     networks:
       - shared-network
     healthcheck:
@@ -147,10 +306,29 @@ services:
       retries: 5
       start_period: 5s
 
+  # ==================== REDIS: CHANNELS ====================
+  redis-channels:
+    image: redis:7-alpine
+    container_name: "dl_ai_redis_channels${PROJ_PREFIX:-}"
+    restart: unless-stopped
+    mem_limit: 128m
+    # Сообщения Channels нельзя вытеснять LRU: отдельный инстанс без maxmemory.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - shared-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  # ==================== NGINX ====================
   nginx:
     image: nginx:latest
     container_name: "dl_ai_nginx${PROJ_PREFIX:-}"
     restart: unless-stopped
+    mem_limit: 128m
     ports:
       - "${AI_NGINX_BIND:-0.0.0.0}:${AI_NGINX_PORT:-8080}:80"
     volumes:
@@ -161,15 +339,11 @@ services:
     networks:
       - shared-network
 
-
 volumes:
   postgres_data:
     name: "${POSTGRES_VOLUME_NAME:-dlai_postgres_data}${PROJ_PREFIX:-}"
-  redis_data:
-    name: "${REDIS_VOLUME_NAME:-dlai_redis_data}${PROJ_PREFIX:-}"
   static_volume:
   WebPools_node_modules:
-  WebPools_puppeteer_cache:
 
 networks:
   shared-network:
