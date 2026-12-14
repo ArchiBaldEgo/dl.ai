@@ -3309,6 +3309,18 @@ class ModelHealthGuardTests(TestCase):
             mock_handlers.assert_not_called()
         self.assertFalse(result)
 
+    def test_trigger_refresh_respects_disable_env(self):
+        """AI_DISABLE_HEALTH_SCHEDULER выключает self-heal без NameError.
+
+        Regression: ``os.getenv`` в ``trigger_model_health_refresh_async``
+        вызывался без ``import os`` — кнопка «Обновить состояние моделей»
+        падала с «name 'os' is not defined».
+        """
+        from ai.model_health import trigger_model_health_refresh_async
+
+        with patch.dict(os.environ, {"AI_DISABLE_HEALTH_SCHEDULER": "1"}):
+            self.assertFalse(trigger_model_health_refresh_async())
+
     def test_cold_start_creates_run_and_completes_without_real_api(self):
         from ai.model_health import get_health_window_date, run_model_health_check
         from ai.models import AIModelHealthRun
