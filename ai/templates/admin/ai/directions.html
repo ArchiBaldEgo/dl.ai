@@ -1,0 +1,41 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+{% if messages %}
+  {% for m in messages %}<p>{{ m }}</p>{% endfor %}
+{% endif %}
+<h1>Направления работы</h1>
+
+<form method="post" action="{% url 'admin_direction_save' %}">
+  {% csrf_token %}
+  <input type="text" name="label" placeholder="Новое направление" required>
+  <input type="text" name="code" placeholder="Код (латиница, необязательно)">
+  <button type="submit" class="button default">Добавить</button>
+</form>
+
+<table>
+  <thead><tr><th>Код</th><th>Название</th><th>Активно</th><th></th></tr></thead>
+  <tbody>
+  {% for d in directions %}
+    <tr>
+      <td>{{ d.code }}</td>
+      <td>
+        <form method="post" action="{% url 'admin_direction_save' %}" style="display:inline">
+          {% csrf_token %}
+          <input type="hidden" name="id" value="{{ d.id }}">
+          <input type="text" name="label" value="{{ d.label }}">
+          <button type="submit" class="button">Сохранить</button>
+        </form>
+      </td>
+      <td>{% if d.is_active %}да{% else %}нет{% endif %}</td>
+      <td>
+        <form method="post" action="{% url 'admin_direction_toggle' %}" style="display:inline">
+          {% csrf_token %}
+          <input type="hidden" name="id" value="{{ d.id }}">
+          <button type="submit" class="button">{% if d.is_active %}Скрыть{% else %}Показать{% endif %}</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
