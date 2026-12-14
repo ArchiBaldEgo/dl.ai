@@ -42,6 +42,21 @@ log() {
     printf '[%s] %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$*" >> "$LOG_FILE"
 }
 
+# Коды выхода deploy.sh — см. заголовок scripts/deploy.sh.
+describe_status() {
+    case "$1" in
+        2)  echo "preflight: текущая версия не проходит health, деплой не начинался" ;;
+        10) echo "ошибка сборки/запуска контейнеров" ;;
+        11) echo "ошибка migrate" ;;
+        12) echo "ошибка collectstatic" ;;
+        20) echo "контейнер web не стал healthy" ;;
+        21) echo "контейнер healthy, но хостовый health-чекер сломан — отката не было" ;;
+        30) echo "откат выполнен, health OK; новый релиз не применён" ;;
+        31) echo "откат не поднял сервис — нужен ручной разбор" ;;
+        *)  echo "неизвестный код" ;;
+    esac
+}
+
 cd "$PROJECT_DIR" || {
     log "авто-деплой: нет каталога $PROJECT_DIR"
     exit 1
@@ -99,5 +114,5 @@ if [ "$status" -eq 0 ]; then
 fi
 
 date +%s > "$FAIL_MARKER"
-log "авто-деплой: deploy.sh завершился с кодом $status; повтор для $remote_rev не раньше чем через $((FAIL_BACKOFF_SECONDS / 60)) мин"
+log "авто-деплой: deploy.sh завершился с кодом $status ($(describe_status "$status")); повтор для $remote_rev не раньше чем через $((FAIL_BACKOFF_SECONDS / 60)) мин"
 exit "$status"

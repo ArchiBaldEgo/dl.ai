@@ -255,6 +255,57 @@ docker compose --env-file .env exec -T web python manage.py collectstatic --noin
 docker compose --env-file .env exec -T web python manage.py sync_update_log
 ```
 
+### Авто-деплой: health-проверки и откат
+
+Авто-деплой (`scripts/deploy_if_changed.sh` по systemd-таймеру раз в минуту,
+либо `scripts/deploy.sh` вручную/по SSH) проверяет здоровье сервиса в два шага:
+
+1. **Preflight** — до `git merge` проверяется, что *текущая* рабочая версия
+   проходит health. Если baseline нездоров (или сломан сам чекер), деплой не
+   начинается: сломанная проверка иначе устроит шторм откатов и пересоздания
+   контейнеров. Аварийный деплой при нездоровом baseline:
+   `DLAI_DEPLOY_SKIP_PRECHECK=1 /bin/bash scripts/deploy.sh`.
+2. **После сборки** — основной критерий «контейнер `web` healthy» (по
+   `docker inspect`, т.е. healthcheck внутри контейнера), дополнительный —
+   хостовый `curl --noproxy '*' http://127.0.0.1:8000/health`. Если контейнер
+   healthy, а хостовый curl нет, это считается проблемой чекера/прокси, а НЕ
+   деплоя: откат не выполняется, отправляется алерт.
+
+Прокси важен: `/etc/environment` задаёт `HTTP_PROXY` без `no_proxy`, поэтому
+любой `curl` к localhost без `--noproxy` уходит в корпоративный прокси и
+получает `400`. Health-запросы вынесены в `scripts/lib/health.sh` (там
+`--noproxy '*'`); для systemd-юнитов `no_proxy`/`NO_PROXY` продублированы в
+`scripts/systemd/*.service`. Дополнительно (defense in depth) можно прописать
+в `/etc/environment` (нужен root):
+
+```bash
+sudo sh -c 'printf "%s\n" \
+  "no_proxy=\"localhost,127.0.0.1,db,nginx,.local\"" \
+  "NO_PROXY=\"localhost,127.0.0.1,db,nginx,.local\"" >> /etc/environment'
+```
+
+Коды выхода `deploy.sh` (см. заголовок скрипта): `0` успех, `2` preflight,
+`10/11/12` build/migrate/collectstatic, `20` контейнер unhealthy (откат),
+`21` контейнер healthy, но хостовый чекер сломан (без отката), `30` откат
+выполнен, `31` откат не поднял сервис. После неудачного деплоя того же
+remote-коммита `deploy_if_changed.sh` не повторяет попытки 30 минут
+(circuit breaker, `/tmp/dlai-deploy-failed-<rev>`).
+
+**Откат возвращает код, но не миграции БД.** После отката `deploy.sh`
+сверяет `django_migrations` с графом старого кода и пишет в лог/Telegram
+список миграций, которых в нём нет. Новые миграции стоит делать
+совместимыми с предыдущим релизом (expand/contract); в CI это страхует
+`makemigrations --check`. Если откат БД всё же нужен, делайте это вручную
+и только после бэкапа (`scripts/backup_runner.sh --now`), например
+`docker compose exec -T web python manage.py migrate ai <target>`; обратные
+миграции могут удалять данные.
+
+Регрессионный тест health-чекера:
+
+```bash
+bash scripts/tests/test_deploy_scripts.sh
+```
+
 ---
 
 ## 7. Прокси на стороне `dl.gsu.by` (важно для логина)

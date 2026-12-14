@@ -51,6 +51,13 @@ DLSID cookie authentication is delegated to dl.gsu.by via `EXTERNAL_AUTH_API_URL
   не раскрываются.
 - Тесты на RequestFactory: не ставить `CSRF_COOKIE` вручную (маскировка — строгий алфавит,
   «test-token» падает `ValueError`); admin-view POST JSON — `content_type="application/json"`.
+- Деплой/health: локальные проверки — только `scripts/lib/health.sh`
+  (`curl --noproxy '*'`) или health контейнера (`container_health`); systemd
+  берёт `/etc/environment` с `HTTP_PROXY` без `no_proxy` → голый curl к
+  127.0.0.1 получает 400 от прокси (инцидент 2026-12-14, 6-часовой шторм
+  откатов; регрессия ловится `scripts/tests/test_deploy_scripts.sh` в CI).
+  Preflight не даёт деплою стартовать при нездоровом baseline; откат кода
+  не откатывает миграции (`warn_migrations_ahead` в `scripts/deploy.sh`).
 - Скорость changelist'ов: `show_facets = admin.ShowFacets.NEVER` во всех ModelAdmin
   с `list_filter`. Не возвращать.
 - Старт процесса → `document.dispatchEvent(new Event('ai-processes:refresh'))`
