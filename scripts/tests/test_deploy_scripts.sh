@@ -56,6 +56,15 @@ else
     bad "wait_health не проверяет health контейнера"
 fi
 
+# nginx кэширует IP web на старте; после пересоздания web нужен resolver,
+# иначе внешний /ai/ отдаёт 502 (PR-gate «Приложение dl.ai не ответило»).
+if grep -q 'resolver 127\.0\.0\.11' "$ROOT/nginx/default.conf" && \
+   grep -q 'server web:8000 resolve' "$ROOT/nginx/default.conf"; then
+    ok "nginx переразрешает web через Docker DNS (нет 502 после деплоя)"
+else
+    bad "nginx/default.conf: нет resolver/upstream resolve — после пересоздания web будет 502"
+fi
+
 # --- 2. Функциональная проверка против фейкового прокси ---------------------
 python3 "$ROOT/scripts/tests/_http_fixture.py" target >"$TMP/target.port" 2>"$TMP/target.err" &
 PIDS+=($!)

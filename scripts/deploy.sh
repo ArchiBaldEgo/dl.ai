@@ -146,6 +146,13 @@ build_and_start() {
     log "docker compose up -d --build"
     "${COMPOSE[@]}" up -d --build >>"$LOG_FILE" 2>&1 || return 10
 
+    # nginx резолвит web через Docker DNS (resolver в nginx/default.conf), но
+    # после пересоздания web полезно сразу перечитать конфиг/кэш имён, иначе
+    # внешний /ai/ может отдавать 502 до истечения valid=10s (PR-gate).
+    log "nginx -s reload"
+    "${COMPOSE[@]}" exec -T nginx nginx -s reload >>"$LOG_FILE" 2>&1 \
+        || "${COMPOSE[@]}" restart nginx >>"$LOG_FILE" 2>&1 || true
+
     log "python manage.py migrate"
     "${COMPOSE[@]}" exec -T web python manage.py migrate --noinput \
         >>"$LOG_FILE" 2>&1 || return 11
