@@ -1756,7 +1756,7 @@ class DevTaskDirection(models.Model):
     sort_order = models.PositiveIntegerField(default=0)
 
     class Meta:
-        ordering = ["sort_order", "label"]
+        ordering = ["label"]
 
     def __str__(self):
         return self.label
