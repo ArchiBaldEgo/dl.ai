@@ -352,13 +352,15 @@ def admin_tasks_view(request):
         direction = ""
     if direction:
         if hasattr(rows, "filter"):
-            rows = rows.filter(direction=direction)
+            rows = rows.filter(direction=direction).order_by(
+                "kind", F("priority_no").asc(nulls_last=True), "-created_at", "-id"
+        )
         else:
             rows = [r for r in rows if r.get("direction") == direction]
     context = {
         **ai_admin_site.each_context(request),
         "title": "Таски",
-        "directions": [(d.code, d.label) for d in DevTaskDirection.objects.filter(is_active=True)],
+        "directions": [(d.code, d.label) for d in DevTaskDirection.objects.filter(is_active=True).order_by("label")],
         "current_direction": direction,
         "rows": rows,
         "active_kind": kind,
@@ -576,27 +578,27 @@ def admin_task_reorder_view(request):
     if kind not in dict(AIDevTask.Kind.choices):
         return JsonResponse({"ok": False, "message": "Неизвестный тип таска"}, status=400)
 
-    expected_ids = list(
+    current_order = list(
         AIDevTask.objects.filter(kind=kind, closed_at__isnull=True)
+        .order_by("priority_no", "pk")
         .values_list("pk", flat=True)
     )
-    if set(ids) != set(expected_ids) or len(ids) != len(expected_ids):
+    if len(set(ids)) != len(ids) or not set(ids).issubset(current_order):
         return JsonResponse(
             {"ok": False, "message": "Доска изменилась — обновите страницу"},
             status=409,
         )
+    visible = set(ids)
+    slots = [pos for pos, task_id in enumerate(current_order) if task_id in visible]
+    new_order = list(current_order)
+    for slot, task_id in zip(slots, ids):
+        new_order[slot] = task_id
     try:
         with transaction.atomic():
-            # Двухпроходная перенумерация: частичный уникальный констрейнт
-            # (kind, priority_no) запрещает промежуточные коллизии (прямое
-            # присвоение 1..N давало IntegrityError на перестановке соседей).
-            # Сначала ВСЕ номера АКТИВНЫХ строк вида сбрасываются в NULL
-            # (NULL не сравнивается констрейнтом; закрытые уже NULL),
-            # затем присваиваются 1..N.
             AIDevTask.objects.filter(
                 kind=kind, closed_at__isnull=True
             ).update(priority_no=None)
-            for number, task_id in enumerate(ids, start=1):
+            for number, task_id in enumerate(new_order, start=1):
                 AIDevTask.objects.filter(pk=task_id, kind=kind).update(
                     priority_no=number
                 )
@@ -906,12 +908,14 @@ def admin_direction_toggle_view(request):
 
 @require_GET
 def admin_directions_view(request):
-    print("DIRECTIONS VIEW CALLED", flush=True)
     if not is_superuser_user(request.user):
         return _forbid("Управлять направлениями может только суперпользователь")
+    active_directions = DevTaskDirection.objects.filter(is_active=True).order_by("label")
+    hidden_directions = DevTaskDirection.objects.filter(is_active=False).order_by("label")
     context = {
-        **ai_admin_site.each_context(request),
-        "title": "Направления работы",
-        "directions": DevTaskDirection.objects.order_by("sort_order", "label"),
-    }
+            **ai_admin_site.each_context(request),
+            "title": "Направления работы",
+            "active_directions": active_directions,
+            "hidden_directions": hidden_directions,
+        }
     return TemplateResponse(request, "admin/ai/directions.html", context)
