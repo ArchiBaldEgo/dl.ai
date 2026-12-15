@@ -442,6 +442,78 @@ MAX_BACKUPS=99 /home/archi/dlai/scripts/backup_runner.sh --now
 
 ---
 
+## 9. Перенос БД на другой сервер (портирование)
+
+Переносим **логическим дампом** `pg_dump` → `psql`: он не зависит от устройства
+volume и переезжает между одинаковыми версиями PostgreSQL (в проекте
+`postgres:14`). Копировать каталог `postgres_data` целиком не надо — на живом
+сервере он неконсистентен, а роли и владельцы объектов всё равно другие.
+
+### 1. Снять свежий дамп на старом сервере
+
+```bash
+# тот же формат, что у еженедельного демона: backups/dl_ai_db_<UTC>.sql.gz
+MAX_BACKUPS=99 /home/archi/dlai/scripts/backup_runner.sh --now
+ls -lh /home/archi/dlai/backups/dl_ai_db_*.sql.gz | tail -1
+```
+
+Если бэкап-демон ещё не настроен, дамп снимается вручную (`DB_USER`/`DB_NAME`
+из `.env`, в примере — `vlad`/`dl_ai`):
+
+```bash
+docker exec dl_ai_db pg_dump -U vlad -d dl_ai --no-owner --no-acl \
+  | gzip > dl_ai_db_$(date -u +%Y%m%d_%H%M%S).sql.gz
+```
+
+### 2. Перенести файл и поднять проект на новом сервере
+
+Скопируйте архив на новый сервер (`scp`/`rsync`) и разверните проект по
+разделам 1–4. Перед восстановлением остановите всё, что пишет в БД, иначе в
+неё попадут новые записи:
+
+```bash
+cd /home/archi/dlai
+docker compose --env-file .env stop web scheduler arm-worker check-ai-worker prompt-lab-worker
+```
+
+### 3. Залить дамп в чистую БД
+
+Дамп не содержит `CREATE DATABASE`, поэтому базу пересоздаём и заливаем в неё.
+`WITH (FORCE)` (PostgreSQL 13+) закрывает оставшиеся соединения:
+
+```bash
+docker compose --env-file .env exec -T db \
+  psql -U vlad -d postgres -c 'DROP DATABASE IF EXISTS dl_ai WITH (FORCE);'
+docker compose --env-file .env exec -T db \
+  psql -U vlad -d postgres -c 'CREATE DATABASE dl_ai OWNER vlad;'
+
+gunzip -c dl_ai_db_YYYYMMDD_HHMMSS.sql.gz \
+  | docker compose --env-file .env exec -T db \
+      psql -U vlad -d dl_ai -v ON_ERROR_STOP=1
+```
+
+`ON_ERROR_STOP=1` обязателен: без него `psql` продолжит после первой ошибки и
+вы получите частично восстановленную базу, не заметив этого.
+
+### 4. Поднять приложение и проверить
+
+```bash
+docker compose --env-file .env up -d
+# схема должна совпасть с кодом: миграции догонят дамп, ошибок быть не должно
+docker compose --env-file .env exec -T web python manage.py migrate --noinput
+docker compose --env-file .env exec -T web python manage.py showmigrations ai | tail -5
+```
+
+Проверьте `/health` и вход в админку: таски, промпты, пользователи и
+`UpdateLog` должны быть на месте. Если код новее дампа — `migrate` догонит
+схему; если старее — обновите код до той же ревизии, что была на старом
+сервере.
+
+> Старый сервер после переноса остановите или переведите в read-only, чтобы
+> в двух базах не начали появляться разные данные.
+
+---
+
 ## Для разработчиков
 
 Полная техническая документация находится в [`docs/Документация для разработчика.md`](docs/Документация%20для%20разработчика.md). Общая инструкция для разработчиков — в [`docs/DOCX.md`](docs/DOCX.md#инструкция-для-разработчика).
