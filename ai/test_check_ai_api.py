@@ -177,6 +177,51 @@ class CheckAiApiTests(TestCase):
         self.assertIn("Совпало с ответом DL.AI", html)
 
     @patch("ai.services.check_ai_queue.check_text")
+    def test_batch_details_keep_file_identity_and_the_time_of_the_matching_answer(self, check):
+        source = "int main() { int a = 1; return a; }"
+        # This submission predates the fallback search over the last 30 days.
+        submitted_at = timezone.now() - timedelta(days=40)
+        answer_at = submitted_at - timedelta(minutes=9)
+        AIRequestLog.objects.create(
+            sent_at=answer_at, status=AIRequestLog.STATUS_SUCCESS, mode=AIRequestLog.MODE_SOLVE,
+            external_user_id="123", user_full_name="Иванов Иван", task_node_id=42,
+            response_text="\x60\x60\x60c\n" + source + "\n\x60\x60\x60",
+        )
+        matched_path = "789/solution (uid=123,qid=456).gc4"
+        other_path = "790/solution (uid=123,qid=456).gc4"
+        check.return_value = {"ai_percent": 0.0}
+        response = self.client.post(reverse("dl_check_ai_batch"), {
+            "archive": _zip([(matched_path, source.encode()), (other_path, b"int x;")]),
+            "file_context": json.dumps({path: {
+                "user_id": 123, "task_node_id": 42, "submitted_at": submitted_at.isoformat(),
+            } for path in (matched_path, other_path)}),
+        }, **self.auth)
+        self.assertEqual(response.status_code, 202, response.content)
+        results_url = response.json()["results_url"]
+        self.assertEqual(self.client.get(results_url, {"format": "details"}, **self.auth).status_code, 409)
+        self.assertTrue(process_next_file())
+        self.assertTrue(process_next_file())
+        check.assert_called_once()
+        details = self.client.get(results_url, {"format": "details"}, **self.auth).json()
+        outcomes = {item["path"]: item["result"] for item in details["files"]}
+        self.assertEqual(set(outcomes), {matched_path, other_path})
+        match = outcomes[matched_path]
+        self.assertTrue(match["similar_confirmed"])
+        self.assertEqual(match["similar_author"], "Иванов Иван")
+        self.assertEqual(match["similar_sent_at"], answer_at.isoformat())
+        self.assertEqual(match["similar_delta_seconds"], -540)
+        self.assertNotIn("ai_percent", match)
+        self.assertEqual(outcomes[other_path]["ai_percent"], 0.0)
+
+    def test_batch_rejects_context_for_the_wrong_archive_path(self):
+        response = self.client.post(reverse("dl_check_ai_batch"), {
+            "archive": _zip([("one/main.cpp", b"int main() {}")]),
+            "file_context": json.dumps({"two/main.cpp": {"user_id": 123}}),
+        }, **self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(AICheckBatch.objects.exists())
+
+    @patch("ai.services.check_ai_queue.check_text")
     def test_batch_without_uid_still_uses_pangram(self, check):
         check.return_value = {"ai_percent": 12.0, "ai_assisted_percent": 0.0, "human_percent": 88.0}
         response = self.client.post(reverse("dl_check_ai_batch"), {

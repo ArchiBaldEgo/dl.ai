@@ -6,6 +6,7 @@ from time import monotonic, sleep
 
 from django.db import close_old_connections, connection
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from ..check_ai_results import BATCH_CHECK_TIMEOUT_SECONDS
 from ..models import AICheckBatchFile
@@ -18,26 +19,33 @@ _QUEUE_LOCK_ID = 867_085_001
 _local_lock = threading.Lock()
 
 
-def _confirmed_similar(item):
-    """Готовый результат, если такой код уже есть в журнале DL.AI, иначе None.
-
-    В архиве нет времени сдачи, поэтому сверка идёт по ``uid`` из имени файла и
-    последним 30 дням журнала. Подтверждённое совпадение избавляет от Pangram.
-    """
-    user_id = batch_user_id(item.relative_path)
-    if not user_id:
-        return None
+def _similar_result(item, context):
+    """Сверяет контекст сдачи; в старых архивах доступен uid из имени файла."""
+    if context is None:
+        user_id = batch_user_id(item.relative_path)
+        if not user_id:
+            return {}
+        lookup = {"user_id": user_id}
+    else:
+        lookup = context.copy()
+        if lookup["submitted_at"] is not None:
+            lookup["submitted_at"] = parse_datetime(lookup["submitted_at"])
     try:
-        matches = find_matches(text=item.source_text, user_id=user_id)
+        matches = find_matches(text=item.source_text, **lookup)
     except Exception:
+        if context is not None:
+            raise
         logger.exception("Не удалось найти похожие ответы DL.AI для файла %s", item.pk)
-        return None
-    if not matches or matches[0].percent < SIMILAR_CONFIRM_PERCENT:
-        return None
+        return {}
+    if not matches:
+        return {}
+    confirmed = matches[0].percent >= SIMILAR_CONFIRM_PERCENT
+    if not confirmed and context is None:
+        return {}
     return {
-        "short_input": item.result.get("short_input", False),
-        "similar_confirmed": True,
-        "pangram_skipped": True,
+        "similar_confirmed": confirmed,
+        "pangram_skipped": confirmed,
+        "similar_sent_at": matches[0].sent_at.isoformat(),
         **similar_fields(matches),
     }
 
@@ -57,11 +65,10 @@ def _process_file():
     item.save(update_fields=["status"])
     started = monotonic()
     try:
-        similar = _confirmed_similar(item)
-        if similar is not None:
-            item.result = similar
-        else:
+        similar = _similar_result(item, item.result.pop("_dl_context", None))
+        if not similar.get("similar_confirmed"):
             item.result.update(check_text(item.source_text, wait_seconds=BATCH_CHECK_TIMEOUT_SECONDS))
+        item.result.update(similar)
         item.status = Status.DONE
     except PangramError as exc:
         item.status, item.error = Status.ERROR, str(exc)
