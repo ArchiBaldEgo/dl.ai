@@ -17643,11 +17643,12 @@ class AIDevTaskBoardTests(_AdminViewRequestMixin, TestCase):
         second = AIDevTask.objects.create(title="Б", kind="front", priority_no=2)
         wish = AIDevTask.objects.create(title="Х", kind="wish")
 
-        # Забыли один фронт-таск.
+        # Подмножество видимых фронт-тасков допустимо: порядок применяется,
+        # скрытые задачи остаются на своих позициях.
         resp = self.reorder_view(
             self._request(self.superuser, "post", "/x/tasks/reorder/", body=self._reorder_body([second])),
         )
-        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(resp.status_code, 200)
         first.refresh_from_db()
         second.refresh_from_db()
         self.assertEqual(first.priority_no, 1)
