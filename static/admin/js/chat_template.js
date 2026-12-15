@@ -251,7 +251,6 @@ document.getElementById("model-select-button").addEventListener("click", functio
 
 document.addEventListener("click", function(event) {
     if (popup.classList.contains("active") && !popup.contains(event.target)) {
-	console.log(popup.classList.contains("active") && !popup.contains(event.target) && !popupBtn.contains(event.target));
 	popup.classList.remove("active");
     }
 });
