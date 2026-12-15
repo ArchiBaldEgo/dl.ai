@@ -36,11 +36,7 @@ def send_email_message(auth_email: str, auth_email_password: str,
       # delete or comment when debug will be ready
       get_email_of_user("Беспалов Егор")
     ]
-<<<<<<< HEAD
-    # Uncomment for tests
-=======
     # FOR TESTS UNCOMMENT
->>>>>>> 35a9aa8 (Отладка email)
     TESTMSG = f"""\n# <--- EMAIL --->
     ({auth_email}->{", ".join(to_emails)})
     \t{msg_subject}
@@ -51,10 +47,6 @@ def send_email_message(auth_email: str, auth_email_password: str,
     logger.info(TESTMSG)
     logger.info("[email]  ---> Email send")
     logger.info(f"\t recipients=\"{", ".join(recipients)}\"")
-<<<<<<< HEAD
-    # end of test block
-=======
->>>>>>> 35a9aa8 (Отладка email)
     
     for addr in to_emails:
         if isinstance(addr, (list, tuple)):
