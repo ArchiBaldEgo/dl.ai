@@ -65,6 +65,11 @@
         {% endfor %}
       </select>
       <input type="text" name="estimate" maxlength="100" placeholder="Срок (до 2 недель, до 4 дней…)">
+      <select name="direction">
+        {% for value, label in directions %}
+          <option value="{{ value }}">{{ label }}</option>
+        {% endfor %}
+      </select>
     </div>
     <textarea name="description" rows="3" placeholder="Описание"></textarea>
     <span class="ai-tasks-hint">Номер приоритета присвоится автоматически: новый таск встанет первым (№1), остальные сдвинутся вниз.</span>

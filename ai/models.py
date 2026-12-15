@@ -1748,20 +1748,19 @@ class AIPinnedBatchRun(models.Model):
     def __str__(self):
         return f"{self.user_id} → log {self.log_id}"
 
-class Direction(models.TextChoices):
-    AI_CHECK = "ai_check", "Проверка на ИИ"
-    FRONT_DESIGN = "front_design", "Фронт: дизайн"
-    FRONT_LOGIC = "front_logic", "Фронт: логика"
-    BACKEND = "backend", "Бэкенд"
-    DATA = "data", "Данные и аналитика"
-    DOCS = "docs", "Документация"
-    TESTING = "testing", "Тестирование"
-    INFRA = "infra", "Инфраструктура и деплой"
-    SECURITY = "security", "Безопасность"
-    CONTENT = "content", "Контент и тексты"
-    LEARNING = "learning", "Обучение и методика"
-    SUPPORT = "support", "Поддержка пользователей"
-    OTHER = "other", "Прочее"
+
+class DevTaskDirection(models.Model):
+    code = models.SlugField(max_length=50, unique=True, verbose_name="Код")
+    label = models.CharField(max_length=100, verbose_name="Название")
+    is_active = models.BooleanField(default=True, verbose_name="Активно")
+    sort_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "label"]
+
+    def __str__(self):
+        return self.label
+
 class AIDevTask(models.Model):
     """Таск на доске задач для разработчиков (страница /ai/admin/tasks/).
 
@@ -1797,7 +1796,6 @@ class AIDevTask(models.Model):
     direction = models.CharField(
         "Направление работы",
         max_length=50,
-        choices=Direction.choices,
         blank=True,
         default="",
         db_index=True,

@@ -124,6 +124,13 @@ class Command(BaseCommand):
         requeued = requeue_processing(QUEUE)
         if requeued:
             logger.warning("ARM worker: восстановлено заданий: %s", requeued)
+        # Прогоны, потерянные при прошлом рестарте (нет ни в Redis, ни heartbeat),
+        # помечаем failed сразу, не дожидаясь, пока пользователь откроет страницу.
+        from ai.arm_runner import reap_lost_worker_runs
+
+        reaped = reap_lost_worker_runs(QUEUE)
+        if reaped:
+            logger.warning("ARM worker: помечено потерянных прогонов: %s", reaped)
         self.stdout.write(self.style.SUCCESS("ARM worker запущен."))
 
         while not stop["flag"]:

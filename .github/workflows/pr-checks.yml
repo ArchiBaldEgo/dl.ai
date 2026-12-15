@@ -55,11 +55,17 @@ jobs:
             | tee "$GITHUB_WORKSPACE/check.log"
 
       - name: Migrations check
+        # Гард для отката: откат кода не откатывает БД, поэтому схема должна
+        # всегда совпадать с моделями (нет забытых makemigrations).
         run: |
           set -o pipefail
           python manage.py makemigrations --check --dry-run \
             --settings=DjangoTest.test_settings 2>&1 \
             | tee -a "$GITHUB_WORKSPACE/check.log"
+
+      - name: Deploy scripts check
+        # Защита health-чекера от HTTP_PROXY на localhost (инцидент 2026-12-14).
+        run: bash scripts/tests/test_deploy_scripts.sh
 
       - name: Run test suite
         run: |

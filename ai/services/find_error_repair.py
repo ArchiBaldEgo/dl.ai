@@ -22,16 +22,38 @@ DEFAULT_REPAIR_PROMPT_FILE = "docs/prompts/find_error_repair_cmpa.ru.txt"
 _CODES_LINE_RE = re.compile(r"^\s*коды\s*:.*$", re.IGNORECASE | re.MULTILINE)
 
 
-@lru_cache(maxsize=1)
-def load_repair_prompt() -> str:
-    """Текст инструкции фиксера из docs (fallback — короткая встроенная)."""
-    path = Path(settings.BASE_DIR) / DEFAULT_REPAIR_PROMPT_FILE
-    try:
-        text = path.read_text(encoding="utf-8").strip()
-    except OSError:
-        text = ""
-    return text or (
-        "Исправь только перечисленные ошибки в программе на C-MPA. "
+def _code_fence(file_extension: str) -> str:
+    """Язык ```-фенса для кода кейса."""
+    ext = (file_extension or "").strip().lower()
+    if ext == ".mpc":
+        return "cmpa"
+    if ext in (".i86", ".asm"):
+        return "asm"
+    return ext.lstrip(".") or ""
+
+
+@lru_cache(maxsize=8)
+def load_repair_prompt(file_extension: str = ".mpc") -> str:
+    """Текст инструкции фиксера для языка кейса.
+
+    Для C-MPA — канонический ``docs/prompts/find_error_repair_cmpa.ru.txt``.
+    Для остальных языков (ассемблер и т. п.) — общий фолбэк без упоминания
+    C-MPA; правила конкретного языка добавляет ``build_repair_message``.
+    """
+    ext = (file_extension or "").strip().lower()
+    if ext == ".mpc":
+        path = Path(settings.BASE_DIR) / DEFAULT_REPAIR_PROMPT_FILE
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            text = ""
+        return text or (
+            "Исправь только перечисленные ошибки в программе на C-MPA. "
+            "Не переписывай программу и не добавляй новых правок. "
+            "Верни только код в блоке CODE."
+        )
+    return (
+        "Исправь только перечисленные ошибки в программе. "
         "Не переписывай программу и не добавляй новых правок. "
         "Верни только код в блоке CODE."
     )
@@ -87,11 +109,34 @@ def build_repair_message(
     code: str,
     errors_text: str,
     dl_feedback: str = "",
+    file_extension: str = ".mpc",
+    language_name: str = "",
 ) -> str:
-    """Сообщение фиксеру: условие + код + список ошибок (+ обратная связь DL)."""
-    parts = [load_repair_prompt()]
+    """Сообщение фиксеру: условие + код + список ошибок (+ обратная связь DL).
+
+    ``file_extension``/``language_name`` — язык кейса. Для не-C-MPA (например,
+    ассемблера) вместо C-MPA-промпта подставляется общий фолбэк и требования
+    курса из ``language_requirements`` (только инструкции 8086, массивы на 100).
+    """
+    ext = (file_extension or "").strip().lower()
+    fence = _code_fence(ext)
+    prompt = load_repair_prompt(ext or ".mpc")
+    if language_name and ext not in ("", ".mpc"):
+        prompt = f"{prompt}\n\nЯзык программы: {language_name}."
+    parts = [prompt]
+    if ext not in ("", ".mpc"):
+        from .language_requirements import language_requirements
+
+        requirements = language_requirements(
+            file_extension=ext, ui_suffix="ru",
+        )
+        if requirements:
+            parts.append(requirements)
     parts.append("Условие задачи:\n" + (statement or "(условие не передано)"))
-    parts.append("Ошибочная программа:\n```cmpa\n" + (code or "").rstrip() + "\n```")
+    parts.append(
+        "Ошибочная программа:\n"
+        f"```{fence}\n" + (code or "").rstrip() + "\n```"
+    )
     parts.append("Ошибки, которые нужно исправить:\n" + (errors_text or "—"))
     if dl_feedback:
         parts.append(

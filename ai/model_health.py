@@ -10,6 +10,7 @@
 Планировщик работает в daemon-потоке, запускается из apps.py.
 """
 
+import os
 import re
 import threading
 import time

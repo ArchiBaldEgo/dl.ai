@@ -12,6 +12,17 @@ class ModeMessageBuilder:
     async def build(self, data: dict, resolver: PromptResolver) -> str:
         raise NotImplementedError
 
+    @staticmethod
+    def _language_requirements(ui_language: str, prog_lng_name: str) -> str:
+        """Требования курса к коду (массивы 100, для i8086 — только 8086)."""
+        from ..i18n import get_ui_language_suffix
+        from .language_requirements import language_requirements
+
+        text = language_requirements(
+            prog_lng_name, ui_suffix=get_ui_language_suffix(ui_language),
+        )
+        return ("\n" + text) if text else ""
+
 
 class ChatModeBuilder(ModeMessageBuilder):
     async def build(self, data: dict, resolver: PromptResolver) -> str:
@@ -76,16 +87,6 @@ class SolveModeBuilder(ModeMessageBuilder):
         # (services/language_requirements.py, единый источник).
         base += self._language_requirements(language, prog_lng_name)
         return base
-
-    @staticmethod
-    def _language_requirements(ui_language: str, prog_lng_name: str) -> str:
-        from ..i18n import get_ui_language_suffix
-        from .language_requirements import language_requirements
-
-        text = language_requirements(
-            prog_lng_name, ui_suffix=get_ui_language_suffix(ui_language),
-        )
-        return ("\n" + text) if text else ""
 
     def _build_default_message(self, ui_language, prog_lng_name, topic_name, message):
         # Клауза «на языке X, тема Y» — только когда поля заданы. На /ai/solve-problem/
@@ -188,6 +189,10 @@ class FindErrorModeBuilder(ModeMessageBuilder):
         if prompt_text:
             prefix = "Preprompt" if language not in ("Русский", "Russian") else "Промпт"
             base += f"\n\n{prefix}: {prompt_text}"
+        # Требования курса к коду — те же, что в «Реши задачу» и batch-solve
+        # (единый источник — language_requirements). Для ассемблера это
+        # критично: без «только инструкции 8086» модель выдаёт 80386/Pentium.
+        base += self._language_requirements(language, prog_lng_name)
         return base
 
     def _build_default_message(self, ui_language, prog_lng_name, topic_name, message, code):

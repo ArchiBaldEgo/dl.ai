@@ -122,6 +122,34 @@ def ack(raw: str, queue: str = DEFAULT_QUEUE) -> None:
         logger.exception("Очередь %s: не удалось подтвердить задание", queue)
 
 
+def queued_ids(queue: str = DEFAULT_QUEUE) -> set[str] | None:
+    """``run_id`` заданий, которые ещё лежат в queue или processing.
+
+    ``None`` — Redis недоступен/не настроен: реапер не должен считать прогоны
+    потерянными по неполным данным. Нужен реаперу потерянных worker-прогонов.
+    """
+    client = _client()
+    if client is None:
+        return None
+    queue_key, processing_key, _alive = _keys(queue)
+    ids: set[str] = set()
+    try:
+        for raw in client.lrange(queue_key, 0, -1) + client.lrange(
+            processing_key, 0, -1,
+        ):
+            try:
+                payload = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            run_id = str(payload.get("run_id") or "").strip()
+            if run_id:
+                ids.add(run_id)
+    except Exception:  # noqa: BLE001 — Redis недоступен: не трогаем прогоны
+        logger.exception("Очередь %s: не удалось прочитать задания", queue)
+        return None
+    return ids
+
+
 def requeue_processing(queue: str = DEFAULT_QUEUE) -> int:
     """Вернуть незавершённые задания из processing в очередь (старт worker)."""
     client = _client()

@@ -114,7 +114,7 @@
 
     function fmtNum(value, digits) {
         if (value === null || value === undefined || isNaN(value)) return '—';
-        return Number(value).toFixed(digits === undefined ? 3 : digits);
+        return Number(value).toFixed(digits === undefined ? 1 : digits);
     }
 
     function fmtPercent(value) {
@@ -1085,8 +1085,9 @@
             note.textContent = (overall.unscored || overall.invalid)
                 ? 'Без разметки ошибок: ' + (overall.unscored || 0) +
                   ' · не ошибочных (прошли DL): ' + (overall.invalid || 0) +
-                  '. Для кейсов без error_N.txt точность и полнота не считаются — ' +
-                  'видны только коды, которые называла модель.'
+                  '. Для кейсов без error_N.txt точность, полнота и «точных ответов» ' +
+                  'не считаются (в таблице «—») — видны только коды, которые называла ' +
+                  'модель. «Прошло DL» считается отдельно и от разметки не зависит.'
                 : '';
         }
         var tbody = $('labSummary').querySelector('tbody');
@@ -1097,10 +1098,10 @@
                 var repair = item.repair || {};
                 return '<tr>' +
                     '<td>' + escapeHtml(item.model_title || item.model_key) + '</td>' +
-                    '<td>' + item.cases + '</td>' +
+                    '<td>' + (item.total_cases != null ? item.total_cases : item.cases) + '</td>' +
                     '<td>' + item.errors + '</td>' +
                     '<td>' + (item.invalid || 0) + '</td>' +
-                    '<td>' + item.exact + '</td>' +
+                    '<td>' + (item.exact == null ? '—' : item.exact) + '</td>' +
                     '<td>' + fmtNum(item.precision) + '</td>' +
                     '<td>' + fmtNum(item.recall) + '</td>' +
                     '<td>' + fmtPercent(repair.pass_at_1) + '</td>' +
@@ -1182,7 +1183,9 @@
         var rows = [];
         (report.models || []).forEach(function (model) {
             var detected = model.detected_codes || {};
-            var cases = model.cases || 0;
+            // Доля ответов считается от ВСЕХ пар модели, включая кейсы без
+            // разметки (иначе на DL-импорте всегда «—»).
+            var cases = model.total_cases || model.cases || 0;
             Object.keys(detected).forEach(function (code) {
                 var count = detected[code] || 0;
                 if (!count) return;

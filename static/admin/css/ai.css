@@ -375,6 +375,10 @@ form {
     translate: -10% -0.4em;
 }
 
+.model-select-popup.active {
+    display: flex;
+}
+
 .model-select-popup-filters {
     display: flex;
     flex-direction: column;
