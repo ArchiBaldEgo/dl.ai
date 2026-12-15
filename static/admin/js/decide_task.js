@@ -808,6 +808,53 @@ function _resumePendingDlPoll() {
     _pollDlResult(queueId, content);
 }
 
+let popup = document.getElementById("model-select-popup");
+let availableModels = JSON.parse(document.getElementById("available-models-data").textContent);
+let filters = [];
+let modelTags = document.getElementById("model-select-popup-models").children;
+
+function updateModelList(filterName, newFilterState) {
+    if (filters.includes(filterName) && !newFilterState) {
+	filters = filters.filter(function(element) {
+	    return element !== filterName;
+	});
+    } else if (!filters.includes(filterName) && newFilterState) {
+	filters.push(filterName);
+    }
+
+    for (let i = 0; i < modelTags.length; i++) {
+	let passes = true;
+	for (filter of filters) {
+	    if (availableModels[i].capabilities[filter] !== true) passes = false;
+	}
+
+	modelTags[i].style.display = passes ? "flex" : "none";
+    }
+}
+
+document.getElementById("model-select-filter-vision").addEventListener("change", function(event) {
+    updateModelList("vision", event.target.checked);
+});
+
+document.getElementById("model-select-filter-reasoning").addEventListener("change", function(event) {
+    updateModelList("reasoning", event.target.checked);
+});
+
+document.getElementById("model-select-button").addEventListener("click", function(event) {
+    event.stopPropagation();
+    if (!popup.classList.contains("active")) {
+	popup.classList.add("active");
+    } else {
+	popup.classList.remove("active");
+    }
+});
+
+document.addEventListener("click", function(event) {
+    if (popup.classList.contains("active") && !popup.contains(event.target)) {
+	popup.classList.remove("active");
+    }
+});
+
 // === window.onload — init для decide_task ===
 window.onload = function () {
     console.log('Initializing WebSocket with client_id:', client_id);
