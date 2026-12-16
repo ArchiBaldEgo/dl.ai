@@ -36,6 +36,7 @@
     var dbProgramMap = {};
     var dbCourseTree = null;
     var dbCourseId = 0;
+    var courseTreeCache = {};
     var dlProgramMap = {};
     var archiveTaskLeafMap = {};
     var archiveProgramLeafMap = {};
@@ -242,6 +243,18 @@
 
     // --- шаг 1: задачи -----------------------------------------------------
 
+    function loadCourseTree(courseId) {
+        var id = Number(courseId || 0);
+        if (!id) return Promise.reject(new Error('Укажите курс DL.'));
+        if (courseTreeCache[id]) return Promise.resolve(courseTreeCache[id]);
+        return postJson(root.dataset.treeUrl, { course_id: id }).then(function (data) {
+            if (!data.ok) throw new Error(data.message || 'Не удалось загрузить дерево.');
+            var payload = { tree: data.tree || [], task_count: data.task_count || 0 };
+            courseTreeCache[id] = payload;
+            return payload;
+        });
+    }
+
     function loadTaskDlTree() {
         var courseId = Number($('labTaskCourse').value || 0);
         if (!courseId) {
@@ -255,6 +268,10 @@
             .then(function (data) {
                 if (!data.ok) throw new Error(data.message || 'Не удалось загрузить дерево.');
                 var tree = data.tree || [];
+                courseTreeCache[courseId] = {
+                    tree: tree,
+                    task_count: data.task_count || 0
+                };
                 taskDlTree = buildTreeSelect($('labTaskDlTree'), tree, {
                     valueKey: 'nodeId',
                     onChange: function () {
@@ -478,18 +495,51 @@
         };
     }
 
-    function buildProgramTree(cases) {
+    function programEntries(items, leafBuilder) {
+        return (items || []).map(function (item, index) {
+            return {
+                group_id: item.group_id,
+                group_name: item.group || item.group_name || 'Задача',
+                leaf: leafBuilder(item, index)
+            };
+        });
+    }
+
+    function buildGroupedProgramTree(entries) {
         var buckets = {};
         var order = [];
-        (cases || []).forEach(function (item) {
-            var key = String(item.group_id);
+        entries.forEach(function (entry) {
+            var key = String(entry.group_id);
             if (!buckets[key]) {
-                buckets[key] = { name: item.group || 'Задача', isFolder: true, nodeId: key, children: [] };
+                buckets[key] = {
+                    name: entry.group_name,
+                    isFolder: true,
+                    nodeId: key,
+                    children: []
+                };
                 order.push(key);
             }
-            buckets[key].children.push(caseLeaf(item));
+            buckets[key].children.push(entry.leaf);
         });
         return order.map(function (key) { return buckets[key]; });
+    }
+
+    function selectedDlCourseIds() {
+        var ids = {};
+        selectedGroups.forEach(function (group) {
+            if (group.dl_course_id && group.dl_node_id) {
+                ids[group.dl_course_id] = true;
+            }
+        });
+        return Object.keys(ids);
+    }
+
+    function loadSelectedCourseTree() {
+        var ids = selectedDlCourseIds();
+        if (ids.length !== 1) return Promise.resolve(null);
+        return loadCourseTree(ids[0])
+            .then(function (payload) { return payload.tree || []; })
+            .catch(function () { return null; });
     }
 
     function resolveDbCourseId() {
@@ -516,13 +566,12 @@
         }
         if (dbCourseTree && dbCourseId === course) return Promise.resolve(true);
         setMessage('labProgramsDbCourseMsg', 'Загружаю дерево курса…');
-        return postJson(root.dataset.treeUrl, { course_id: course })
-            .then(function (data) {
-                if (!data.ok) throw new Error(data.message || 'Не удалось загрузить дерево.');
-                dbCourseTree = data.tree || [];
+        return loadCourseTree(course)
+            .then(function (payload) {
+                dbCourseTree = payload.tree;
                 dbCourseId = course;
                 setMessage('labProgramsDbCourseMsg', 'Задач в курсе: ' +
-                    (data.task_count || 0) +
+                    (payload.task_count || 0) +
                     '. Программы будут разложены по папкам задач.');
                 return true;
             })
@@ -534,20 +583,20 @@
             });
     }
 
-    function buildCourseProgramsTree(cases) {
+    function buildCourseProgramsTree(entries, courseTree, emptyLabel, emptyReason) {
         var nodeByGroup = {};
         selectedGroups.forEach(function (group) {
             if (group.dl_node_id) nodeByGroup[group.id] = String(group.dl_node_id);
         });
         var byNode = {};
         var unbound = [];
-        (cases || []).forEach(function (item) {
-            var nodeId = nodeByGroup[item.group_id];
+        entries.forEach(function (entry) {
+            var nodeId = nodeByGroup[entry.group_id];
             if (nodeId) {
                 if (!byNode[nodeId]) byNode[nodeId] = [];
-                byNode[nodeId].push(item);
+                byNode[nodeId].push(entry);
             } else {
-                unbound.push(item);
+                unbound.push(entry);
             }
         });
 
@@ -560,31 +609,31 @@
                         children: transform(node.children || [])
                     };
                 }
-                var nodeCases = byNode[String(node.nodeId)] || [];
-                if (nodeCases.length) {
+                var nodeEntries = byNode[String(node.nodeId)] || [];
+                if (nodeEntries.length) {
                     // Задача становится раскрываемой папкой с программами.
                     return {
                         name: node.name || ('Задача ' + node.nodeId),
                         isFolder: true,
-                        children: nodeCases.map(caseLeaf)
+                        children: nodeEntries.map(function (entry) { return entry.leaf; })
                     };
                 }
                 return {
-                    name: (node.name || ('Задача ' + node.nodeId)) + ' · нет программ в базе',
+                    name: (node.name || ('Задача ' + node.nodeId)) + ' · ' + emptyLabel,
                     isFolder: false,
                     nodeId: 'empty-' + node.nodeId,
                     disabled: true,
-                    disabled_reason: 'В базе нет программ этой задачи'
+                    disabled_reason: emptyReason
                 };
             });
         }
 
-        var tree = transform(dbCourseTree || []);
+        var tree = transform(courseTree || []);
         if (unbound.length) {
             tree.push({
                 name: 'Без привязки к курсу',
                 isFolder: true,
-                children: unbound.map(caseLeaf)
+                children: unbound.map(function (entry) { return entry.leaf; })
             });
         }
         return tree;
@@ -614,41 +663,39 @@
         }).then(function (data) {
             if (!data.ok) throw new Error(data.error || 'Не удалось получить программы.');
             dlProgramMap = {};
-            var treeBuckets = {};
-            var order = [];
+            var entries = [];
             (data.programs || []).forEach(function (program, index) {
                 dlProgramMap[index] = program;
-                var key = String(program.group_id);
-                if (!treeBuckets[key]) {
-                    treeBuckets[key] = {
-                        name: program.group_name || 'Задача',
-                        isFolder: true,
-                        nodeId: key,
-                        children: []
-                    };
-                    order.push(key);
-                }
-                treeBuckets[key].children.push({
-                    nodeId: index,
-                    name: program.name + (program.queue_id ? ' · очередь ' + program.queue_id : ''),
-                    isFolder: false
+                entries.push({
+                    group_id: program.group_id,
+                    group_name: program.group_name || 'Задача',
+                    leaf: {
+                        nodeId: index,
+                        name: program.name + (program.queue_id ? ' · очередь ' + program.queue_id : ''),
+                        isFolder: false
+                    }
                 });
             });
-            programDlTree = buildTreeSelect($('labProgramsDlTree'), order.map(function (key) {
-                return treeBuckets[key];
-            }), {
-                valueKey: 'nodeId',
-                onChange: function () {
-                    if (!programDlTree) return;
-                    var info = programDlTree.count();
-                    setMessage('labProgramsDlMsg', info.checked
-                        ? 'Выбрано программ: ' + info.checked + ' из ' + info.total
-                        : 'Отметьте программы.');
-                }
+            return loadSelectedCourseTree().then(function (courseTree) {
+                var tree = courseTree
+                    ? buildCourseProgramsTree(
+                        entries, courseTree, 'нет программ', 'Нет программ этой задачи'
+                    )
+                    : buildGroupedProgramTree(entries);
+                programDlTree = buildTreeSelect($('labProgramsDlTree'), tree, {
+                    valueKey: 'nodeId',
+                    onChange: function () {
+                        if (!programDlTree) return;
+                        var info = programDlTree.count();
+                        setMessage('labProgramsDlMsg', info.checked
+                            ? 'Выбрано программ: ' + info.checked + ' из ' + info.total
+                            : 'Отметьте программы.');
+                    }
+                });
+                var errors = data.errors || [];
+                setMessage('labProgramsDlMsg', 'Получено программ: ' + (data.programs || []).length +
+                    (errors.length ? '. Ошибок по задачам: ' + errors.length : '') + '.');
             });
-            var errors = data.errors || [];
-            setMessage('labProgramsDlMsg', 'Получено программ: ' + (data.programs || []).length +
-                (errors.length ? '. Ошибок по задачам: ' + errors.length : '') + '.');
         }).catch(function (err) {
             setMessage('labProgramsDlMsg', err.message);
         }).finally(function () {
@@ -832,9 +879,13 @@
             if (!data.ok) throw new Error(data.error || 'Не удалось найти программы.');
             dbProgramMap = {};
             (data.cases || []).forEach(function (item) { dbProgramMap[item.id] = item; });
+            var entries = programEntries(data.cases || [], caseLeaf);
             var tree = (dbCourseTree && dbCourseId)
-                ? buildCourseProgramsTree(data.cases || [])
-                : buildProgramTree(data.cases || []);
+                ? buildCourseProgramsTree(
+                    entries, dbCourseTree,
+                    'нет программ в базе', 'В базе нет программ этой задачи'
+                )
+                : buildGroupedProgramTree(entries);
             programDbTree = buildTreeSelect($('labProgramsDbTree'), tree, {
                 valueKey: 'nodeId',
                 onChange: function () {

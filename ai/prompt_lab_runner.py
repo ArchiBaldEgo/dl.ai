@@ -63,7 +63,6 @@ from asgiref.sync import async_to_sync
 
 logger = logging.getLogger(__name__)
 
-PROMPT_LAB_MAX_CASES = 200
 PROMPT_LAB_MAX_MODELS = 5
 _MODEL_MAX_ATTEMPTS = 2
 _ORPHAN_GRACE_SECONDS = 60
@@ -342,10 +341,6 @@ def start_prompt_lab_run(
             ids.append(pk)
     if not ids:
         raise PromptLabError("Не выбрано ни одного кейса.")
-    if len(ids) > PROMPT_LAB_MAX_CASES:
-        raise PromptLabError(
-            f"За один прогон можно взять не более {PROMPT_LAB_MAX_CASES} кейсов."
-        )
     cases_qs = (
         FindErrorCase.objects.filter(pk__in=ids)
         .exclude(status=FindErrorCase.STATUS_DISABLED)
