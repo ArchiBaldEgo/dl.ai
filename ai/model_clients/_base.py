@@ -15,6 +15,7 @@
 """
 
 import asyncio
+import base64
 import logging
 from typing import Callable, Coroutine, Dict, Optional, Tuple
 
@@ -55,6 +56,7 @@ async def ask_openai_compatible(
     temperature: float = 0.7,
     label: str = "API",
     allow_reasoning_fallback: bool = False,
+    images: list[dict] | None = None,
 ) -> Tuple[str, Optional[int], bool, bool, int]:
     """Универсальный вызов OpenAI-совместимого ``/chat/completions``.
 
@@ -66,9 +68,29 @@ async def ask_openai_compatible(
     """
     from .history import conversation_history
 
-    conversation_history.append(user_id, {"role": "user", "content": messages})
+    # В историю (Redis) пишем ТОЛЬКО текст: base64 изображения там не место.
     history = conversation_history.get(user_id)
+    conversation_history.append(user_id, {"role": "user", "content": messages})
+    current_message = {"role": "user", "content": messages}
+    if images:
+        # OpenAI-совместимые content parts: текст + image_url (data URL).
+        parts = [{"type": "text", "text": messages}]
+        for image in images:
+            if not isinstance(image, dict) or not image.get("data"):
+                continue
+            encoded = base64.b64encode(image["data"]).decode("ascii")
+            mime = image.get("mime") or "image/png"
+            parts.append({
+                "type": "image_url",
+                "image_url": {"url": f"data:{mime};base64,{encoded}"},
+            })
+        if len(parts) > 1:
+            current_message = {"role": "user", "content": parts}
 
+    # Тот же лимит, что у ConversationHistory: текущее сообщение входит
+    # в окно, а не выталкивает его за max_messages.
+    history.append(current_message)
+    history = history[-conversation_history.max_messages:]
     payload = {
         "model": model_id,
         "messages": history,

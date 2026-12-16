@@ -260,10 +260,14 @@
    Кликабельная строка прогона + подсветка открытой. Правила были
    продублированы в app_settings/index.css и pinned_runs/index.css —
    теперь живут здесь (файл подключён ГЛОБАЛЬНО в base_site.html). */
-.ai-batch-row-clickable { cursor: pointer; }
-.ai-batch-row-clickable:hover td { background: color-mix(in srgb, var(--body-bg) 92%, var(--hairline-color)); }
-.ai-batch-row-open td { font-weight: 600; }
-.ai-batch-detail > td { background: var(--darkened-bg); }
+.ai-batch-row-clickable,
+.ai-lab-row-clickable { cursor: pointer; }
+.ai-batch-row-clickable:hover td,
+.ai-lab-row-clickable:hover td { background: color-mix(in srgb, var(--body-bg) 92%, var(--hairline-color)); }
+.ai-batch-row-open td,
+.ai-lab-row-open td { font-weight: 600; }
+.ai-batch-detail > td,
+.ai-lab-detail > td { background: var(--darkened-bg); }
 /* Цвета статусов .ai-recent-logs-ok/err/neutral — выше, вместе с
    .ai-logs-status-* (один набор на все поверхности). */
 .ai-recent-logs-empty { color: var(--body-quiet-color); padding: 8px 0; }
@@ -326,7 +330,7 @@
 @media (max-width: 700px) { .arm-result-top { align-items: flex-start; flex-direction: column; } }
 
 /* === Журнальная таблица — общий вид для ВСЕХ поверхностей ================
-   Шапка admin/ai/_ai_journal_head.html (11 колонок), строки
+   Шапка admin/ai/_ai_journal_head.html (12 колонок), строки
    _ai_batch_row/_ai_log_row; таблица включается на четырёх страницах
    (журнал, настройки, закреплённые, + развёртки на /arm/solve/), поэтому
    правила живут здесь, а не в CSS одной страницы (раньше ширины были
@@ -348,21 +352,29 @@
   overflow-wrap: break-word; word-break: normal; vertical-align: top;
 }
 .ai-logs-table--mixed th:nth-child(1) { width: 3.5%; }
-.ai-logs-table--mixed th:nth-child(2) { width: 11.5%; }
-.ai-logs-table--mixed th:nth-child(3) { width: 14%; }
-.ai-logs-table--mixed th:nth-child(4) { width: 8%; }
-.ai-logs-table--mixed th:nth-child(5) { width: 12%; }
+.ai-logs-table--mixed th:nth-child(2) { width: 10.5%; }
+.ai-logs-table--mixed th:nth-child(3) { width: 13%; }
+.ai-logs-table--mixed th:nth-child(4) { width: 7%; }
+.ai-logs-table--mixed th:nth-child(5) { width: 11%; }
 .ai-logs-table--mixed th:nth-child(6) { width: 8%; }
-.ai-logs-table--mixed th:nth-child(7) { width: 9.5%; }
-.ai-logs-table--mixed th:nth-child(8) { width: 10%; }
-.ai-logs-table--mixed th:nth-child(9) { width: 10.5%; }
+.ai-logs-table--mixed th:nth-child(7) { width: 9%; }
+.ai-logs-table--mixed th:nth-child(8) { width: 9.5%; }
+.ai-logs-table--mixed th:nth-child(9) { width: 9.5%; }
 .ai-logs-table--mixed th:nth-child(10) { width: 5.5%; }
-.ai-logs-table--mixed th:nth-child(11) { width: 7.5%; }
+.ai-logs-table--mixed th:nth-child(11) { width: 5.5%; }
+.ai-logs-table--mixed th:nth-child(12) { width: 8%; }
 /* Ячейка закрепления (★/☆) — узкая колонка: не раздувать паддинги. */
 .ai-logs-table--mixed .ai-log-pin-cell { padding: 6px 2px; text-align: center; }
 /* Датa/статус/счётчики не переносятся: «21.10.2026 20:23:09» и «Успех» —
    одной строкой (раньше рвались по буквам в узких колонках). */
 .ai-logs-table--mixed .ai-nowrap { white-space: nowrap; }
+/* Колонка «Промпт»: длинные имена не должны вылезать из фиксированной
+   ширины колонки — переносим внутри ячейки (nowrap у ссылки отключаем). */
+.ai-logs-table--mixed .ai-log-prompt-cell {
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+.ai-logs-table--mixed .ai-log-prompt-cell .ai-nowrap { white-space: normal; }
 /* Sub-строка ячейки (получен/время, курс/расширение) — тише и мельче главной. */
 .ai-logs-table--mixed .ai-sub {
   display: block; margin-top: 3px;
@@ -375,3 +387,54 @@
 /* Кликабельная строка обычного запроса (батч — .ai-batch-row-clickable выше). */
 .ai-log-row { cursor: pointer; }
 .ai-log-row:hover td { background: color-mix(in srgb, var(--body-bg) 92%, var(--hairline-color)); }
+
+/* Свёрнутые детали в развёртке «Пакетного поиска ошибок» (журнал). */
+.lab-advanced { margin: 10px 0; }
+.lab-advanced > summary { cursor: pointer; font-weight: 600; }
+.lab-row-invalid td { color: var(--body-quiet-color); font-style: italic; }
+
+/* Бейджи статусов в развёртке «Пакетного поиска ошибок» (журнал). */
+.lab-badge { display: inline-block; padding: 1px 6px; border-radius: 9px; font-size: 11px; background: var(--darkened-bg); color: var(--body-fg); }
+.lab-tone-good { background: var(--message-success-bg); color: var(--body-fg); }
+.lab-tone-warn { background: var(--message-warning-bg); color: var(--body-fg); }
+.lab-tone-bad { background: var(--message-error-bg); color: var(--body-fg); }
+.lab-tone-neutral { background: var(--darkened-bg); color: var(--body-quiet-color); }
+
+/* Компактная таблица результатов «Пакетного поиска ошибок» в журнале. */
+.lab-results-compact th:nth-child(1) { width: 27%; }
+.lab-results-compact th:nth-child(2) { width: 18%; }
+.lab-results-compact th:nth-child(3) { width: 9%; }
+.lab-results-compact th:nth-child(4) { width: 6%; text-align: center; }
+.lab-results-compact th:nth-child(5) { width: 16%; }
+.lab-results-compact th:nth-child(6) { width: 17%; }
+.lab-results-compact th:nth-child(7) { width: 7%; }
+.lab-results-compact .lab-sent { white-space: nowrap; }
+.lab-results-compact .lab-errors-count { text-align: center; white-space: nowrap; }
+.lab-results-compact .lab-detail-cell { text-align: center; white-space: nowrap; }
+
+/* Модальное окно результата (журнал/избранное). */
+dialog.lab-result-dialog {
+  width: min(1100px, 94vw); max-height: 88vh; overflow: auto;
+  margin: auto; padding: 16px 20px;
+  border: 1px solid var(--border-color); border-radius: 10px;
+  background: var(--body-bg); color: var(--body-fg);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .35);
+}
+dialog.lab-result-dialog::backdrop { background: rgba(0, 0, 0, .5); }
+dialog.lab-result-dialog[open] { display: block; }
+.lab-result-dialog h4 { margin: 12px 0 6px; }
+.lab-result-dialog pre {
+  max-height: 320px; overflow: auto;
+  white-space: pre-wrap; word-break: break-word;
+  background: var(--body-bg); border: 1px solid var(--border-color);
+  border-radius: 4px; padding: 8px 10px; font-size: 12px;
+  color: var(--body-fg);
+}
+.lab-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.lab-compare h4 { margin: 0 0 6px; }
+@media (max-width: 800px) { .lab-compare { grid-template-columns: 1fr; } }
+.lab-muted { color: var(--body-quiet-color); }
+.lab-result-dialog .lab-detail-head {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 12px; margin-bottom: 8px;
+}

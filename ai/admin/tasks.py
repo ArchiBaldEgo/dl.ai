@@ -34,19 +34,22 @@ superuser/action.task_reorder. Взять может любой, кто допу
 """
 
 import json
+import re
 import logging
 from datetime import date, datetime, timedelta
 
 from django.contrib.auth import get_user_model
+from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.db.models import F, Max, Q
 from django.http import HttpResponseForbidden, JsonResponse
 from django.template.response import TemplateResponse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
+from django.shortcuts import redirect
 
 from ..constants import BUILTIN_GROUP_DEVELOPER, MOSCOW_TZ
-from ..models import AIDevTask, AIAccessGroup, ExternalDLAccount
+from ..models import AIDevTask, AIAccessGroup, ExternalDLAccount, DevTaskDirection
 from ..services.education_backfill import schedule_education_backfill
 from ..services.education_directory import education_title_maps, group_display
 from ..services.task_developers import (
@@ -63,6 +66,7 @@ from .permissions import (
     user_has_key,
 )
 from .site import ai_admin_site
+
 
 TASKS_URL = "/ai/admin/tasks/"
 
@@ -233,6 +237,7 @@ def admin_tasks_view(request):
     can_close_globally = (
         superuser or user_has_key(request.user, "action.task_close")
     )
+    DIRECTION_LABELS = dict(DevTaskDirection.objects.values_list("code", "label"))
     for task in rows_qs:
         if task.created_by_id:
             participant_ids.add(task.created_by_id)
@@ -246,6 +251,9 @@ def admin_tasks_view(request):
             # Метка типа нужна только на архивной вкладке (там нет колонок
             # видов), но строится одинаково для всех строк.
             "kind_label": kind_labels.get(task.kind, task.kind),
+            "direction": task.direction,
+            "direction_label": DIRECTION_LABELS.get(task.direction, ""),
+
             "priority_no": task.priority_no,
             "title": task.title,
             "description": task.description,
@@ -339,9 +347,21 @@ def admin_tasks_view(request):
     except Exception:  # noqa: BLE001 — дозагрузка не должна ломать доску
         logger.exception("education backfill scheduling failed")
 
+    direction = request.GET.get("direction", "")
+    if direction and not DevTaskDirection.objects.filter(code=direction, is_active=True).exists():
+        direction = ""
+    if direction:
+        if hasattr(rows, "filter"):
+            rows = rows.filter(direction=direction).order_by(
+                "kind", F("priority_no").asc(nulls_last=True), "-created_at", "-id"
+        )
+        else:
+            rows = [r for r in rows if r.get("direction") == direction]
     context = {
         **ai_admin_site.each_context(request),
         "title": "Таски",
+        "directions": [(d.code, d.label) for d in DevTaskDirection.objects.filter(is_active=True).order_by("label")],
+        "current_direction": direction,
         "rows": rows,
         "active_kind": kind,
         "tabs": [
@@ -397,11 +417,16 @@ def admin_task_create_view(request):
     kind = (request.POST.get("kind") or AIDevTask.Kind.FRONT).strip()
     if kind not in dict(AIDevTask.Kind.choices):
         return JsonResponse({"ok": False, "message": "Неизвестный тип таска"}, status=400)
-
+    direction = (request.POST.get("direction") or "").strip()
+    if direction and not DevTaskDirection.objects.filter(code=direction, is_active=True).exists():
+        return JsonResponse(
+            {"ok": False, "message": "Неизвестное направление работы"}, status=400
+        )
     kwargs = {
         "title": title,
         "description": (request.POST.get("description") or "").strip(),
         "estimate": (request.POST.get("estimate") or "").strip(),
+        "direction": direction,
         "kind": kind,
         "created_by": request.user,
     }
@@ -503,7 +528,13 @@ def admin_task_edit_view(request, task_id):
     task.title = title[:200]
     task.description = (payload.get("description") or "").strip()
     task.estimate = (payload.get("estimate") or "").strip()[:100]
-    task.save(update_fields=["title", "description", "estimate"])
+    direction = (payload.get("direction") or "").strip()
+    if direction and not DevTaskDirection.objects.filter(code=direction, is_active=True).exists():
+        return JsonResponse(
+            {"ok": False, "message": "Неизвестное направление работы"}, status=400
+        )
+    task.direction = direction
+    task.save(update_fields=["title", "description", "estimate", "direction"])
     # Сохранённые значения — клиент обновляет карточку НА МЕСТЕ (без
     # перезагрузки страницы: перезагрузка выбрасывала оператора наверх).
     return JsonResponse({
@@ -547,27 +578,27 @@ def admin_task_reorder_view(request):
     if kind not in dict(AIDevTask.Kind.choices):
         return JsonResponse({"ok": False, "message": "Неизвестный тип таска"}, status=400)
 
-    expected_ids = list(
+    current_order = list(
         AIDevTask.objects.filter(kind=kind, closed_at__isnull=True)
+        .order_by("priority_no", "pk")
         .values_list("pk", flat=True)
     )
-    if set(ids) != set(expected_ids) or len(ids) != len(expected_ids):
+    if len(set(ids)) != len(ids) or not set(ids).issubset(current_order):
         return JsonResponse(
             {"ok": False, "message": "Доска изменилась — обновите страницу"},
             status=409,
         )
+    visible = set(ids)
+    slots = [pos for pos, task_id in enumerate(current_order) if task_id in visible]
+    new_order = list(current_order)
+    for slot, task_id in zip(slots, ids):
+        new_order[slot] = task_id
     try:
         with transaction.atomic():
-            # Двухпроходная перенумерация: частичный уникальный констрейнт
-            # (kind, priority_no) запрещает промежуточные коллизии (прямое
-            # присвоение 1..N давало IntegrityError на перестановке соседей).
-            # Сначала ВСЕ номера АКТИВНЫХ строк вида сбрасываются в NULL
-            # (NULL не сравнивается констрейнтом; закрытые уже NULL),
-            # затем присваиваются 1..N.
             AIDevTask.objects.filter(
                 kind=kind, closed_at__isnull=True
             ).update(priority_no=None)
-            for number, task_id in enumerate(ids, start=1):
+            for number, task_id in enumerate(new_order, start=1):
                 AIDevTask.objects.filter(pk=task_id, kind=kind).update(
                     priority_no=number
                 )
@@ -707,7 +738,7 @@ def admin_task_assign_view(request, task_id):
         )
         
     from ai.admin.emails.funcs import send_task_assign_notification
-    send_task_assign_notification(assignee, request.user)
+    send_task_assign_notification(task, assignee, request.user)
         
     return JsonResponse({
         "ok": True,
@@ -830,3 +861,61 @@ def admin_task_reopen_view(request, task_id):
                 "auto-developer grant failed for user %s", task.taken_by_id
             )
     return JsonResponse({"ok": True})
+
+
+@require_POST
+def admin_direction_save_view(request):
+    if not is_superuser_user(request.user):
+        return _forbid("Управлять направлениями может только суперпользователь")
+    label = (request.POST.get("label") or "").strip()
+    code = (request.POST.get("code") or "").strip().lower()
+    pk = request.POST.get("id")
+    if not label:
+        messages.error(request, "Название обязательно")
+        return redirect("admin_directions")
+    if pk:
+        DevTaskDirection.objects.filter(pk=pk).update(label=label)
+        messages.success(request, "Сохранено")
+    else:
+        if not code:
+            code = re.sub(r"[^a-z0-9_-]+", "_", label.lower()).strip("_") or "dir"
+        if not re.fullmatch(r"[a-z0-9_-]+", code):
+            messages.error(request, "Код: только латиница, цифры, _ и -")
+            return redirect("admin_directions")
+        if DevTaskDirection.objects.filter(code=code).exists():
+            messages.error(request, "Такой код уже есть")
+            return redirect("admin_directions")
+        last = DevTaskDirection.objects.order_by("-sort_order").first()
+        DevTaskDirection.objects.create(
+            code=code, label=label, sort_order=(last.sort_order + 1) if last else 1
+        )
+        messages.success(request, "Добавлено")
+    return redirect("admin_directions")
+
+
+@require_POST
+def admin_direction_toggle_view(request):
+    if not is_superuser_user(request.user):
+        return _forbid("Управлять направлениями может только суперпользователь")
+    obj = DevTaskDirection.objects.filter(pk=request.POST.get("id")).first()
+    if not obj:
+        messages.error(request, "Направление не найдено")
+        return redirect("admin_directions")
+    obj.is_active = not obj.is_active
+    obj.save(update_fields=["is_active"])
+    messages.success(request, "Направление показано" if obj.is_active else "Направление скрыто")
+    return redirect("admin_directions") 
+
+@require_GET
+def admin_directions_view(request):
+    if not is_superuser_user(request.user):
+        return _forbid("Управлять направлениями может только суперпользователь")
+    active_directions = DevTaskDirection.objects.filter(is_active=True).order_by("label")
+    hidden_directions = DevTaskDirection.objects.filter(is_active=False).order_by("label")
+    context = {
+            **ai_admin_site.each_context(request),
+            "title": "Направления работы",
+            "active_directions": active_directions,
+            "hidden_directions": hidden_directions,
+        }
+    return TemplateResponse(request, "admin/ai/directions.html", context)

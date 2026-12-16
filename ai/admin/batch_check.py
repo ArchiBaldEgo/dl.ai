@@ -224,7 +224,7 @@ def _submit_archive(request):
 def _batch_page(request, status=200, **context):
     return TemplateResponse(request, "admin/ai/check_ai_batch.html", {
         **ai_admin_site.each_context(request),
-        "title": "Пакетная проверка на ИИ",
+        "title": "Пакетная проверка ИИ-генерации",
         "check_ai_tab": "batch",
         "batch_form": BatchCheckForm(initial={"submission_id": uuid4()}),
         "recent_batches": _checks_for(request.user).filter(kind=AICheckBatch.Kind.BATCH).order_by("-id")[:10],

@@ -67,6 +67,7 @@
         <th>Название</th>
         <th>Описание</th>
         <th>Срок</th>
+        <th>НАПРАВЛЕНИЕ РАБОТЫ</th>
         <th>Создан</th>
         <th>Исполнитель</th>
         <th>Назначен</th>
@@ -97,6 +98,7 @@
             <span data-modal-text="description" hidden>{{ row.description }}</span>
           </td>
           <td class="ai-task-estimate">{{ row.estimate|default:"—" }}</td>
+          <td>{{ row.direction_label|default:"—" }}</td>
           <td>{{ row.created_at|date:"d.m.Y H:i" }}</td>
           <td>{% if row.taken %}{{ row.claimant|default:"—" }}{% else %}<span class="ai-task-free">—</span>{% endif %}</td>
           <td>{% if row.taken %}{{ row.taken_at|date:"d.m.Y H:i" }}{% else %}—{% endif %}</td>
@@ -128,6 +130,12 @@
                        value="{{ row.title }}" placeholder="Название *">
                 <input type="text" name="estimate" maxlength="100"
                        value="{{ row.estimate }}" placeholder="Срок (до 2 недель, до 4 дней…)">
+                       <select name="direction">
+                        <option value="">— направление —</option>
+                        {% for value, label in directions %}
+                          <option value="{{ value }}" {% if value == row.direction %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                      </select>
               </div>
               <textarea name="description" rows="3" placeholder="Описание">{{ row.description }}</textarea>
               <div class="ai-task-edit-actions">

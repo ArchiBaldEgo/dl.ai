@@ -66,9 +66,11 @@ def _process_file():
     started = monotonic()
     try:
         similar = _similar_result(item, item.result.pop("_dl_context", None))
-        if not similar.get("similar_confirmed"):
+        if similar.get("similar_confirmed"):
+            item.result = {"short_input": item.result.get("short_input", False), **similar}
+        else:
             item.result.update(check_text(item.source_text, wait_seconds=BATCH_CHECK_TIMEOUT_SECONDS))
-        item.result.update(similar)
+            item.result.update(similar)
         item.status = Status.DONE
     except PangramError as exc:
         item.status, item.error = Status.ERROR, str(exc)

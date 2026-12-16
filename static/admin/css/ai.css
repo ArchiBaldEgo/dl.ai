@@ -357,6 +357,118 @@ form {
 }
 
 /* --- СТИЛИ ДЛЯ ВЫПАДАЮЩЕГО МЕНЮ --- */
+.model-select-popup {
+    display: none;
+    position: absolute;
+    background-color: var(--bg-surface, #ffffff); 
+    border: 1px solid var(--border, #ccc); 
+    border-radius: 5px;
+    padding: 8px;
+    box-shadow: 0 4px 8px var(--shadow, rgba(0, 0, 0, 0.15)); 
+    z-index: 9999;
+    width: 20em;
+    min-width: 25em;
+    height: fit-content;
+    gap: 0.5em;
+    margin-top: 4px;
+    box-sizing: border-box;
+    translate: -10% -0.4em;
+}
+
+.model-select-popup.active {
+    display: flex;
+}
+
+.model-select-popup-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1em;
+    background: var(--bg-accordion, #666666);
+    border-radius: 8px;
+    height: fit-content;
+}
+
+.model-select-filter-input:checked + .model-select-filter-label {
+    background: var(--border, #cccccc);
+}
+
+.model-select-filter-label:hover {
+    background: var(--bg-panel, #d8d8d8);
+}
+
+.model-select-filter-label {
+    color: var(--text-primary, #333);
+    font-size: 18px;
+    font-weight: bold;
+    background: transparent;
+    border-radius: 8px;
+    display: inline-block;
+    text-align: center;
+    cursor: pointer;
+    user-select: none;
+    padding: 0.5em;
+    transition: background 0.2s ease-in-out 0s;
+    margin-bottom: 0.25em;
+}
+
+.model-select-filter-label:last-child {
+    margin-bottom: 0;
+}
+
+.model-select-popup-models {
+    overflow-y: auto;
+    width: 80%;
+    height: fit-content;
+    border-radius: 8px;
+    background: var(--bg-accordion, #666666);
+}
+
+.model-select-popup-models-item:last-child {
+    margin-bottom: 0;
+}
+
+.model-select-popup-models-item {
+    display: block;
+    cursor: pointer;
+    border-radius: 8px;
+    background: transparent;
+    padding: 1%;
+    user-select: none;
+    margin-bottom: 0.25em;
+    transition: background 0.2s ease-in-out 0s,
+               font-weight 0.2s ease-in-out 0s;
+}
+
+.model-select-popup-models-item:hover {
+    background: var(--border, #cccccc);
+}
+
+.model-select-popup-models-item input[type="radio"] {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.model-select-popup-models-item span {
+    background: transparent;
+    color: var(--text-primary, #333);
+    transition: background 0.2s ease-in-out 0s,
+               font-weight 0.2s ease-in-out 0s;
+}
+
+.model-select-popup-models-item:has(input[type="radio"]:checked) {
+    background: #007Bff;
+    font-weight: 500;
+}
+
+.model-select-popup-models-item:has(input[type="radio"]:checked) span {
+    color: white;
+}
+
+.model-select-popup-models-item input[type="radio"]:focus-visible + span {
+    outline: 2px solid #ccc;
+}
+
 .voice-menu-wrapper {
     position: relative;
     flex: 0 0 auto;
@@ -750,92 +862,98 @@ button#ai-wizard-restart:hover {
     padding-bottom: 0 !important;
     line-height: 1 !important; 
 }
-/* PDF-вложение в чате (chat.html: #pdfAttach). Кнопка не растягивается
-   правилом .dv button { flex: 1 1 0% } — она узкая и прижата влево. */
-.pdf-attach {
+/* Вложение (base_chat.html: #fileAttach). Живёт в общем ряду .buttons-block:
+   вторичная кнопка того же роста и радиуса, что «Очистить контекст», —
+   без яркого CTA-фона, который перетягивал внимание с отправки. Общие
+   правила .dv button (растягивание, отступы) перебиваем !important. */
+.file-attach {
     display: flex;
+    flex: 0 1 auto;
     align-items: center;
-    gap: 8px;
-    margin: 0 0 6px 0;
+    gap: 6px;
+    margin: 0;
+    min-width: 0;
+    max-width: 100%;
+    height: 100%;
     min-height: 30px;
 }
 
-.pdf-attach[hidden] {
+.file-attach[hidden],
+.file-attach-clear[hidden] {
     display: none !important;
 }
 
-.pdf-attach-btn,
-.pdf-attach-clear {
+.file-attach-btn,
+.file-attach-clear {
     flex: 0 0 auto !important;
     width: auto !important;
-    height: 30px !important;
-    padding: 0 10px !important;
+    height: 100% !important;
+    min-height: 30px;
+    padding: 0 12px !important;
     font-size: 14px !important;
+    font-weight: 500 !important;
     line-height: 1 !important;
-    border: 1px solid #ccc;
+    border: 1px solid var(--border, #ccc);
     border-radius: 8px;
     background: transparent;
-    color: inherit;
+    color: var(--text-secondary, #555);
     cursor: pointer;
+    box-shadow: none;
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease;
 }
 
-/* Кнопка PDF — заметный акцентный CTA: пользователи не находили прозрачную
-   кнопку 30px. Общие правила .dv button (растягивание, отступы) перебиваем
-   !important, как и раньше. */
-.pdf-attach-btn {
-    height: 36px !important;
-    padding: 0 18px !important;
-    font-size: 14px !important;
-    font-weight: 700 !important;
-    border: 2px solid var(--accent-blue) !important;
-    border-radius: 8px !important;
-    background: var(--accent-blue) !important;
-    color: #fff !important;
-    box-shadow: 0 2px 8px rgba(33, 150, 243, .28);
-    transition: filter .15s ease, box-shadow .15s ease;
+.file-attach-btn:hover:not(:disabled) {
+    background: var(--bg-accordion, #efefef);
+    color: var(--text-primary, #333);
 }
-.pdf-attach-btn:hover:not(:disabled) {
-    filter: brightness(1.08);
-    box-shadow: 0 3px 12px rgba(33, 150, 243, .38);
-}
-.pdf-attach-btn:focus-visible {
+
+.file-attach-btn:focus-visible,
+.file-attach-clear:focus-visible {
     outline: 2px solid var(--accent-blue);
     outline-offset: 2px;
 }
 
-.pdf-attach-clear {
-    padding: 0 8px !important;
+/* Файл уже приложен — спокойный акцент вместо постоянного яркого фона. */
+.file-attach.has-file .file-attach-btn {
+    border-color: var(--accent-blue);
+    background: var(--bg-msg-user, #e6f0ff);
+    color: var(--accent-blue);
 }
 
-.pdf-attach-btn:disabled {
+.file-attach-clear {
+    width: 30px !important;
+    padding: 0 !important;
+}
+
+.file-attach-btn:disabled {
     opacity: .5;
     cursor: not-allowed;
 }
 
-.pdf-attach-status {
-    font-size: 13px;
-    opacity: .85;
+.file-attach-status {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 220px;
     overflow: hidden;
+    color: var(--text-muted, #777);
+    font-size: 13px;
+    line-height: 1.2;
     text-overflow: ellipsis;
     white-space: nowrap;
-    min-width: 0;
 }
 
 @media (max-width: 600px) {
-    .pdf-attach {
+    .file-attach {
         flex-wrap: wrap;
     }
-    .pdf-attach-btn {
-        width: 100% !important;
-        justify-content: center;
-    }
-    .pdf-attach-status {
+    .file-attach-status {
         flex-basis: 100%;
+        max-width: none;
         white-space: normal;
     }
 }
 
-.pdf-attach-status.is-error {
+.file-attach-status.is-error {
     color: #c0392b;
     opacity: 1;
 }

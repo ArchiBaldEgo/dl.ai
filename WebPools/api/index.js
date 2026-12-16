@@ -59,10 +59,14 @@ async function startSite(siteId) {
     });
 
     const app = createServer({ botManager, config, logger, site });
-    // Bind to loopback only: the bot pool is an internal service consumed by
-    // Django over localhost. It must never be reachable from public networks.
-    const server = app.listen(config.port, '127.0.0.1', () => {
-        logger.log(`listening on 127.0.0.1:${config.port}`);
+    // Пулы — ОТДЕЛЬНЫЕ контейнеры, Django ходит к ним по имени сервиса
+    // (BOT_POOL_URL=http://deepseek-pool:3000, KIMI_POOL_URL=...:3001), поэтому
+    // слушать нужно все интерфейсы контейнера, а не loopback: с 127.0.0.1 web
+    // получал ECONNREFUSED, и Web-модели были «неактивны». В публичную сеть
+    // пул всё равно не выставлен — в compose у него нет ports, только
+    // shared-network; healthcheck ходит через 127.0.0.1 и продолжает работать.
+    const server = app.listen(config.port, '0.0.0.0', () => {
+        logger.log(`listening on 0.0.0.0:${config.port}`);
         logger.log(`MAX_BOT_COUNT=${config.maxBotCount}`);
     });
 

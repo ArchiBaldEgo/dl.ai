@@ -75,13 +75,22 @@
     // с тем же id), кнопка «Изменить» — в строке самого таска. Показ/скрыв
     // по кнопке; в форме — отправка JSON на tasks/<id>/edit/.
     function toggleEditForm(el, show) {
-        var row = el.closest('tr[data-task-id]');
-        if (!row) return;
-        var taskId = row.getAttribute('data-task-id');
-        var editRow = document.querySelector('tr[data-edit-row="' + taskId + '"]');
+        // Кнопка может быть в строке таска («Изменить») или в строке формы («Отмена»).
+        var editRow = el.closest('tr[data-edit-row]');
+        var taskId;
+        var row;
+        if (editRow) {
+            taskId = editRow.getAttribute('data-edit-row');
+            row = document.querySelector('tr[data-task-id="' + taskId + '"]');
+        } else {
+            row = el.closest('tr[data-task-id]');
+            if (!row) return;
+            taskId = row.getAttribute('data-task-id');
+            editRow = document.querySelector('tr[data-edit-row="' + taskId + '"]');
+        }
         if (!editRow) return;
         editRow.hidden = !show;
-        var btn = row.querySelector('[data-edit-toggle]');
+        var btn = row ? row.querySelector('[data-edit-toggle]') : null;
         if (btn) btn.hidden = show;
         if (show) {
             var input = editRow.querySelector('input[name="title"]');
@@ -283,12 +292,13 @@
             title: (form.querySelector('input[name="title"]') || {}).value || '',
             description: (form.querySelector('textarea[name="description"]') || {}).value || '',
             estimate: (form.querySelector('input[name="estimate"]') || {}).value || '',
+            direction: (form.querySelector('select[name="direction"]') || {}).value || '',
         };
         post(url, JSON.stringify(payload))
             .then(function (data) {
                 // Обновляем карточку НА МЕСТЕ: перезагрузка страницы выкидывала
                 // оператора наверх (он правил таск в середине доски).
-                applyEditInPlace(form, data || payload);
+                window.location.reload();
             })
             .catch(function (err) {
                 if (btn) btn.classList.remove('busy');

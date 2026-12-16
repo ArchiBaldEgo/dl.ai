@@ -111,6 +111,9 @@ ai.admin.logs.build_recent_log_rows / build_recent_batch_rows (учитываю�
             {% if row.is_batch %}
               {% include "admin/ai/_ai_batch_row.html" with row=row %}
               {% include "admin/ai/_ai_batch_detail.html" with row=row %}
+            {% elif row.is_lab %}
+              {% include "admin/ai/_ai_lab_row.html" with row=row %}
+              {% include "admin/ai/_ai_lab_detail.html" with row=row %}
             {% else %}
               {% include "admin/ai/_ai_log_row.html" with row=row %}
               {# Развёртка: подробная информация по записи (лениво — AJAX по первому клику). #}

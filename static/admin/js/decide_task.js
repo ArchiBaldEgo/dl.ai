@@ -101,26 +101,36 @@ function sendMessage(event) {
         return;
     }
 
-    var value = document.querySelector("#select").value;
+    var value = getSelectedModelKey();
     var language = document.querySelector("#selectLang").value;
     var input = document.getElementById("messageText");
     var progLng = getSelectorValue("selectProgLng");
     var topic = getSelectorValue("selectTheme");
     var preprompt = getSelectorValue("selectPrompt");
+    var attachment = getAttachmentPayload();
+
+    if (fileUploading) { alert(getUiString('fileUploading', "Загрузка файла…")); return; }
 
     if (!value) {
         alert(getUiString('noModelsToday', "Сегодня нет доступных моделей. Повторите позже."));
         return;
     }
 
-    if (!input.value.trim()) {
+    if (!input.value.trim() && !attachment) {
         alert(getUiString('enterMessage', "Пожалуйста, введите сообщение"));
+        return;
+    }
+
+    if (attachment && attachment.kind === 'image' && !currentModelSupportsVision()) {
+        alert(getUiString('fileRequiresVision', "Картинку можно приложить только к модели со зрением. Выберите другую модель."));
+        clearPendingFile(false);
+        updateFileUi();
         return;
     }
 
     if (!confirmTopicWithoutPreprompt()) return;
 
-    ws.send(JSON.stringify({
+    var payload = {
         type: '2',
         message: input.value,
         value: value,
@@ -130,7 +140,10 @@ function sendMessage(event) {
         topic: topic,
         preprompt: preprompt,
         nodeId: window.AI_TASK_NODE_ID || ''
-    }));
+    };
+    if (attachment) payload.file = attachment;
+    ws.send(JSON.stringify(payload));
+    if (attachment) clearPendingFile(true);
     setRequestLock(true);
     notEnter = true;
     // НЕ очищаем поле ввода в режиме «Реши задачу» — условие задачи
@@ -150,20 +163,28 @@ function simulateSend() {
         return;
     }
 
-    var value = document.querySelector("#select").value;
+    var value = getSelectedModelKey();
     var language = document.querySelector("#selectLang").value;
     var input = document.getElementById("messageText");
     var progLng = getSelectorValue("selectProgLng");
     var topic = getSelectorValue("selectTheme");
     var preprompt = getSelectorValue("selectPrompt");
+    var attachment = getAttachmentPayload();
 
-    if (!input.value.trim()) {
+    if (fileUploading) { updateVoiceStatus(getUiString('fileUploading', "Загрузка файла…")); return; }
+    if (!input.value.trim() && !attachment) {
+        return;
+    }
+    if (attachment && attachment.kind === 'image' && !currentModelSupportsVision()) {
+        updateVoiceStatus(getUiString('fileRequiresVision', ""));
+        clearPendingFile(false);
+        updateFileUi();
         return;
     }
 
     if (!confirmTopicWithoutPreprompt()) return;
 
-    ws.send(JSON.stringify({
+    var payload = {
         type: '2',
         message: input.value,
         value: value,
@@ -173,7 +194,10 @@ function simulateSend() {
         topic: topic,
         preprompt: preprompt,
         nodeId: window.AI_TASK_NODE_ID || ''
-    }));
+    };
+    if (attachment) payload.file = attachment;
+    ws.send(JSON.stringify(payload));
+    if (attachment) clearPendingFile(true);
 
     setRequestLock(true);
     notEnter = true;
@@ -407,11 +431,19 @@ document.addEventListener("DOMContentLoaded", async () => {
 // (<model>_<task_id>.<format>). Значение/текст опции берём безопасно:
 // селектора может не быть (страница без моделей).
 function selectedModelKey() {
-    var select = document.getElementById('select');
-    return select ? (select.value || '') : '';
+    // Новый UI — popup-радио; getSelectedModelKey() из ai-common.js знает и
+    // popup, и легаси #select.
+    return getSelectedModelKey();
 }
 
 function selectedModelTitle() {
+    var radio = document.querySelector(
+        '#model-select-popup-models input[name="model-select-item"]:checked');
+    if (radio) {
+        var label = radio.closest('label');
+        var span = label ? label.querySelector('span') : null;
+        return span ? (span.textContent || '').trim() : '';
+    }
     var select = document.getElementById('select');
     if (!select || select.selectedIndex < 0) return '';
     var option = select.options[select.selectedIndex];
@@ -776,6 +808,53 @@ function _resumePendingDlPoll() {
     _pollDlResult(queueId, content);
 }
 
+let popup = document.getElementById("model-select-popup");
+let availableModels = JSON.parse(document.getElementById("available-models-data").textContent);
+let filters = [];
+let modelTags = document.getElementById("model-select-popup-models").children;
+
+function updateModelList(filterName, newFilterState) {
+    if (filters.includes(filterName) && !newFilterState) {
+	filters = filters.filter(function(element) {
+	    return element !== filterName;
+	});
+    } else if (!filters.includes(filterName) && newFilterState) {
+	filters.push(filterName);
+    }
+
+    for (let i = 0; i < modelTags.length; i++) {
+	let passes = true;
+	for (filter of filters) {
+	    if (availableModels[i].capabilities[filter] !== true) passes = false;
+	}
+
+	modelTags[i].style.display = passes ? "flex" : "none";
+    }
+}
+
+document.getElementById("model-select-filter-vision").addEventListener("change", function(event) {
+    updateModelList("vision", event.target.checked);
+});
+
+document.getElementById("model-select-filter-reasoning").addEventListener("change", function(event) {
+    updateModelList("reasoning", event.target.checked);
+});
+
+document.getElementById("model-select-button").addEventListener("click", function(event) {
+    event.stopPropagation();
+    if (!popup.classList.contains("active")) {
+	popup.classList.add("active");
+    } else {
+	popup.classList.remove("active");
+    }
+});
+
+document.addEventListener("click", function(event) {
+    if (popup.classList.contains("active") && !popup.contains(event.target)) {
+	popup.classList.remove("active");
+    }
+});
+
 // === window.onload — init для decide_task ===
 window.onload = function () {
     console.log('Initializing WebSocket with client_id:', client_id);
@@ -789,6 +868,7 @@ window.onload = function () {
     updateVoiceStatus(getVoiceStatusText('ready'));
     initSelectionPersistence();
     initModelLimitsWidget();
+    initFileAttach();
 
     var speakThinkCheckbox = document.getElementById('speakThinkContent');
     if (speakThinkCheckbox) {

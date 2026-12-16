@@ -14,7 +14,7 @@ from typing import Callable, Coroutine, Dict
 
 from django.conf import settings
 
-from . import openrouter, web_deepseek, web_kimi, ollama, freepay
+from . import openrouter, web_deepseek, web_kimi, ollama
 
 Handler = Callable[..., Coroutine]
 
@@ -244,6 +244,8 @@ def _groq_models() -> Dict[str, Dict[str, object]]:
 
 def _freepay_models() -> Dict[str, Dict[str, object]]:
     """Записи реестра для FreePay (включается через AI_ENABLE_FREEPAY)."""
+    from . import freepay
+
     return {
         "FreePay_Auto": {
             "title": "FreePay Auto",

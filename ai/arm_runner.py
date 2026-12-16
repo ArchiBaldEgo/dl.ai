@@ -13,9 +13,11 @@ _prune_old_jobs (TTL 6 часов).
 import copy
 import json
 import logging
+import os
 import threading
 import time
 import uuid
+from datetime import timedelta
 from time import perf_counter
 
 logger = logging.getLogger(__name__)
@@ -23,7 +25,7 @@ logger = logging.getLogger(__name__)
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections
-from django.db.models import Value
+from django.db.models import Q, Value
 from django.db.models.functions import Coalesce, Length
 from django.utils import timezone
 
@@ -1118,6 +1120,7 @@ def _interim_live_report(job):
 
 
 def _update_job(run_id, **updates):
+    progress = None
     with _jobs_lock:
         job = _jobs.get(run_id)
         if not job:
@@ -1125,6 +1128,20 @@ def _update_job(run_id, **updates):
 
         job.update(updates)
         job["updated_at_ts"] = time.time()
+        progress = {
+            "heartbeat_at": timezone.now(),
+            "progress_done": int(job.get("completed_pairs") or 0),
+            "progress_total": int(job.get("total_pairs") or 0),
+            "current_task_name": str(job.get("current_task_name") or "")[:512],
+            "current_model_key": str(job.get("current_model_key") or "")[:128],
+        }
+    # DB-снимок прогресса — для web, когда прогон выполняет отдельный worker
+    # (в web нет in-memory job). Пишем вне _jobs_lock (лок нереентерабельный).
+    if progress:
+        try:
+            AIModelTestRun.objects.filter(run_id=run_id).update(**progress)
+        except Exception:  # noqa: BLE001 — прогресс не должен ронять прогон
+            logger.exception("ARM: не удалось сохранить прогресс run %s", run_id)
 
 
 def cancel_arm_run(run_id):
@@ -1193,12 +1210,20 @@ def pause_arm_run(run_id):
     """
     with _jobs_lock:
         job = _jobs.get(run_id)
-        if not job:
+        if job is not None:
+            job["pause_requested"] = True
+            job["paused"] = True
+            job["status"] = "paused"
+            job["updated_at_ts"] = time.time()
+
+    if job is None:
+        # Worker-прогон: локального job в web нет, пауза идёт через БД.
+        run = AIModelTestRun.objects.filter(run_id=run_id).first()
+        if run is None or run.executor != AIModelTestRun.EXECUTOR_WORKER:
             return False
-        job["pause_requested"] = True
-        job["paused"] = True
-        job["status"] = "paused"
-        job["updated_at_ts"] = time.time()
+        return AIModelTestRun.objects.filter(
+            pk=run.pk, status=AIModelTestRun.STATUS_RUNNING,
+        ).update(status=AIModelTestRun.STATUS_PAUSED) > 0
 
     AIModelTestRun.objects.filter(
         run_id=run_id, status=AIModelTestRun.STATUS_RUNNING
@@ -1210,12 +1235,19 @@ def resume_arm_run(run_id):
     """Снять паузу: воркер продолжит с СЛЕДУЮЩЕЙ пары; БД обратно в running."""
     with _jobs_lock:
         job = _jobs.get(run_id)
-        if not job:
+        if job is not None:
+            job["pause_requested"] = False
+            job["paused"] = False
+            job["status"] = "running"
+            job["updated_at_ts"] = time.time()
+
+    if job is None:
+        run = AIModelTestRun.objects.filter(run_id=run_id).first()
+        if run is None or run.executor != AIModelTestRun.EXECUTOR_WORKER:
             return False
-        job["pause_requested"] = False
-        job["paused"] = False
-        job["status"] = "running"
-        job["updated_at_ts"] = time.time()
+        return AIModelTestRun.objects.filter(
+            pk=run.pk, status=AIModelTestRun.STATUS_PAUSED,
+        ).update(status=AIModelTestRun.STATUS_RUNNING) > 0
 
     AIModelTestRun.objects.filter(
         run_id=run_id, status=AIModelTestRun.STATUS_PAUSED
@@ -1223,13 +1255,25 @@ def resume_arm_run(run_id):
     return True
 
 
+def _db_run_status(run_id):
+    """Статус ARM-прогона из БД (для worker без локального ``_jobs``)."""
+    if not run_id:
+        return ""
+    return (
+        AIModelTestRun.objects.filter(run_id=run_id)
+        .values_list("status", flat=True)
+        .first()
+        or ""
+    )
+
+
 def _is_pause_requested(run_id):
-    """Thread-safe read: пауза запрошена и ещё не снята."""
+    """Пауза запрошена: локальный флаг или DB-статус paused (worker)."""
     with _jobs_lock:
         job = _jobs.get(run_id)
-        if not job:
-            return False
-        return job.get("pause_requested", False)
+        if job is not None and job.get("pause_requested", False):
+            return True
+    return _db_run_status(run_id) == AIModelTestRun.STATUS_PAUSED
 
 
 def _wait_resume(run_id):
@@ -1238,7 +1282,12 @@ def _wait_resume(run_id):
     Возвращает True — продолжать цикл модели; False — отмена пришла на
     паузе (и в ожидании сна): цикл модели прерывается.
     """
+    last_beat = 0.0
     while _is_pause_requested(run_id):
+        now = time.monotonic()
+        if now - last_beat > 30:
+            AIModelTestRun.objects.filter(run_id=run_id).update(heartbeat_at=timezone.now())
+            last_beat = now
         time.sleep(1.0)
         if _is_cancel_requested(run_id):
             return False
@@ -1246,12 +1295,12 @@ def _wait_resume(run_id):
 
 
 def _is_cancel_requested(run_id):
-    """Check if cancellation was requested for this job (thread-safe read)."""
+    """Отмена: локальный флаг или DB-статус cancelled (worker)."""
     with _jobs_lock:
         job = _jobs.get(run_id)
-        if not job:
-            return False
-        return job.get("cancel_requested", False)
+        if job is not None and job.get("cancel_requested", False):
+            return True
+    return _db_run_status(run_id) == AIModelTestRun.STATUS_CANCELLED
 
 
 def _save_batch_task_solution(*, task, model, code, dl_comment, file_extension, topic_name,
@@ -1937,7 +1986,7 @@ def _extract_code_pipeline(text, file_extension, apply_alt_cut=True):
     return ""
 
 
-def _test_solution_on_dl(session_id, node_id, code, file_extension, max_polls=30, poll_interval=3.0, task_id=0, run_id=None, course_id=None, delta="", file_name=""):
+def _test_solution_on_dl(session_id, node_id, code, file_extension, max_polls=30, poll_interval=3.0, task_id=0, run_id=None, course_id=None, delta="", file_name="", cancel_check=None):
     """Send code to DL for real testing and poll for the result.
 
     Returns a dict:
@@ -1961,6 +2010,10 @@ def _test_solution_on_dl(session_id, node_id, code, file_extension, max_polls=30
     ``course_id`` (опционально) — если передан, перед send-solution вызывается
     ``ensure_course_session`` для активации курса в сессии DL (иначе send-solution
     отдаёт 400 при courseID=0 в сессии).
+
+    ``cancel_check`` (опционально) — вызываемый без аргументов предикат
+    «пора остановиться». Проверяется в цикле поллинга; используется
+    лабораторией промптов (у неё свои pause/cancel-флаги, не ARM-``_jobs``).
 
     ``delta`` (опционально) — тестирующая машина (Дельта): ID или ТОЧНОЕ
     название (контракт DL v1.4.2). ``file_name`` (опционально) — имя
@@ -2065,6 +2118,10 @@ def _test_solution_on_dl(session_id, node_id, code, file_extension, max_polls=30
             result["submit_error"] = "cancelled"
             result["cancelled"] = True
             return result
+        if cancel_check is not None and cancel_check():
+            result["submit_error"] = "cancelled"
+            result["cancelled"] = True
+            return result
         time.sleep(poll_interval)
         try:
             poll_resp = get_solution_result_from_dl(session_id, queue_id)
@@ -2081,7 +2138,7 @@ def _test_solution_on_dl(session_id, node_id, code, file_extension, max_polls=30
         is_finished = poll_resp.get("isFinished")
         comment = poll_resp.get("comment", "") or ""
         # Машина (Дельта), на которой идёт/шла проверка: deltaId/deltaName
-        # (dl-rest-api.json, GetResultResponse). 0/"" — машина ещё не назначена.
+        # (docs/dl-rest-api.json, GetResultResponse). 0/"" — машина ещё не назначена.
         try:
             result["delta_id"] = int(poll_resp.get("deltaId") or 0)
         except (TypeError, ValueError):
@@ -2152,6 +2209,7 @@ def _prepare_batch_run(
     prompt_name, topic_id, topic_name, run_params, rerun, rerun_pairs,
     start_time, run_name="", save_solutions=False, delta="", file_name="",
     run_type=AIModelTestRun.RUN_TYPE_BATCH, prompt_attempts=0,
+    use_solution_examples=True,
 ):
     """Однопоточная подготовка batch-прогона (фаза воркера до model-потоков).
 
@@ -2194,24 +2252,34 @@ def _prepare_batch_run(
             if is_prompt_debug
             else f"Batch solve: {len(node_ids)} задач × {len(ordered_models)} моделей"
         )
-        test_run = AIModelTestRun.objects.create(
-            run_id=run_id,
-            run_type=run_type,
-            user=user,
-            status=AIModelTestRun.STATUS_RUNNING,
-            started_at=start_time,
-            message=run_message,
-            total_models=len(ordered_models),
-            programming_language_id=programming_language_id,
-            programming_language_name=programming_language_name or "",
-            topic_id=topic_id,
-            topic_name=topic_name or "",
-            prompt_id=prompt_id,
-            prompt_name=prompt_name or "",
-            course_id=course_id or None,
-            run_params=run_params or {},
-            run_name=(run_name or "")[:255],
-        )
+        run_values = {
+            "run_type": run_type,
+            "user": user,
+            "status": AIModelTestRun.STATUS_RUNNING,
+            "started_at": start_time,
+            "finished_at": None,
+            "message": run_message,
+            "error_message": "",
+            "total_models": len(ordered_models),
+            "programming_language_id": programming_language_id,
+            "programming_language_name": programming_language_name or "",
+            "topic_id": topic_id,
+            "topic_name": topic_name or "",
+            "prompt_id": prompt_id,
+            "prompt_name": prompt_name or "",
+            "course_id": course_id or None,
+            "run_params": run_params or {},
+            "run_name": (run_name or "")[:255],
+            "heartbeat_at": timezone.now(),
+            "progress_total": len(node_ids) * len(ordered_models),
+        }
+        test_run = AIModelTestRun.objects.filter(run_id=run_id).first()
+        if test_run is None:
+            test_run = AIModelTestRun.objects.create(run_id=run_id, **run_values)
+        else:
+            # Run уже создан web-процессом перед постановкой в очередь.
+            AIModelTestRun.objects.filter(pk=test_run.pk).update(**run_values)
+            test_run.refresh_from_db()
     state["test_run"] = test_run
     if run_type == AIModelTestRun.RUN_TYPE_PROMPT_DEBUG:
         log_mode = AIRequestLog.MODE_PROMPT_DEBUG
@@ -2404,7 +2472,9 @@ def _prepare_batch_run(
     # (не N запросов к TaskSolution). Код берётся из ранее принятого решения
     # ТОГО ЖЕ языка и темы; текущая задача исключается. «Отладка промтов»
     # примеров не получает — её промпт изменяется и проверяется отдельно.
-    if batch_snapshot:
+    # Чекбокс оператора «учитывать решённые задачи» может отключить примеры
+    # полностью — тогда модели получают только промпт и условие.
+    if batch_snapshot and use_solution_examples:
         from .services.solution_cache import find_topic_example
 
         fewshot_cache: dict = {}
@@ -2491,6 +2561,9 @@ def _prepare_batch_run(
         "ui_language": ui_language,
         "dl_test": dl_test,
         "save_solutions": bool(save_solutions),
+        # Учитывать ли решённые задачи/опыт прогона в промпте пары: False —
+        # каждая модель получает только промпт и условие задачи.
+        "use_solution_examples": bool(use_solution_examples),
         "delta": delta or "",
         "file_name": file_name or "",
         "programming_language_id": programming_language_id,
@@ -2541,6 +2614,7 @@ def _run_batch_job_worker(
     rerun_pairs=None,
     run_type=AIModelTestRun.RUN_TYPE_BATCH,
     prompt_attempts=0,
+    use_solution_examples=True,
 ):
     """Daemon worker for a batch-solve run.
 
@@ -2570,6 +2644,13 @@ def _run_batch_job_worker(
     start_time = timezone.now()
     state = {}
     try:
+        if _is_cancel_requested(run_id):
+            AIModelTestRun.objects.filter(run_id=run_id).update(
+                status=AIModelTestRun.STATUS_CANCELLED,
+                finished_at=timezone.now(),
+                error_message="Прервано пользователем",
+            )
+            return
         ctx = _prepare_batch_run(
             state, run_id, node_ids, ordered_models, user_id, session_id,
             ui_language=ui_language, dl_test=dl_test, prompt_id=prompt_id,
@@ -2582,6 +2663,7 @@ def _run_batch_job_worker(
             start_time=start_time, run_name=run_name,
             save_solutions=save_solutions, delta=delta, file_name=file_name,
             run_type=run_type, prompt_attempts=prompt_attempts,
+            use_solution_examples=use_solution_examples,
         )
         if ctx is None:
             return
@@ -4348,7 +4430,12 @@ def _run_batch_model_loop(ctx, model, model_index, dl_lock):
     run_id = ctx["run_id"]
     processor = _PAIR_PROCESSORS.get(ctx.get("run_type"), _process_batch_pair)
     # Память прогона — только batch (у «Отладки промтов» свой сценарий).
-    memory_enabled = ctx.get("run_type") == AIModelTestRun.RUN_TYPE_BATCH
+    # Чекбокс «учитывать решённые задачи» снят → контекст не подмешиваем
+    # вовсе: модели получают только промпт и условие задачи.
+    memory_enabled = (
+        ctx.get("run_type") == AIModelTestRun.RUN_TYPE_BATCH
+        and ctx.get("use_solution_examples", True)
+    )
     ui_language = ctx.get("ui_language") or "Русский"
     memory_entries: list = []
     try:
@@ -4449,6 +4536,8 @@ def _finalize_batch_run(ctx, *, record_stats, rerun, rerun_pairs):
     # перезапуска, а вердикты вливались в тот же прогон (update_or_create).
     results = []
     db_results = _batch_results_from_db(test_run) if rerun else []
+    # Отмена worker-прогона приходит из web через БД, а не через локальный job.
+    db_cancelled = _db_run_status(run_id) == AIModelTestRun.STATUS_CANCELLED
     with _jobs_lock:
         job = _jobs.get(run_id)
         evicted = job is None
@@ -4456,7 +4545,7 @@ def _finalize_batch_run(ctx, *, record_stats, rerun, rerun_pairs):
             # cancel_arm_run мог уже перевести job в cancelled (мгновенный
             # flip). Не перетираем отмену обратно в completed — сохраняем
             # cancelled, чтобы UI корректно показал «Прервано».
-            was_cancelled = job.get("cancelled", False)
+            was_cancelled = job.get("cancelled", False) or db_cancelled
             # Строки-заглушки «выполняется…» (пара стартовала, но результат не
             # отдан — отмена/сбой цикла) в завершённом прогоне не остаются:
             # иначе карточка вечно показывала бы решающуюся пару. Строки с
@@ -4807,7 +4896,45 @@ def _batch_results_from_db(test_run, light=False):
     return results
 
 
-def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_language="Русский", dl_test=True, prompt_id=None, course_id=None, solve_file_extension="", solve_prog_lang_name="", programming_language_id=None, programming_language_name="", prompt_name="", topic_id=None, topic_name="", record_stats=False, run_name="", save_solutions=False, delta="", file_name="", run_type=AIModelTestRun.RUN_TYPE_BATCH, prompt_attempts=0):
+def _make_batch_job(
+    *, run_id, user_id, run_type, prompt_attempts, ordered_models, total_pairs,
+    run_name, topic_id, topic_name, run_params, now_ts, executor="inline",
+):
+    """Живой job-словарь batch-прогона (общий для web и worker)."""
+    return {
+        "run_id": run_id,
+        "user_id": user_id,
+        "run_type": run_type,
+        "prompt_attempts": int(prompt_attempts or 0),
+        "status": "running",
+        "error_message": "",
+        "cancel_requested": False,
+        "cancelled": False,
+        "pause_requested": False,
+        "paused": False,
+        "executor": executor,
+        "total_models": len(ordered_models),
+        "total_pairs": total_pairs,
+        "completed_pairs": 0,
+        "completed_models": 0,
+        "current_model_key": ordered_models[0]["key"] if ordered_models else "",
+        "current_model_title": ordered_models[0]["title"] if ordered_models else "",
+        "current_task_node_id": "",
+        "current_task_name": "",
+        "model_progress": [],
+        "results": [],
+        "report": None,
+        "log_lines": [],
+        "run_name": (run_name or "").strip(),
+        "topic_id": topic_id,
+        "topic_name": (topic_name or "").strip(),
+        "run_params": run_params,
+        "created_at_ts": now_ts,
+        "updated_at_ts": now_ts,
+    }
+
+
+def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_language="Русский", dl_test=True, prompt_id=None, course_id=None, solve_file_extension="", solve_prog_lang_name="", programming_language_id=None, programming_language_name="", prompt_name="", topic_id=None, topic_name="", record_stats=False, run_name="", save_solutions=False, delta="", file_name="", run_type=AIModelTestRun.RUN_TYPE_BATCH, prompt_attempts=0, executor="auto", use_solution_examples=True):
     """Запускает batch-solve ARM: задачи из DL дерева × модели в фоновом потоке.
 
     ``run_type`` — ``batch`` (пакетное решение) или ``prompt_debug`` (отладка
@@ -4865,6 +4992,7 @@ def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_langu
         "topic_id": topic_id,
         "record_stats": bool(record_stats),
         "save_solutions": bool(save_solutions),
+        "use_solution_examples": bool(use_solution_examples),
         "run_name": (run_name or "").strip(),
         "delta": (delta or "").strip(),
         "file_name": (file_name or "").strip(),
@@ -4875,42 +5003,99 @@ def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_langu
     run_id = uuid.uuid4().hex
     now_ts = time.time()
     total_pairs = len(node_ids) * len(ordered_models)
-    job = {
+    payload = {
+        # run_id обязателен: web только ставит задание в очередь, а worker
+        # восстанавливает по нему AIModelTestRun/heartbeat (_execute читает
+        # payload["run_id"]). Без него задание падало KeyError'ом.
         "run_id": run_id,
+        "node_ids": [int(n) for n in node_ids],
+        "model_keys": [m["key"] for m in ordered_models],
         "user_id": user_id,
+        "session_id": session_id,
+        "ui_language": ui_language,
+        "dl_test": bool(dl_test),
+        "prompt_id": prompt_id,
+        "course_id": course_id,
+        "solve_file_extension": solve_file_extension,
+        "solve_prog_lang_name": solve_prog_lang_name,
+        "programming_language_id": programming_language_id,
+        "programming_language_name": programming_language_name,
+        "prompt_name": prompt_name,
+        "topic_id": topic_id,
+        "topic_name": topic_name,
+        "run_params": run_params,
+        "record_stats": bool(record_stats),
+        "run_name": (run_name or "").strip(),
+        "save_solutions": bool(save_solutions),
+        "use_solution_examples": bool(use_solution_examples),
+        "delta": (delta or "").strip(),
+        "file_name": (file_name or "").strip(),
         "run_type": run_type,
         "prompt_attempts": int(prompt_attempts or 0),
-        "status": "running",
-        "error_message": "",
-        "cancel_requested": False,
-        "cancelled": False,
-        "pause_requested": False,
-        "paused": False,
-        "total_models": len(ordered_models),
-        "total_pairs": total_pairs,
-        "completed_pairs": 0,
-        "completed_models": 0,
-        "current_model_key": ordered_models[0]["key"],
-        "current_model_title": ordered_models[0]["title"],
-        "current_task_node_id": "",
-        "current_task_name": "",
-        # Per-model прогресс заполняет воркер в _prepare_batch_run (здесь —
-        # плейсхолдер, чтобы потребители снапшотов не увидели absent-ключ).
-        "model_progress": [],
-        "results": [],
-        "report": None,
-        # Журнал прогона (события: сбои модели и повторы) — в живом
-        # снапшоте и в отчёте прогона.
-        "log_lines": [],
-        "run_name": (run_name or "").strip(),
-        # Тема прогона (запасная тема для задач без своей) — нужна живому
-        # отчёту, чтобы отметить унаследованные темы.
-        "topic_id": topic_id,
-        "topic_name": (topic_name or "").strip(),
-        "run_params": run_params,
-        "created_at_ts": now_ts,
-        "updated_at_ts": now_ts,
     }
+
+    requested_executor = (executor or "auto").strip().lower()
+    if requested_executor not in ("auto", "inline", "worker"):
+        requested_executor = "auto"
+    if requested_executor == "auto":
+        worker_enabled = (
+            os.getenv("AI_ARM_WORKER", "").strip().lower()
+            in {"1", "true", "yes", "on"}
+        )
+        if worker_enabled:
+            from .services.job_queue import worker_alive
+
+            requested_executor = "worker" if worker_alive("arm") else "inline"
+        else:
+            requested_executor = "inline"
+
+    if requested_executor == "worker":
+        from .services.job_queue import enqueue
+
+        user, _username, _external_id, _full_name = _resolve_user(user_id)
+        run_message = (
+            f"Prompt debug: {len(node_ids)} задач × {len(ordered_models)} моделей, "
+            f"попыток на пару: {prompt_attempts}"
+            if run_type == AIModelTestRun.RUN_TYPE_PROMPT_DEBUG
+            else f"Batch solve: {len(node_ids)} задач × {len(ordered_models)} моделей"
+        )
+        AIModelTestRun.objects.update_or_create(
+            run_id=run_id,
+            defaults={
+                "run_type": run_type,
+                "user": user,
+                "status": AIModelTestRun.STATUS_RUNNING,
+                "started_at": timezone.now(),
+                "message": run_message,
+                "total_models": len(ordered_models),
+                "programming_language_id": programming_language_id,
+                "programming_language_name": programming_language_name or "",
+                "topic_id": topic_id,
+                "topic_name": topic_name or "",
+                "prompt_id": prompt_id,
+                "prompt_name": prompt_name or "",
+                "course_id": course_id or None,
+                "run_params": run_params or {},
+                "run_name": (run_name or "")[:255],
+                "executor": AIModelTestRun.EXECUTOR_WORKER,
+                "heartbeat_at": timezone.now(),
+                "progress_total": total_pairs,
+            },
+        )
+        if enqueue(payload, queue="arm"):
+            return run_id, ""
+        # Redis недоступен — выполняем inline, не оставляем run в очереди.
+        AIModelTestRun.objects.filter(run_id=run_id).update(
+            executor=AIModelTestRun.EXECUTOR_INLINE,
+        )
+
+    job = _make_batch_job(
+        run_id=run_id, user_id=user_id, run_type=run_type,
+        prompt_attempts=prompt_attempts, ordered_models=ordered_models,
+        total_pairs=total_pairs, run_name=run_name, topic_id=topic_id,
+        topic_name=topic_name, run_params=run_params, now_ts=now_ts,
+        executor=AIModelTestRun.EXECUTOR_INLINE,
+    )
     with _jobs_lock:
         _prune_old_jobs(now_ts)
         _jobs[run_id] = job
@@ -4918,7 +5103,10 @@ def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_langu
     worker = threading.Thread(
         target=_run_batch_job_worker,
         args=(run_id, node_ids, ordered_models, user_id, session_id),
-        kwargs={"ui_language": ui_language, "dl_test": dl_test, "prompt_id": prompt_id, "course_id": course_id, "solve_file_extension": solve_file_extension, "solve_prog_lang_name": solve_prog_lang_name, "programming_language_id": programming_language_id, "programming_language_name": programming_language_name, "prompt_name": prompt_name, "topic_id": topic_id, "topic_name": topic_name, "run_params": run_params, "record_stats": record_stats, "run_name": (run_name or "").strip(), "save_solutions": bool(save_solutions), "delta": (delta or "").strip(), "file_name": (file_name or "").strip(), "run_type": run_type, "prompt_attempts": int(prompt_attempts or 0)},
+        kwargs={key: value for key, value in payload.items() if key not in (
+            # run_id/node_ids/model_keys/user_id/session_id переданы позиционно.
+            "run_id", "node_ids", "model_keys", "user_id", "session_id",
+        )},
         name=f"arm-batch-run-{run_id[:8]}",
         daemon=True,
     )
@@ -5082,6 +5270,9 @@ def start_batch_rerun_pairs(run_id, user_id, session_id):
             "record_stats": bool(form_params.get("record_stats")),
             "run_name": rerun_run_name,
             "save_solutions": bool(form_params.get("save_solutions")),
+            # Перезапуск нерешённых пар сохраняет выбор оператора: брать ли
+            # примеры решённых задач/опыт прогона в промпт.
+            "use_solution_examples": bool(form_params.get("use_solution_examples", True)),
             # Машина проверки и имя файла — из снимка запуска: перезапуск
             # нерешённых пар идёт на той же Дельте, что и исходный прогон.
             "delta": form_params.get("delta") or "",
@@ -5124,6 +5315,11 @@ def _snapshot_from_test_run(test_run, light_results=False):
             # Per-model прогресс — только из живого job (в БД его нет); при
             # пустом/завершённом прогоне остаётся пустым списком.
             model_progress = job.get("model_progress") or []
+    # Worker-прогон: in-memory job живёт в другом процессе — прогресс из БД.
+    if not current_key:
+        current_key = test_run.current_model_key or ""
+    if not current_task_name:
+        current_task_name = test_run.current_task_name or ""
 
     if is_batch:
         results = _batch_results_from_db(test_run, light=light_results)
@@ -5155,6 +5351,7 @@ def _snapshot_from_test_run(test_run, light_results=False):
             _attach_prompt_debug_report(report, results, stats=saved_pd or None)
         is_failed = test_run.status == AIModelTestRun.STATUS_FAILED
         total_pairs = (test_run.report or {}).get("total_pairs") if test_run.report else None
+        completed_pairs = max(len(results), test_run.progress_done or 0)
         return {
             "run_id": test_run.run_id,
             "run_type": test_run.run_type,
@@ -5162,8 +5359,8 @@ def _snapshot_from_test_run(test_run, light_results=False):
             "error_message": test_run.error_message or ("Batch solve завершился с ошибкой" if is_failed else ""),
             "run_name": test_run.run_name or (test_run.run_params or {}).get("run_name", ""),
             "total_models": test_run.total_models or 0,
-            "total_pairs": total_pairs or len(results),
-            "completed_pairs": len(results),
+            "total_pairs": test_run.progress_total or total_pairs or len(results),
+            "completed_pairs": completed_pairs,
             "current_model_key": current_key,
             "current_model_title": current_title,
             "current_task_node_id": current_task_node_id,
@@ -5173,7 +5370,10 @@ def _snapshot_from_test_run(test_run, light_results=False):
             "report": report,
             "run_params": test_run.run_params or {},
             "created_at_ts": test_run.started_at.timestamp() if test_run.started_at else 0.0,
-            "updated_at_ts": test_run.finished_at.timestamp() if test_run.finished_at else 0.0,
+            "updated_at_ts": (
+                test_run.finished_at.timestamp() if test_run.finished_at
+                else (test_run.heartbeat_at.timestamp() if test_run.heartbeat_at else 0.0)
+            ),
         }
 
     results_qs = test_run.results.all().order_by("model_title")
@@ -5230,6 +5430,47 @@ def _mark_orphaned_run_failed(test_run):
     test_run.finished_at = now
     test_run.error_message = "Процесс потерян (перезапуск сервера)"
     return test_run
+
+
+def reap_lost_worker_runs(queue: str = "arm", older_than_seconds: int = 900) -> int:
+    """Пометить worker-прогоны, которых уже нет в очереди и нет heartbeat.
+
+    При пересоздании контейнера задание может потеряться между Redis и БД:
+    ``status=running`` висит вечно, пока пользователь не откроет страницу
+    прогона. Вызывается при старте ARM-воркера после ``requeue_processing``.
+    """
+    from .services.job_queue import queued_ids
+
+    cutoff = timezone.now() - timedelta(seconds=max(60, int(older_than_seconds)))
+    stale = (
+        AIModelTestRun.objects
+        .filter(
+            status=AIModelTestRun.STATUS_RUNNING,
+            executor=AIModelTestRun.EXECUTOR_WORKER,
+        )
+        .filter(
+            Q(heartbeat_at__lt=cutoff)
+            | Q(heartbeat_at__isnull=True, started_at__lt=cutoff)
+        )
+        .values_list("run_id", flat=True)
+    )
+    queued = queued_ids(queue)
+    if queued is None:
+        # Redis недоступен — не рискуем помечать живые прогоны потерянными.
+        return 0
+    lost = [run_id for run_id in stale if run_id not in queued]
+    if not lost:
+        return 0
+    updated = AIModelTestRun.objects.filter(
+        run_id__in=lost, status=AIModelTestRun.STATUS_RUNNING,
+    ).update(
+        status=AIModelTestRun.STATUS_FAILED,
+        finished_at=timezone.now(),
+        error_message="Процесс потерян (worker перезапущен)",
+    )
+    if updated:
+        logger.warning("ARM worker: помечено потерянных прогонов: %s", updated)
+    return updated
 
 
 def get_latest_batch_run_snapshot(user_id, light_results=False,
@@ -5357,8 +5598,16 @@ def get_arm_run_snapshot(run_id, light_results=False):
     # In-memory job нет, а прогон ещё RUNNING — осиротевший (рестарт/падение
     # воркера). Самоисцеление: помечаем FAILED, чтобы фронтенд вышел из
     # «выполняется» и кнопка/спиннер сбросились.
+    # Осиротевшим считаем только RUNNING: PAUSED — это осознанное состояние
+    # пользователя, фронтенд должен видеть «пауза» (старое поведение).
     if test_run.status == AIModelTestRun.STATUS_RUNNING:
-        test_run = _mark_orphaned_run_failed(test_run)
+        if test_run.executor == AIModelTestRun.EXECUTOR_WORKER:
+            beat = test_run.heartbeat_at or test_run.started_at
+            age = (timezone.now() - beat).total_seconds() if beat else 0
+            if age > 900:
+                test_run = _mark_orphaned_run_failed(test_run)
+        else:
+            test_run = _mark_orphaned_run_failed(test_run)
     return _snapshot_from_test_run(test_run, light_results=light_results)
 
 
@@ -5408,4 +5657,39 @@ def list_user_runs(user_id, since_ts=0.0):
                 "created_at_ts": float(job.get("created_at_ts") or 0.0),
                 "updated_at_ts": float(job.get("updated_at_ts") or 0.0),
             })
+
+    # Worker-прогоны живут в БД: в web нет их in-memory job.
+    seen = {item["run_id"] for item in runs}
+    for run in (
+        AIModelTestRun.objects.filter(
+            user_id=user_id,
+            executor=AIModelTestRun.EXECUTOR_WORKER,
+            status__in=(AIModelTestRun.STATUS_RUNNING, AIModelTestRun.STATUS_PAUSED),
+        )
+        .order_by("-started_at")[:20]
+    ):
+        if run.run_id in seen:
+            continue
+        is_batch = run.run_type in (
+            AIModelTestRun.RUN_TYPE_BATCH, AIModelTestRun.RUN_TYPE_PROMPT_DEBUG,
+        )
+        runs.append({
+            "run_id": run.run_id,
+            "run_type": run.run_type,
+            "page_url": (
+                "/ai/admin/arm/prompt-debug/"
+                if run.run_type == AIModelTestRun.RUN_TYPE_PROMPT_DEBUG
+                else "/ai/admin/arm/solve/" if is_batch else ""
+            ),
+            "name": run.run_name or "",
+            "status": run.status,
+            "completed": run.progress_done or 0,
+            "total": run.progress_total or 0,
+            "current": run.current_task_name or "",
+            "created_at_ts": run.started_at.timestamp() if run.started_at else 0.0,
+            "updated_at_ts": (
+                run.heartbeat_at.timestamp() if run.heartbeat_at
+                else (run.started_at.timestamp() if run.started_at else 0.0)
+            ),
+        })
     return runs
