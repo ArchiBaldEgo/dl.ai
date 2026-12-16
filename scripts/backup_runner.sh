@@ -67,20 +67,38 @@ tg_api() {
 do_backup() {
     local TIMESTAMP=$(date -u +"%Y%m%d_%H%M%S")
     local BACKUP_FILE="$BACKUP_DIR/dl_ai_db_${TIMESTAMP}.sql.gz"
+    local RAW_BACKUP="$BACKUP_DIR/.dl_ai_db_${TIMESTAMP}.raw.sql.gz"
 
-    # === 1. Дамп БД ===
+    # === 1. Дамп БД → санитайзер (без сессий и админ-учёток) ===
     log "Starting DB dump → $BACKUP_FILE"
-    docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" --no-owner --no-acl 2>>"$LOG_FILE" | gzip > "$BACKUP_FILE"
+    docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" --no-owner --no-acl 2>>"$LOG_FILE" | gzip > "$RAW_BACKUP"
 
-    if [ ! -s "$BACKUP_FILE" ]; then
+    if [ ! -s "$RAW_BACKUP" ]; then
         log "ERROR: Backup file is empty — pg_dump failed"
-        rm -f "$BACKUP_FILE"
+        rm -f "$RAW_BACKUP" "$BACKUP_FILE"
         return 1
     fi
 
     # Целостность: pg_dump мог умереть посередине — обрезанный архив не шлём.
-    if ! gzip -t "$BACKUP_FILE" 2>>"$LOG_FILE"; then
-        log "ERROR: gzip -t failed — дамп обрезан, файл удалён: $BACKUP_FILE"
+    if ! gzip -t "$RAW_BACKUP" 2>>"$LOG_FILE"; then
+        log "ERROR: gzip -t failed — дамп обрезан, файл удалён: $RAW_BACKUP"
+        rm -f "$RAW_BACKUP" "$BACKUP_FILE"
+        return 1
+    fi
+
+    # Санитайзер: убирает django_session (сырые DLSID) и учётки
+    # staff/superuser, обнуляя ссылки на них. Дампы уходят разработчикам.
+    if ! DB_CONTAINER="$DB_CONTAINER" DB_USER="$DB_USER" \
+        "$PROJECT_DIR/scripts/db_backup_sanitize.sh" "$RAW_BACKUP" "$BACKUP_FILE" \
+        >>"$LOG_FILE" 2>&1; then
+        log "ERROR: sanitize failed — бэкап удалён: $BACKUP_FILE"
+        rm -f "$RAW_BACKUP" "$BACKUP_FILE"
+        return 1
+    fi
+    rm -f "$RAW_BACKUP"
+
+    if [ ! -s "$BACKUP_FILE" ]; then
+        log "ERROR: санитизированный бэкап пуст: $BACKUP_FILE"
         rm -f "$BACKUP_FILE"
         return 1
     fi

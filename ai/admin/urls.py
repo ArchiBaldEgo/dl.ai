@@ -45,6 +45,7 @@ from .batch_check import (
 )
 from .check_ai import admin_check_ai_view
 from .db_transfer import admin_db_transfer_view
+from .db_backups import admin_db_backup_download_view, admin_db_backups_view
 from .dl_api_requests import (
     admin_dl_api_request_create_view,
     admin_dl_api_request_update_view,
@@ -230,6 +231,13 @@ def get_ai_admin_urls():
         # «Перенос БД» — установка/обновление локальной базы из дампа.
         # Открыт только суперюзеру и только когда перенос разрешён (DEBUG/флаг).
         path("db-transfer/", ai_admin_site.admin_view(admin_db_transfer_view), name="ai_db_transfer"),
+        # «Бэкапы БД» — скачивание резервных копий (суперюзер / «Разработчик»).
+        path("db-backups/", ai_admin_site.admin_view(admin_db_backups_view), name="ai_db_backups"),
+        path(
+            "db-backups/<str:filename>/download/",
+            ai_admin_site.admin_view(admin_db_backup_download_view),
+            name="ai_db_backup_download",
+        ),
         path(
             "updates/<int:log_id>/hide/",
             ai_admin_site.admin_view(admin_update_hide_view),

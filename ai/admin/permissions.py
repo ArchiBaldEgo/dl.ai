@@ -497,6 +497,21 @@ def can_edit_access_groups(request):
     return not is_viewing_as_guest(request)
 
 
+def can_access_db_backups(request):
+    """«Бэкапы БД»: суперюзер ИЛИ ключ page.db_backups.
+
+    Страница отдаёт полные дампы базы (в них персональные данные и хэши
+    паролей), поэтому ключ выдан только встроенной группе «Разработчик»
+    (миграция 0114) — staff без неё доступа не получает. Дальше ключ
+    управляется на странице «Группы доступа»; режим «Посмотреть как…»
+    считается по ключам выбранной группы.
+    """
+    user = getattr(request, "user", None)
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    return user_has_key(user, "page.db_backups")
+
+
 def can_access_updates(request):
     """«Обновления»: staff/superuser ИЛИ ключ page.updates."""
     if not request.user.is_authenticated:

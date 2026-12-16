@@ -18445,7 +18445,10 @@ class AIAccessGroupsAdminTests(_AdminViewRequestMixin, TestCase):
              "page.prompt_admin", "page.test_console",
              "page.tasks", "page.logs_own", "page.updates",
              "page.user_models", "page.tokens", "page.dl_api_requests",
-             "page.prompt_lab", "docs.developer", "action.task_reorder"},
+             "page.prompt_lab", "docs.developer", "action.task_reorder",
+             # 0114: «Бэкапы БД» — полные дампы только «Разработчику»
+             # (и суперюзеру), «Разработчику промптов» — нет.
+             "page.db_backups"},
         )
         # Базовые права (BASELINE_ACCESS_KEYS): seeds групп могли и не менять
         # — baseline выдаётся В КОДЕ любому с page.admin, а не сидами.

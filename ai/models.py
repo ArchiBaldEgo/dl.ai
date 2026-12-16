@@ -2800,6 +2800,44 @@ class AIDLApiRequest(models.Model):
         return f"{who}: {self.description[:60]}"
 
 
+class AIDbBackupDownload(models.Model):
+    """Отчёт о скачивании резервной копии БД через админку.
+
+    Хранит снимок «кто, когда, какую версию скачал»: поля личности
+    дублируются строками, чтобы отчёт оставался читаемым даже после
+    удаления пользователя (FK при этом обнуляется).
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="ai_db_backup_downloads",
+        verbose_name="Пользователь",
+    )
+    external_user_id = models.CharField(
+        max_length=255, blank=True, default="",
+        verbose_name="ID пользователя dl.gsu.by",
+    )
+    username = models.CharField(max_length=255, blank=True, default="", verbose_name="Логин")
+    user_full_name = models.CharField(max_length=500, blank=True, default="", verbose_name="ФИО")
+    filename = models.CharField(max_length=255, verbose_name="Файл бэкапа")
+    downloaded_at = models.DateTimeField(
+        auto_now_add=True, db_index=True, verbose_name="Когда скачал",
+    )
+
+    class Meta:
+        db_table = "ai_db_backup_download"
+        verbose_name = "Скачивание бэкапа БД"
+        verbose_name_plural = "Скачивания бэкапов БД"
+        ordering = ("-downloaded_at", "-id")
+
+    def __str__(self) -> str:
+        who = self.user_full_name or self.username or self.external_user_id or "—"
+        return f"{who}: {self.filename}"
+
+
 # ФИО -> Email
 class UserToEmailDictionary(models.Model):
     """Справочник: ФИО разработчика → email."""
