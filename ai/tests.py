@@ -8085,7 +8085,7 @@ class OllamaHandlerTests(SimpleTestCase):
             self.assertIs(kwargs.get("stream"), True)
 
     async def test_deepseek_v4_1_flash_uses_cloud_model_id(self):
-        """DeepSeek 4.1 Flash ходит через ollama.chat с model='deepseek-v4.1-flash:cloud'."""
+        """DeepSeek 4.1 Flash ходит через ollama.chat с model='deepseek-v4.1-flash:1214-cloud'."""
         from ai.model_clients import ollama
         with patch("ai.model_clients.ollama.OLLAMA_API_KEY", "test-key"), \
              patch("ai.model_clients.ollama.OLLAMA_HOST", "https://ollama.com"), \
@@ -8097,7 +8097,7 @@ class OllamaHandlerTests(SimpleTestCase):
             result = await deepseek_flash("hi", "client")
             self.assertEqual(result, ("ok", 1, False, False, 0))
             _, kwargs = mock_client.chat.call_args
-            self.assertEqual(kwargs.get("model"), "deepseek-v4.1-flash:cloud")
+            self.assertEqual(kwargs.get("model"), "deepseek-v4.1-flash:1214-cloud")
 
     async def test_gpt_oss_cloud_model_ids(self):
         """gpt-oss ходит через ollama.chat с model='gpt-oss:<size>b-cloud'."""
@@ -29550,7 +29550,7 @@ class PromptLabAdminTests(_AdminViewRequestMixin, TestCase):
         source = get_template(
             "admin/ai/prompt_lab.html",
         ).template.source
-        self.assertIn("prompt_lab/index.css' %}?v=8", source)
+        self.assertIn("prompt_lab/index.css' %}?v=9", source)
         css = (
             Path(settings.BASE_DIR) / "static/admin/ai/prompt_lab/index.css"
         ).read_text(encoding="utf-8")

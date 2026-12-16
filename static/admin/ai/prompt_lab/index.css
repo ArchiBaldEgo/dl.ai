@@ -279,6 +279,24 @@ progress#labProgressBar {
   background: var(--darkened-bg);
 }
 .lab-dl-tree:empty { display: none; }
+.dl-tree-toolbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 2px 0 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--hairline-color);
+  font-size: 12px;
+  color: var(--body-quiet-color);
+}
+.dl-tree-select-all {
+  display: inline-flex; align-items: center; gap: 5px;
+  cursor: pointer; color: var(--body-fg);
+}
+.dl-tree-action {
+  font-size: 12px; padding: 1px 7px; cursor: pointer;
+  background: var(--darkened-bg); color: var(--body-fg);
+  border: 1px solid var(--border-color); border-radius: 4px;
+}
+.dl-tree-count { margin-left: auto; }
 .lab-case-tree { margin: 0; }
 .lab-case-tree .arm-tree-task { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
 .lab-case-tree .arm-tree-task-name { font-size: 13px; }

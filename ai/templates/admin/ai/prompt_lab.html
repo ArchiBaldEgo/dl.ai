@@ -5,7 +5,7 @@
 
 {% block extrastyle %}
   {{ block.super }}
-  <link rel="stylesheet" href="{% static 'admin/ai/prompt_lab/index.css' %}?v=8">
+  <link rel="stylesheet" href="{% static 'admin/ai/prompt_lab/index.css' %}?v=9">
   <link rel="stylesheet" href="{% static 'admin/ai/arm_solve/index.css' %}?v=5">
 {% endblock %}
 
@@ -169,7 +169,9 @@
           <h2>Выберите программы <span class="lab-counter" id="labProgramsCounter"></span></h2>
           <p class="arm-section-note">
             Ошибочные программы для задач, подтверждённых на шаге 1.
-            Лимит одного прогона — {{ max_cases }}.
+            Дерево то же, что на шаге 1: все папки курса, можно выбрать всё.
+            Длинный прогон идёт по очереди — его можно поставить на паузу или
+            прервать.
           </p>
         </div>
       </div>
@@ -579,6 +581,6 @@
 </div>
 
 {{ error_catalog|json_script:"prompt-lab-error-catalog" }}
-<script src="{% static 'admin/ai/dl_tree_select.js' %}?v=2"></script>
-<script src="{% static 'admin/ai/prompt_lab/index.js' %}?v=8"></script>
+<script src="{% static 'admin/ai/dl_tree_select.js' %}?v=3"></script>
+<script src="{% static 'admin/ai/prompt_lab/index.js' %}?v=9"></script>
 {% endblock %}

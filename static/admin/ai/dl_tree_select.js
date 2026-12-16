@@ -86,6 +86,38 @@
             return isFolderNode(node) ? makeFolder(node) : makeTask(node);
         }
 
+        var toolbar = document.createElement('div');
+        toolbar.className = 'dl-tree-toolbar';
+
+        var masterLabel = document.createElement('label');
+        masterLabel.className = 'dl-tree-select-all';
+        var masterCb = document.createElement('input');
+        masterCb.type = 'checkbox';
+        masterCb.addEventListener('click', function (event) { event.stopPropagation(); });
+        masterCb.addEventListener('change', function () {
+            selectAll(masterCb.checked);
+        });
+        masterLabel.appendChild(masterCb);
+        var masterText = document.createElement('span');
+        masterText.textContent = 'Выбрать всё';
+        masterLabel.appendChild(masterText);
+        toolbar.appendChild(masterLabel);
+
+        function addAction(label, handler) {
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'dl-tree-action';
+            button.textContent = label;
+            button.addEventListener('click', handler);
+            toolbar.appendChild(button);
+        }
+        addAction('Развернуть всё', function () { expandAll(true); });
+        addAction('Свернуть всё', function () { expandAll(false); });
+
+        var countLabel = document.createElement('span');
+        countLabel.className = 'dl-tree-count';
+        toolbar.appendChild(countLabel);
+
         function updateFolder(details) {
             var leaves = details.querySelectorAll(
                 'input.dl-tree-task-check:not(:disabled)'
@@ -99,8 +131,24 @@
             folderCb.indeterminate = checked > 0 && checked < total;
         }
 
+        function updateToolbar() {
+            var leaves = container.querySelectorAll(
+                'input.dl-tree-task-check:not(:disabled)'
+            );
+            var total = leaves.length;
+            var checked = 0;
+            leaves.forEach(function (cb) { if (cb.checked) checked += 1; });
+            masterCb.disabled = total === 0;
+            masterCb.checked = total > 0 && checked === total;
+            masterCb.indeterminate = checked > 0 && checked < total;
+            countLabel.textContent = total
+                ? 'Выбрано: ' + checked + ' из ' + total
+                : '';
+        }
+
         function refresh() {
             container.querySelectorAll('details.arm-tree-folder').forEach(updateFolder);
+            updateToolbar();
             onChange(selectedIds());
         }
 
@@ -118,13 +166,19 @@
 
         function count() {
             return {
-                checked: container.querySelectorAll('input.dl-tree-task-check:checked').length,
-                total: container.querySelectorAll('input.dl-tree-task-check').length,
+                checked: container.querySelectorAll(
+                    'input.dl-tree-task-check:not(:disabled):checked'
+                ).length,
+                total: container.querySelectorAll(
+                    'input.dl-tree-task-check:not(:disabled)'
+                ).length,
             };
         }
 
         function selectAll(checked) {
-            container.querySelectorAll('input.dl-tree-task-check').forEach(function (cb) {
+            container.querySelectorAll(
+                'input.dl-tree-task-check:not(:disabled)'
+            ).forEach(function (cb) {
                 cb.checked = !!checked;
             });
             refresh();
@@ -137,6 +191,7 @@
         }
 
         container.innerHTML = '';
+        container.appendChild(toolbar);
         var root = document.createElement('ul');
         root.className = 'arm-tree';
         (nodes || []).forEach(function (node) {

@@ -145,7 +145,7 @@ _MODELS: Dict[str, Dict[str, object]] = {
     "Ollama_DeepSeek_V4_1_Flash_Cloud": {
         "title": "Ollama DeepSeek 4.1 Flash",
         "handler": ollama.ask_Ollama_DeepSeek_V4_1_Flash_Cloud_async,
-        # deepseek-v4.1-flash:cloud — vision + thinking.
+        # deepseek-v4.1-flash:1214-cloud — vision + thinking.
         "capabilities": _VISION_REASONING,
     },
     "Ollama_DeepSeek_V4_Pro_Cloud": {
