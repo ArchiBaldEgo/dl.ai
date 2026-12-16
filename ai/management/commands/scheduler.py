@@ -32,6 +32,8 @@ def weekly() -> None:
   """
   Еженедельные ивенты располагаются здесь.
   """
-  from ai.email import send_tasks_notifications
+  # Функция живёт в ai/admin/emails/funcs.py (там же декоратор not_debug_only).
+  # Импорт из ai.email падал с ImportError — в ai/email.py её никогда не было.
+  from ai.admin.emails.funcs import send_tasks_notifications
   send_tasks_notifications()
   

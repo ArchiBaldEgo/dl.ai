@@ -154,18 +154,23 @@ def prompts_have_untopiced():
 
 
 def update_authors():
-    """Авторы видимых обновлений: [(сырой ник, подпись)] по подписи."""
-    from ..models import AuthorAlias, UpdateLog
+    """Авторы видимых обновлений: [(канонический ник, подпись)] по подписи."""
+    from ..models import AuthorAlias, UpdateLog, canonical_author_map
 
     def compute():
         author_map = AuthorAlias.display_map()
+        canon = canonical_author_map()
+        nicks = set()
+        for nick in (
+            UpdateLog.objects.filter(hidden=False)
+            .values_list("author", flat=True)
+            .distinct()
+        ):
+            # «kuzyatmd» и «KuzyaTMD» — один автор: показываем каноническое
+            # написание и подпись из справочника.
+            nicks.add(canon.get(nick.lower(), nick) if nick else nick)
         return sorted(
-            (
-                (nick, author_map.get(nick, nick))
-                for nick in UpdateLog.objects.filter(hidden=False)
-                .values_list("author", flat=True)
-                .distinct()
-            ),
+            ((nick, author_map.get(nick, nick)) for nick in nicks if nick),
             key=lambda pair: pair[1].lower(),
         )
 

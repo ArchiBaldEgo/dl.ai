@@ -5,128 +5,12 @@
  * берутся из ai-common.js. Включая логику селекторов языка программирования /
  * темы / промпта (initProblemSelectors / fetchProblemData) — она расшарена
  * с decide_task.js (DRY, см. CLAUDE.md). Этот файл содержит только переопределения:
- * - initWebSocket() — type=3 и accordion logic в onmessage
  * - sendMessage() — taskText, codeText, progLng, topic, preprompt, type=3
  * - simulateSend() — taskText, codeText, progLng, type=3
  * - selectLang change handler — специфичный для find_error
  * - DOMContentLoaded — initProblemSelectors + input listeners + selectLang handler
  * - window.onload — init для find_error
  */
-
-// === Переопределение initWebSocket (type=3, accordion logic в onmessage) ===
-
-function initWebSocket() {
-    try {
-        var wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        var wsUrl = `${wsProtocol}//${window.location.host}/ai/chat/ws/${client_id}${window.location.search}`;
-
-        console.log('Connecting to WebSocket:', wsUrl);
-        ws = new WebSocket(wsUrl);
-
-        ws.onopen = function(event) {
-            console.log('WebSocket connection established');
-            updateVoiceStatus(getVoiceStatusText('connectionEstablished'));
-        };
-
-        ws.onmessage = function (event) {
-            appendPersistedMessage(event.data);
-            var wsData = stripAiStatus(event.data);
-            var messages = document.getElementById('messages');
-            var message = document.createElement('li');
-            var inThinkTag = document.createElement('div');
-            inThinkTag.classList.add('think');
-            inThinkTag.innerHTML = parseThinkTag(wsData).thinkContent;
-            var mainMess = document.createElement('div');
-            mainMess.innerHTML = parseThinkTag(wsData).remainingText;
-            const mainMessText = mainMess.innerText || "";
-            const parsedHTML = convertMarkdownToHTML(mainMessText);
-            const messageContent = document.createElement('div');
-            messageContent.innerHTML = parsedHTML;
-
-            // Accordion logic
-            const allMessages = messages.querySelectorAll(':scope > li');
-            const roles = [];
-            for (let i = 0; i < allMessages.length; i++) {
-                if (i % 2 === 0) roles.push('user');
-                else roles.push('assistant');
-            }
-
-            allMessages.forEach(function (li, idx) {
-                if (!li.classList.contains('accordion-li') && !li.querySelector('.accordion')) {
-                    li.classList.add('accordion-li');
-                    const role = roles[idx] || 'other';
-                    li.classList.remove('msg-user', 'msg-assistant');
-                    if (role === 'user') li.classList.add('msg-user');
-                    if (role === 'assistant') li.classList.add('msg-assistant');
-
-                    const btn = document.createElement('button');
-                    btn.className = 'accordion';
-                    if (role === 'user') btn.classList.add('accordion-user');
-                    if (role === 'assistant') btn.classList.add('accordion-assistant');
-
-                    // Подписи ролей/префиксы — на общий хелпер ai-common.js.
-                    var L = _accordionLabels();
-
-                    btn.textContent = L.show(L.role(role));
-                    const panel = document.createElement('div');
-                    panel.className = 'panel';
-
-                    while (li.firstChild) {
-                        panel.appendChild(li.firstChild);
-                    }
-                    li.appendChild(btn);
-                    li.appendChild(panel);
-
-                    btn.addEventListener('click', function () {
-                        panel.classList.toggle('open');
-                        btn.classList.toggle('active');
-                        btn.textContent = panel.classList.contains('open')
-                            ? L.hide(L.role(role))
-                            : L.show(L.role(role));
-                    });
-                }
-            });
-
-            if (parseThinkTag(event.data).thinkContent) {
-                message.appendChild(inThinkTag);
-            }
-            message.appendChild(messageContent);
-            messages.appendChild(message);
-            messages.scrollTo({ top: messages.scrollHeight, behavior: 'smooth' });
-
-            if (isTerminalAiMessage(event.data)) {
-                setRequestLock(false);
-                notEnter = false;
-            }
-
-            initAccordionForMessages();
-            collapseAllMessages();
-        };
-
-        ws.onerror = function(error) {
-            console.error('WebSocket error:', error);
-            updateVoiceStatus(getVoiceStatusText('wsError'));
-            setRequestLock(false);
-            notEnter = false;
-        };
-
-        ws.onclose = function(event) {
-            console.log('WebSocket connection closed');
-            if (isAiDisabledClose(event)) {
-                showAiDisabledMessage(event);
-            } else {
-                updateVoiceStatus(getVoiceStatusText('connectionClosed'));
-            }
-            setRequestLock(false);
-            notEnter = false;
-        };
-
-    } catch (error) {
-        console.error('Error initializing WebSocket:', error);
-    }
-}
-
-// === Переопределение sendMessage (type=3, taskText + codeText + progLng + topic + preprompt) ===
 
 function sendMessage(event) {
     event.preventDefault();
@@ -147,20 +31,23 @@ function sendMessage(event) {
         return;
     }
 
-    var value = document.querySelector("#select").value;
+    var value = getSelectedModelKey();
     var language = document.querySelector("#selectLang").value;
     var taskInput = document.getElementById("taskText");
     var codeInput = document.getElementById("codeText");
     var progLng = document.querySelector("#selectProgLng").value;
     var topic = document.querySelector("#selectTheme").value;
     var preprompt = document.querySelector("#selectPrompt").value;
+    var attachment = getAttachmentPayload();
+
+    if (fileUploading) { alert(getUiString('fileUploading', "Загрузка файла…")); return; }
 
     if (!value) {
         alert(getUiString('noModelsToday', "Сегодня нет доступных моделей. Повторите позже."));
         return;
     }
 
-    if (!taskInput.value.trim() && !codeInput.value.trim()) {
+    if (!taskInput.value.trim() && !codeInput.value.trim() && !attachment) {
         alert(getUiString('enterTaskOrCode', "Пожалуйста, введите условие задачи или код программы"));
         return;
     }
@@ -168,12 +55,21 @@ function sendMessage(event) {
         alert(getUiString('chooseProgLangFirst', "Выберите язык программирования перед отправкой"));
         return;
     }
+    if (attachment && attachment.kind === 'image' && !currentModelSupportsVision()) {
+        alert(getUiString('fileRequiresVision', "Картинку можно приложить только к модели со зрением. Выберите другую модель."));
+        clearPendingFile(false);
+        updateFileUi();
+        return;
+    }
 
     if (!confirmTopicWithoutPreprompt()) return;
 
-    ws.send(JSON.stringify({
+    var payload = {
         type: '3',
         message: taskInput.value,
+        // Узел DL: по нему сервер подмешивает принятое (решённое) решение
+        // как эталон «Правильная программа»; нет решённой — только промпт.
+        nodeId: window.AI_TASK_NODE_ID || '',
         value: value,
         language: language,
         think: aiThinkEnabled(),
@@ -181,7 +77,10 @@ function sendMessage(event) {
         topic: topic,
         code: codeInput.value,
         preprompt: preprompt
-    }));
+    };
+    if (attachment) payload.file = attachment;
+    ws.send(JSON.stringify(payload));
+    if (attachment) clearPendingFile(true);
 
     setRequestLock(true);
     notEnter = true;
@@ -203,34 +102,47 @@ function simulateSend() {
         return;
     }
 
-    var value = document.querySelector("#select").value;
+    var value = getSelectedModelKey();
     var language = document.querySelector("#selectLang").value;
     var input = document.getElementById("taskText");
+    var codeInput = document.getElementById("codeText");
     var progLng = document.querySelector("#selectProgLng").value;
     var topic = document.querySelector("#selectTheme").value;
     var preprompt = document.querySelector("#selectPrompt").value;
+    var attachment = getAttachmentPayload();
 
-    if (!input.value.trim()) {
+    if (fileUploading) { updateVoiceStatus(getUiString('fileUploading', "Загрузка файла…")); return; }
+    if (!input.value.trim() && !codeInput.value.trim() && !attachment) {
         return;
     }
     if (!progLng) {
         updateVoiceStatus(getVoiceStatusText('select_prog_lang'));
         return;
     }
+    if (attachment && attachment.kind === 'image' && !currentModelSupportsVision()) {
+        updateVoiceStatus(getUiString('fileRequiresVision', ""));
+        clearPendingFile(false);
+        updateFileUi();
+        return;
+    }
 
     if (!confirmTopicWithoutPreprompt()) return;
 
-    ws.send(JSON.stringify({
+    var payload = {
         type: '3',
         message: input.value,
+        nodeId: window.AI_TASK_NODE_ID || '',
         value: value,
         language: language,
         think: aiThinkEnabled(),
         progLng: progLng,
         topic: topic,
         preprompt: preprompt,
-        code: document.getElementById("codeText").value
-    }));
+        code: codeInput.value
+    };
+    if (attachment) payload.file = attachment;
+    ws.send(JSON.stringify(payload));
+    if (attachment) clearPendingFile(true);
 
     setRequestLock(true);
     notEnter = true;
@@ -259,7 +171,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         const clearBtn = document.querySelector("#clearContextBtn");
         if (clearBtn) clearBtn.textContent = localization[selectedLang].clear;
         const codeTextEl = document.getElementById("codeText");
-        if (codeTextEl) codeTextEl.setAttribute("placeholder", localization[selectedLang].placeholder);
+        if (codeTextEl) codeTextEl.setAttribute("placeholder", getUiString('problemCodePlaceholder', 'Вставьте код программы'));
         const taskTextEl = document.getElementById("taskText");
         if (taskTextEl) taskTextEl.setAttribute("placeholder", getUiString('taskplace', 'Вставьте сюда условие задачи'));
         const testPanelLink = document.getElementById("testPanelLink");
@@ -317,6 +229,53 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 });
 
+let popup = document.getElementById("model-select-popup");
+let availableModels = JSON.parse(document.getElementById("available-models-data").textContent);
+let filters = [];
+let modelTags = document.getElementById("model-select-popup-models").children;
+
+function updateModelList(filterName, newFilterState) {
+    if (filters.includes(filterName) && !newFilterState) {
+	filters = filters.filter(function(element) {
+	    return element !== filterName;
+	});
+    } else if (!filters.includes(filterName) && newFilterState) {
+	filters.push(filterName);
+    }
+
+    for (let i = 0; i < modelTags.length; i++) {
+	let passes = true;
+	for (filter of filters) {
+	    if (availableModels[i].capabilities[filter] !== true) passes = false;
+	}
+
+	modelTags[i].style.display = passes ? "flex" : "none";
+    }
+}
+
+document.getElementById("model-select-filter-vision").addEventListener("change", function(event) {
+    updateModelList("vision", event.target.checked);
+});
+
+document.getElementById("model-select-filter-reasoning").addEventListener("change", function(event) {
+    updateModelList("reasoning", event.target.checked);
+});
+
+document.getElementById("model-select-button").addEventListener("click", function(event) {
+    event.stopPropagation();
+    if (!popup.classList.contains("active")) {
+	popup.classList.add("active");
+    } else {
+	popup.classList.remove("active");
+    }
+});
+
+document.addEventListener("click", function(event) {
+    if (popup.classList.contains("active") && !popup.contains(event.target)) {
+	popup.classList.remove("active");
+    }
+});
+
 // === window.onload: init для find_error ===
 
 window.onload = function () {
@@ -331,6 +290,7 @@ window.onload = function () {
     updateVoiceStatus(getVoiceStatusText('ready'));
     initSelectionPersistence();
     initModelLimitsWidget();
+    initFileAttach();
 
     // Инициализация чекбокса think-блоков
     const speakThinkCheckbox = document.getElementById('speakThinkContent');

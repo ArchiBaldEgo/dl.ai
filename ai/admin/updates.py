@@ -8,13 +8,14 @@ through the AuthorAlias directory (ник → ФИО + группа) resolved at
 time, so editing the alias fixes past rows retroactively.
 """
 
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.http import HttpResponseForbidden
 from django.db.models import Q
+from django.views.decorators.http import require_POST
 
-from ..models import AuthorAlias, UpdateLog
+from ..models import AuthorAlias, UpdateLog, canonical_author_map
 from ..services.user_search import flat_text_q
-from .permissions import can_access_updates
+from .permissions import can_access_updates, is_superuser_user
 from .site import ai_admin_site
 
 
@@ -54,10 +55,19 @@ def admin_updates_view(request):
     if date_to:
         queryset = queryset.filter(commit_date__lte=date_to)
 
-    # Filter by author — value is the raw git nick, label goes via AuthorAlias
+    # Filter by author — каноническое написание ника: «kuzyatmd» и «KuzyaTMD»
+    # в выпадающем списке — один автор, поэтому фильтр должен поймать оба.
     selected_author = request.GET.get('author', '').strip()
     if selected_author:
-        queryset = queryset.filter(author=selected_author)
+        canon_all = canonical_author_map()
+        canonical = canon_all.get(selected_author.lower(), selected_author)
+        # Варианты — СЫРЫЕ написания из БД, а не ключи карты (ключи
+        # lower-case: фильтр author__in=["archi"] не находил "Archi").
+        author_variants = [
+            nick for nick in visible.values_list("author", flat=True).distinct()
+            if canon_all.get((nick or "").lower(), nick) == canonical
+        ] or [canonical]
+        queryset = queryset.filter(author__in=author_variants)
 
     # Distinct authors for filter dropdown: pairs (raw nick, display label)
     # sorted by the displayed label; nicks without an alias keep the nick.
@@ -75,11 +85,17 @@ def admin_updates_view(request):
     page_obj = paginator.get_page(page_number)
 
     # Rows prepared for display: author resolved through the alias directory
-    # (unknown nick falls back to the raw nick).
+    # (unknown nick falls back to the raw nick). Ник сначала приводится к
+    # каноническому написанию: старые строки «kuzyatmd» видят алиас «KuzyaTMD»
+    # без переимпорта.
+    canon = canonical_author_map()
     rows = [
         {
             "entry": entry,
-            "display_author": author_map.get(entry.author, entry.author),
+            "display_author": author_map.get(
+                canon.get(entry.author.lower(), entry.author) if entry.author else entry.author,
+                entry.author,
+            ),
         }
         for entry in page_obj.object_list
     ]
@@ -96,9 +112,28 @@ def admin_updates_view(request):
         'date_to': date_to,
         'authors': authors,
         'selected_author': selected_author,
+        # Кнопка «Скрыть» — только суперюзерам (остальные видят архив
+        # read-only; управление скрытыми — через UpdateLogAdmin).
+        'can_hide': is_superuser_user(request.user),
         'opts': UpdateLog._meta,
         # total_count — из пагинатора (paginator.count): отдельный
         # queryset.count() был лишним COUNT-запросом на каждый рендер.
         'total_count': paginator.count,
     }
     return render(request, 'admin/ai/updates.html', context)
+
+
+@ai_admin_site.admin_view
+@require_POST
+def admin_update_hide_view(request, log_id):
+    """Скрыть запись «Обновлений» (кнопка на странице, только суперюзер).
+
+    Запись остаётся в БД (hidden=True) и доступна в UpdateLogAdmin для
+    публикации обратно.
+    """
+    if not is_superuser_user(request.user):
+        return HttpResponseForbidden("Access denied")
+    entry = get_object_or_404(UpdateLog, pk=log_id)
+    entry.hidden = True
+    entry.save(update_fields=["hidden"])
+    return redirect("ai_updates")

@@ -1,7 +1,7 @@
 {% comment %}
 Строка таблицы обычных запросов журнала.
 
-Журнал — ОДНА таблица (admin/ai/_ai_journal_head.html, 11 колонок): обычные
+Журнал — ОДНА таблица (admin/ai/_ai_journal_head.html, 12 колонок): обычные
 запросы и пакетные прогоны в одном списке. Колонки пакета (★, «Прогон», «Пары»)
 у обычной строки пустые; получен/длительность — sub-строкой в «Отправлен».
 Ссылка «Детали →» не нужна — вся строка кликабельна (раскрывает аккордеон).
@@ -47,6 +47,7 @@
     {% endif %}
   </td>
   <td>{{ row.model_display }}</td>
+  <td>—</td>
   <td>—</td>
   <td class="{% if row.status_class == 'ok' %}ai-logs-status-success{% else %}ai-logs-status-error{% endif %} ai-nowrap">{{ row.status_display }}</td>
 </tr>

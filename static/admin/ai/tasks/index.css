@@ -5,6 +5,31 @@
 
 .ai-tasks-wrap { max-width: 100%; }
 
+/* Главное правило авто-мержа: заголовок PR = название таска. Крупно и
+   заметно, чтобы студенты не добавляли «fix:»/«feat:» и не промахивались. */
+.ai-tasks-pr-rule {
+  margin: 0 0 16px;
+  padding: 16px 20px;
+  border: 3px solid #d97706;
+  border-radius: 10px;
+  background: #fffbeb;
+  color: #7c2d12;
+  text-align: center;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+.ai-tasks-pr-rule-sub {
+  display: block;
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 .ai-tasks-filter {
   margin: 0 0 10px;
   display: flex;
@@ -40,6 +65,12 @@
 .ai-tasks-create-row input[type="text"] { flex: 1 1 auto; }
 .ai-tasks-create textarea { width: 100%; resize: vertical; }
 .ai-tasks-create button { justify-self: start; }
+.ai-tasks-direction-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ai-tasks-create button[type="submit"] { min-width: 200px; }
 
 .ai-tasks-hint { color: var(--body-quiet-color); font-size: 12px; }
 
@@ -61,7 +92,25 @@
 .ai-task-free { color: var(--body-quiet-color); }
 
 /* Перетаскивание: строки front/wish-доски (data-reorder на таблице). */
+/* Курсор и подсветка строки при наведении — как на «Обновлениях»:
+   строка кликабельна (открывает модалку), hover — общий визуальный язык.
+   Перетаскиваемые строки — grab/grabbing (приоритет специфичности выше). */
+.ai-tasks-table tbody tr[data-modal-row] {
+  cursor: pointer;
+  transition: background .12s ease;
+}
+.ai-tasks-table tbody tr[data-modal-row]:hover {
+  background: var(--darkened-bg);
+}
+/* Фокус — для клавиатуры, кольцо из общего _row_modal_styles.html; здесь
+   только подчёркиваем, что строка интерактивна. */
+.ai-tasks-table tbody tr[data-modal-row]:focus-visible {
+  background: var(--darkened-bg);
+}
+
+/* Перетаскивание: строки front/wish-доски (data-reorder на таблице). */
 table[data-reorder="1"] tbody tr[data-task-id] { cursor: grab; }
+table[data-reorder="1"] tbody tr[data-task-id]:active { cursor: grabbing; }
 .ai-tasks-table tr.ai-task-dragging { opacity: 0.45; }
 .ai-tasks-table tr.ai-task-drop-above {
   box-shadow: inset 0 3px 0 0 var(--button-bg);

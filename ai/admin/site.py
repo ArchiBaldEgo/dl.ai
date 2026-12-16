@@ -499,6 +499,7 @@ class AIAdminSite(admin.AdminSite):
         легаси-section ACTION (action.task_create) — строки БД переезжают
         только зрительно, проверяющий код не меняется.
         """
+        from .db_transfer import can_access_db_transfer
         from .my_prompt import get_my_prompt_admin_url
         from .test_data import get_test_data_url, can_access_test_data
 
@@ -516,6 +517,7 @@ class AIAdminSite(admin.AdminSite):
         show_test_data = can_access_test_data(request)
         show_groups = can_access_access_groups(request)
         show_prompt_lab = can_access_prompt_lab(request)
+        show_db_transfer = can_access_db_transfer(request)
 
         docs_url = "/ai/admin/docs/"
         aiappsettings_url = self._aiappsettings_url()
@@ -533,7 +535,7 @@ class AIAdminSite(admin.AdminSite):
             # пакетные прогоны (★ в журнале и на «Настройке ИИ-приложения»). Права —
             # Права — те же, что у журнала (page.logs_own/logs_all), плюс
             # собственный ключ page.pinned_runs (группы выдают и без журнала).
-            ("Закреплено", "Закреплённые пакетные решения", "AiPinnedBatchRuns", "/ai/admin/pinned-runs/", show_pinned, "★", "Закреплённые завершённые пакетные прогоны", "page.pinned_runs", ()),
+            ("Закреплено", "Избранное", "AiPinnedBatchRuns", "/ai/admin/pinned-runs/", show_pinned, "★", "Избранные завершённые прогоны: пакетное решение и поиск ошибок", "page.pinned_runs", ()),
             # Доска «Таски» — прямо под закреплёнными пакетными решениями
             # (ТЗ 2026-10-19): суперюзер создаёт/закрывает, остальные берут;
             # вкладки «Фронт работы» (числовой приоритет, перетаскивание)
@@ -555,12 +557,20 @@ class AIAdminSite(admin.AdminSite):
                 ("page.prompt_admin.edit_others", "Перезаписывать чужие промпты"),
             )),
             ("Промпты", "Промпты по умолчанию", "AiArmPromptDefaults", "/ai/admin/prompt-defaults/", can_access_prompt_defaults(request), "⚙", "Авто-подстановка по языку/теме ARM", "page.prompt_defaults", ()),
-            ("Промпты", "Лаборатория промптов", "AiPromptLab", "/ai/admin/prompts/lab/", show_prompt_lab, "⚗", "Прогон препромптов на базе ошибочных программ", "page.prompt_lab", ()),
             ("Документация", "Разработчик промптов", "AiDocsPromptDeveloper", docs_url + "prompt-developer/", can_access_prompt_developer_docs(user), "✎", "Инструкция для разработчика промптов", "docs.prompt_developer", ()),
             ("Документация", "Препромпт «В чём ошибка»", "AiDocsFindErrorPrompt", docs_url + "find-error-prompt/", can_access_prompt_developer_docs(user), "✎", "Как устроен и как отлаживать препромпт режима «В чём ошибка»", "docs.prompt_developer", ()),
             ("Документация", "Разработчик", "AiDocsDeveloper", docs_url + "developer/", (is_staff or user_has_key(request.user, "docs.developer")), "⚙", "Документация для разработчика", "docs.developer", ()),
             ("Документация", "Суперюзер", "AiDocsSuperuser", docs_url + "superuser/", user_has_key(request.user, "docs.superuser"), "⚙", "Инструкция для суперадмина", "docs.superuser", ()),
             ("ARM", "Пакетное решение", "AiArmSolve", "/ai/admin/arm/solve/", show_arm, "▤", "Пакетный прогон моделей по задачам DL", "page.arm_solve", ()),
+            # «Пакетный поиск ошибок» — парный инструмент к «Пакетному решению»:
+            # прогон моделей по ошибочным программам «В чём ошибка?» (detect → fix → DL).
+            ("ARM", "Пакетный поиск ошибок", "AiPromptLab", "/ai/admin/arm/find-error/", show_prompt_lab, "⌕", "Пакетный поиск ошибок в программах и оценка промпта", "page.prompt_lab", ()),
+            # «Пакетная проверка» — второй инструмент пакетной работы: проверка
+            # исходников на ИИ через Pangram. Живёт рядом с «Пакетным решением»
+            # (общий ключ page.check_ai с разделом «Проверка на ИИ-генерацию»).
+            ("ARM", "Пакетная проверка ИИ-генерации", "AiCheckAiBatch", CHECK_AI_ADMIN_PATH + "batch/",
+             can_access_check_ai(request), "✓", "Пакетная проверка решений на ИИ через Pangram",
+             "page.check_ai", ()),
             ("ARM", "Отладка промтов", "AiArmPromptDebug", "/ai/admin/arm/prompt-debug/", show_arm, "✎", "Автоправка промптов по провалам DL", "page.arm_solve", ()),
             ("ARM", "Состояние моделей", "AiModelStatus", "/ai/admin/arm/models/", show_model_status, "◉", "Доступность AI-моделей сегодня", "page.model_status", ()),
             # Журнал — родительский ключ page.logs («читать свои»), «читать
@@ -593,11 +603,15 @@ class AIAdminSite(admin.AdminSite):
             ("Система", "Обновления", "AiUpdates", "/ai/admin/updates/", show_updates, "↻", "История изменений проекта", "page.updates", (
                 ("action.updates_publish", "Публиковать/скрывать записи"),
             )),
+            # «Перенос БД» — кнопка установки/обновления локальной базы из дампа
+            # (ai/admin/db_transfer.py). Только суперюзер и только на локальной
+            # машине: в проде страница скрыта и по прямому URL отдаёт 403.
+            ("Система", "Перенос БД", "AiDbTransfer", "/ai/admin/db-transfer/", show_db_transfer, "⇄", "Установить локальную базу из дампа .sql", None, ()),
             # «Группы доступа» — суперюзеру, либо держателю ключа page.groups
             # (он управляет правами групп, включая собственную).
             ("Система", "Группы доступа", "AiAccessGroups", "/ai/admin/ai-groups/", show_groups, "⛭", "Группы доступа: права страниц, действия, состав", "page.groups", ()),
             
-            ("Система", emails.SIDEBAR_NAME, "AiEmails", emails.full_url(), emails.can_access(request), "@", emails.DESCRIPTION, emails.PAGE)
+            ("Система", emails.SIDEBAR_NAME, "AiEmails", emails.full_url(), emails.can_access(request), "@", emails.DESCRIPTION, emails.PAGE, ())
         ]
 
     @staticmethod

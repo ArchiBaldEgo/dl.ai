@@ -23,15 +23,27 @@ partial window.ArmBatchResults, что и на настройке/журнале
 
 
 <div class="ai-pinned-wrap">
+  <div class="ai-pinned-tabs">
+    {% for tab in pinned_tabs %}
+      <a href="{{ tab.url }}"
+         class="ai-pinned-tab{% if tab.active %} ai-pinned-tab-active{% endif %}">
+        {{ tab.label }} <span class="ai-pinned-tab-count">{{ tab.count }}</span>
+      </a>
+    {% endfor %}
+  </div>
+  <form hidden aria-hidden="true">{% csrf_token %}</form>
+
   <p class="help">
-    Закреплённые завершённые прогоны «Пакетного решения». Закрепить (☆→★) можно
-    в «Журнале запросов» или в блоке «Последние пакетные решения» на странице
-    «Настройка ИИ-приложения»; повторный клик по ★ снимает закрепление.
-    Список общий: видны закрепления всех участников с указанием автора;
-    открепить (★) можно только своё, чужие показаны как метка ★.
+    Избранное: завершённые прогоны «Пакетного решения» и «Пакетного поиска
+    ошибок». Закрепить (☆→★) можно в «Журнале запросов» или в блоке «Последние
+    пакетные решения» на странице «Настройка ИИ-приложения»; повторный клик
+    по ★ снимает закрепление. Четыре вкладки — «Реши задачу» / «В чём Ошибка»
+    и язык АСМ / С-МПА; закрепление попадает во вкладку автоматически по
+    языку прогона. Список общий: видны закрепления всех участников с
+    указанием автора; своё снимается по ★, чужое — суперюзером по «× автор».
   </p>
 
-  {% if rows %}
+  {% if entries %}
     {% include "admin/ai/_ai_batch_results.html" %}
     <div class="ai-scroll">
     <table class="ai-pinned-table ai-logs-table ai-logs-table--mixed">
@@ -40,9 +52,14 @@ partial window.ArmBatchResults, что и на настройке/журнале
       </thead>
       <tbody>
         {% timezone moscow_tz %}
-        {% for row in rows %}
-          {% include "admin/ai/_ai_batch_row.html" with row=row %}
-          {% include "admin/ai/_ai_batch_detail.html" with row=row %}
+        {% for entry in entries %}
+          {% if entry.is_lab %}
+            {% include "admin/ai/_ai_lab_row.html" with row=entry.row %}
+            {% include "admin/ai/_ai_lab_detail.html" with row=entry.row %}
+          {% else %}
+            {% include "admin/ai/_ai_batch_row.html" with row=entry.row %}
+            {% include "admin/ai/_ai_batch_detail.html" with row=entry.row %}
+          {% endif %}
         {% endfor %}
         {% endtimezone %}
       </tbody>
@@ -50,9 +67,9 @@ partial window.ArmBatchResults, что и на настройке/журнале
     </div>
   {% else %}
     <p class="ai-pinned-empty">
-      Пока ничего не закреплено. Откройте «Журнал запросов» (или блок
-      «Последние пакетные решения» в «Настройке ИИ-приложения») и нажмите ☆
-      у завершённого прогона.
+      В этой вкладке пока ничего не закреплено. Откройте «Журнал запросов»
+      (или блок «Последние пакетные решения» в «Настройке ИИ-приложения») и
+      нажмите ☆ у завершённого прогона — он появится здесь по языку.
     </p>
   {% endif %}
 

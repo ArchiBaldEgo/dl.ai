@@ -2,7 +2,8 @@
    ai_theme.css — клиентский переключатель светлой/тёмной темы.
    Подключается ПОСЛЕ страничных CSS (ai.css / decide_task.css / find_error.css),
    поэтому правила с теми же селекторами выигрывают по source order.
-   Тема хранится в localStorage('ai-theme'); по умолчанию — светлая.
+   Тема хранится в localStorage('ai-theme'); пока выбора нет — системная
+   (prefers-color-scheme), см. инлайн-скрипт в base_chat.html.
    Атрибут data-theme на <html> выставляется инлайн-скриптом в <head> до отрисовки
    (без FOUC). CSS-переменные меняются только через [data-theme="dark"].
    ========================================================================== */
@@ -238,6 +239,27 @@ option {
     pointer-events: none;
 }
 
+/* --- Переключатель вида чата (новый / классический), #layoutToggleBtn --- */
+/* Живёт здесь, а не в chat.css: в классическом виде chat.css отключается
+   (ai-common.js::setChatStylesheet), и кнопка схлопывалась в квадрат
+   36×36 из .theme-toggle выше — подпись «Старый вид» ломалась на две строки
+   и обрезалась. ai_theme.css подключён всегда, поэтому оформление кнопки
+   переживает переключение вида. Селектор html … специфичнее .theme-toggle. */
+html .layout-toggle.theme-toggle {
+    width: auto;
+    min-width: 36px;
+    padding: 0 10px;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.layout-toggle .layout-toggle-text {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+}
+
 /* Какую иконку показывать: луна — в светлой теме (переключить на тёмную),
    солнце — в тёмной (переключить на светлую). */
 .theme-toggle .icon-sun { display: none; }
@@ -317,6 +339,20 @@ option {
 }
 
 .ai-docs-modal[hidden] { display: none; }
+
+/* Нативный <dialog>: top-layer, Escape и backdrop — без ручного z-index. */
+dialog.ai-docs-modal {
+    border: 0;
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    background: transparent;
+}
+dialog.ai-docs-modal:not([open]) { display: none; }
+dialog.ai-docs-modal[open] { display: flex; }
+dialog.ai-docs-modal::backdrop { background: rgba(0, 0, 0, 0.45); }
 
 .ai-docs-modal-dialog {
     background: var(--bg-surface, #ffffff);
@@ -412,7 +448,7 @@ option {
     font-weight: 600;
 }
 
-/* Тело: рендер markdown (DOCX.md) — таблицы и код насыщенные. */
+/* Тело: рендер markdown (docs/DOCX.md) — таблицы и код насыщенные. */
 .ai-docs-modal-body {
     padding: 16px 20px;
     overflow-y: auto;

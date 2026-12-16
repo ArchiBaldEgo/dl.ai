@@ -1,190 +1,586 @@
 {% extends "admin/base_site.html" %}
 {% load static %}
 
+{% block bodyclass %}arm-page{% endblock %}
+
 {% block extrastyle %}
   {{ block.super }}
-  <link rel="stylesheet" href="{% static 'admin/ai/prompt_lab/index.css' %}?v=2">
+  <link rel="stylesheet" href="{% static 'admin/ai/prompt_lab/index.css' %}?v=9">
+  <link rel="stylesheet" href="{% static 'admin/ai/arm_solve/index.css' %}?v=5">
 {% endblock %}
 
 {% block content %}
-<div class="lab-wrap" id="promptLab"
+<div class="arm-wrap lab-wrap" id="promptLab"
      data-start-url="{{ start_url }}"
      data-status-url="{{ status_url }}"
      data-cancel-url="{{ cancel_url }}"
+     data-pause-url="{{ pause_url }}"
+     data-resume-url="{{ resume_url }}"
      data-body-url="{{ body_url }}"
-     data-export-url="{{ export_url }}">
-  {% include "admin/ai/_ai_back_nav.html" %}
+     data-export-url="{{ export_url }}"
+     data-tree-url="{{ tree_url }}"
+     data-tasks-dl-url="{{ tasks_dl_url }}"
+     data-tasks-archive-inspect-url="{{ tasks_archive_inspect_url }}"
+     data-tasks-archive-import-url="{{ tasks_archive_import_url }}"
+     data-tasks-db-url="{{ tasks_db_url }}"
+     data-programs-dl-fetch-url="{{ programs_dl_fetch_url }}"
+     data-programs-dl-import-url="{{ programs_dl_import_url }}"
+     data-programs-archive-inspect-url="{{ programs_archive_inspect_url }}"
+     data-programs-archive-import-url="{{ programs_archive_import_url }}"
+     data-programs-db-url="{{ programs_db_url }}">
 
-  <p class="lab-intro">
-    Прогон препромпта «В чём ошибка?» на базе ошибочных программ. Сообщение
-    собирается ровно так же, как у студента; метрики считаются по служебной
-    строке <code>КОДЫ:</code>. Это <strong>не</strong> «Отладка промтов»:
-    та правит промпт по провалам DL, эта — измеряет качество.
-  </p>
-
-  <div class="lab-card">
-    <h2>Запуск</h2>
-    <div class="lab-grid">
-      <label class="lab-field">
-        <span>Промпт</span>
-        <select id="labPrompt">
-          {% for option in prompt_options %}
-            <option value="{{ option.id }}">{{ option.label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label class="lab-field">
-        <span>Язык интерфейса</span>
-        <select id="labUiLanguage">
-          <option value="ru">Русский</option>
-          <option value="en">English</option>
-          <option value="fr">Français</option>
-        </select>
-      </label>
+  <div class="arm-header">
+    <div class="arm-title-block">
+      {% include "admin/ai/_ai_back_nav.html" %}
+      <h1>Пакетный поиск ошибок</h1>
+      <p class="arm-subtitle">
+        Выберите программы, модели и промпт. Модель находит ошибки, при
+        необходимости исправляет код, проверка DL подтверждает результат.
+        Всё выполняется по очереди, как пакетное решение «Реши задачу».
+      </p>
     </div>
+  </div>
 
-    <div class="lab-field">
-      <span>Модели</span>
-      <div class="lab-models">
+  <form id="labRunForm" class="lab-form" novalidate>
+
+    <section class="arm-card lab-step">
+      <div class="lab-step-head">
+        <span class="lab-step-num">1</span>
+        <div>
+          <h2>Выбор задач</h2>
+          <p class="arm-section-note">
+            Откуда взять задачи. Программы для них выбираются на следующем шаге
+            и могут быть из другого источника.
+          </p>
+        </div>
+      </div>
+
+      <div class="lab-grid">
+        <label class="lab-field">
+          <span>Язык программирования</span>
+          <select id="labLanguage">
+            <option value="">— выберите язык —</option>
+            {% for lang in language_options %}
+              <option value="{{ lang.id }}" data-ext="{{ lang.extension }}" data-name="{{ lang.name }}">{{ lang.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="lab-field">
+          <span>Расширение файлов</span>
+          <input type="text" id="labExtension" readonly placeholder="выберите язык">
+        </label>
+      </div>
+
+      <fieldset class="lab-source">
+        <legend class="lab-visually-hidden">Источник задач</legend>
+        <label class="lab-source-option">
+          <input type="radio" name="labTaskSource" value="dl" checked>
+          <span><strong>Из DL</strong><small>Дерево задач курса по courseId</small></span>
+        </label>
+        <label class="lab-source-option">
+          <input type="radio" name="labTaskSource" value="archive">
+          <span><strong>ZIP-архив</strong><small>Дерево папок; задача — .txt со ссылкой в первой строке</small></span>
+        </label>
+        <label class="lab-source-option">
+          <input type="radio" name="labTaskSource" value="db">
+          <span><strong>База DL.AI</strong><small>Ранее загруженные задачи с фильтрами</small></span>
+        </label>
+      </fieldset>
+
+      <div class="lab-source-panel" data-task-source="dl">
+        <div class="lab-actions">
+          <label class="lab-field">
+            <span>Курс DL (courseId)</span>
+            <input type="number" id="labTaskCourse" min="0" value="1450" placeholder="1450">
+          </label>
+          <button type="button" id="labTaskLoadTreeBtn" class="lab-btn">Загрузить дерево</button>
+          <span class="lab-muted" id="labTaskTreeMsg">Раскройте папки и отметьте задачи.</span>
+        </div>
+        <div class="lab-dl-tree" id="labTaskDlTree">
+          <span class="lab-muted">Введите курс и нажмите «Загрузить дерево».</span>
+        </div>
+      </div>
+
+      <div class="lab-source-panel" data-task-source="archive" hidden>
+        <div class="lab-grid">
+          <label class="lab-field lab-dropzone" id="labTaskArchiveDrop">
+            <span>ZIP-архив задач</span>
+            <input type="file" id="labTaskArchiveFile" accept=".zip,application/zip">
+            <em>Перетащите ZIP сюда или нажмите, чтобы выбрать файл</em>
+          </label>
+          <label class="lab-field">
+            <span>Ключ датасета</span>
+            <input type="text" id="labTaskArchiveDataset" placeholder="необязательно">
+          </label>
+        </div>
+        <div class="lab-actions">
+          <button type="button" id="labTaskArchiveInspectBtn" class="lab-btn">Разобрать архив</button>
+          <span class="lab-muted" id="labTaskArchiveMsg">
+            Задача — .txt, первая строка которого ссылка на задачу, ниже — условие.
+          </span>
+        </div>
+        <div class="lab-dl-tree" id="labTaskArchiveTree" hidden></div>
+      </div>
+
+      <div class="lab-source-panel" data-task-source="db" hidden>
+        <div class="lab-filters">
+          <label class="lab-field">
+            <span>Датасет</span>
+            <select id="labTaskDbDataset">
+              <option value="">Все датасеты</option>
+              {% for dataset in dataset_options %}
+                <option value="{{ dataset }}">{{ dataset }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="lab-field">
+            <span>Поиск</span>
+            <input type="search" id="labTaskDbQuery" placeholder="Название, условие, тема…">
+          </label>
+          <label class="lab-check lab-filter-check">
+            <input type="checkbox" id="labTaskDbStatement">
+            <span>Только с условием</span>
+          </label>
+          <label class="lab-check lab-filter-check">
+            <input type="checkbox" id="labTaskDbReference">
+            <span>Только с эталоном</span>
+          </label>
+        </div>
+        <div class="lab-actions">
+          <button type="button" id="labTaskDbSearchBtn" class="lab-btn">Найти задачи</button>
+          <span class="lab-muted" id="labTaskDbMsg">Задачи из базы DL.AI.</span>
+        </div>
+        <div class="lab-dl-tree" id="labTaskDbTree" hidden></div>
+      </div>
+
+      <div class="lab-actions">
+        <button type="button" id="labConfirmTasksBtn" class="lab-btn lab-btn-primary">
+          Подтвердить задачи
+        </button>
+        <span class="lab-muted" id="labTasksSummary">Задачи не выбраны</span>
+      </div>
+      <div class="lab-message" id="labTasksMessage" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="arm-card lab-step" id="labProgramsStep">
+      <div class="lab-step-head">
+        <span class="lab-step-num">2</span>
+        <div>
+          <h2>Выберите программы <span class="lab-counter" id="labProgramsCounter"></span></h2>
+          <p class="arm-section-note">
+            Ошибочные программы для задач, подтверждённых на шаге 1.
+            Дерево то же, что на шаге 1: все папки курса, можно выбрать всё.
+            Длинный прогон идёт по очереди — его можно поставить на паузу или
+            прервать.
+          </p>
+        </div>
+      </div>
+
+      <fieldset class="lab-source">
+        <legend class="lab-visually-hidden">Источник программ</legend>
+        <label class="lab-source-option">
+          <input type="radio" name="labProgramSource" value="dl" checked>
+          <span><strong>Из DL</strong><small>Ошибочные посылки по выбранным задачам</small></span>
+        </label>
+        <label class="lab-source-option">
+          <input type="radio" name="labProgramSource" value="archive">
+          <span><strong>Из архива</strong><small>Файлы с расширением выбранного языка</small></span>
+        </label>
+        <label class="lab-source-option">
+          <input type="radio" name="labProgramSource" value="db">
+          <span><strong>Из базы DL.AI</strong><small>Ранее загруженные программы с фильтрами</small></span>
+        </label>
+      </fieldset>
+
+      <div class="lab-source-panel" data-program-source="dl">
+        <div class="lab-actions">
+          <label class="lab-field">
+            <span>Лимит программ на задачу</span>
+            <input type="number" id="labProgramLimit" min="0" value="0">
+            <small><strong>0 — все программы</strong> без ограничения.</small>
+          </label>
+          <button type="button" id="labProgramsDlFetchBtn" class="lab-btn">Получить программы из DL</button>
+          <span class="lab-muted" id="labProgramsDlMsg"></span>
+        </div>
+        <div class="lab-dl-tree" id="labProgramsDlTree" hidden></div>
+        <p class="arm-section-note">
+          Программы из DL приходят без разметки ошибок: точность и полнота по ним
+          не считаются, но видно, какие коды называла модель. Для сравнения с
+          разметкой берите программы из ZIP-архива с error_N.txt или из базы.
+        </p>
+      </div>
+
+      <div class="lab-source-panel" data-program-source="archive" hidden>
+        <div class="lab-grid">
+          <label class="lab-field lab-dropzone" id="labProgramsArchiveDrop">
+            <span>ZIP-архив программ</span>
+            <input type="file" id="labProgramsArchiveFile" accept=".zip,application/zip">
+            <em>Перетащите ZIP сюда или нажмите, чтобы выбрать файл</em>
+          </label>
+          <label class="lab-field">
+            <span>Файлы с расширением</span>
+            <input type="text" id="labProgramsArchiveExtension" readonly placeholder="выберите язык">
+          </label>
+        </div>
+        <div class="lab-actions">
+          <button type="button" id="labProgramsArchiveInspectBtn" class="lab-btn">Разобрать архив</button>
+          <span class="lab-muted" id="labProgramsArchiveMsg"></span>
+        </div>
+        <div class="lab-mapping" id="labProgramsMapping" hidden></div>
+        <div class="lab-dl-tree" id="labProgramsArchiveTree" hidden></div>
+      </div>
+
+      <div class="lab-source-panel" data-program-source="db" hidden>
+        <div class="lab-actions">
+          <label class="lab-field">
+            <span>Курс DL (courseId)</span>
+            <input type="number" id="labProgramsDbCourse" min="0" placeholder="из выбранных задач">
+          </label>
+          <button type="button" id="labProgramsDbLoadTreeBtn" class="lab-btn">Загрузить дерево курса</button>
+          <span class="lab-muted" id="labProgramsDbCourseMsg">
+            Дерево курса покажет программы в папках задач; задачи без программ будут серыми.
+          </span>
+        </div>
+        <div class="lab-filters">
+          <label class="lab-field">
+            <span>Статус</span>
+            <select id="labProgramsDbStatus">
+              <option value="">Любой</option>
+              {% for value, label in status_choices %}
+                <option value="{{ value }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="lab-field">
+            <span>Разметка</span>
+            <select id="labProgramsDbLabels">
+              <option value="">Любая</option>
+              {% for value, label in labels_status_choices %}
+                <option value="{{ value }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="lab-field">
+            <span>Исходная программа</span>
+            <select id="labProgramsDbBaseline">
+              <option value="">Любая</option>
+              {% for value, label in baseline_status_choices %}
+                <option value="{{ value }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="lab-field">
+            <span>Код ошибки</span>
+            <input type="number" id="labProgramsDbCode" min="1" placeholder="например 3">
+          </label>
+          <label class="lab-field">
+            <span>Поиск</span>
+            <input type="search" id="labProgramsDbQuery" placeholder="Имя, код, условие…">
+          </label>
+        </div>
+        <div class="lab-actions">
+          <button type="button" id="labProgramsDbSearchBtn" class="lab-btn">Найти программы</button>
+          <span class="lab-muted" id="labProgramsDbMsg"></span>
+        </div>
+        <div class="lab-dl-tree" id="labProgramsDbTree" hidden></div>
+      </div>
+
+      <div class="lab-actions">
+        <button type="button" id="labConfirmProgramsBtn" class="lab-btn lab-btn-primary">
+          Подтвердить программы
+        </button>
+        <span class="lab-muted" id="labProgramsSummary">Программы не выбраны</span>
+      </div>
+      <div class="lab-message" id="labProgramsMessage" role="status" aria-live="polite"></div>
+      <div class="lab-warning" id="labCostWarning" hidden></div>
+    </section>
+
+    <section class="arm-card lab-step">
+      <div class="lab-step-head">
+        <span class="lab-step-num">3</span>
+        <div>
+          <h2>Параметры прогона</h2>
+          <p class="arm-section-note">Промпт, режим и модели, которые будут искать ошибки.</p>
+        </div>
+      </div>
+
+      <div class="lab-grid">
+        <label class="lab-field lab-field-wide">
+          <span>Название прогона</span>
+          <input type="text" id="labRunName" maxlength="255" placeholder="Например: C-MPA · массивы · DeepSeek">
+          <small>Подпись для «Процессов» и журнала запросов.</small>
+        </label>
+        <label class="lab-field lab-field-wide">
+          <span>Промпт детектора</span>
+          <select id="labPrompt">
+            {% for option in prompt_options %}
+              <option value="{{ option.id }}">{{ option.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="lab-field">
+          <span>Правильная программа</span>
+          <select id="labReferenceMode">
+            <option value="auto">Показывать детектору, если есть</option>
+            <option value="require">Только с правильной программой</option>
+            <option value="ignore">Не показывать</option>
+          </select>
+          <small>Помогает детектору не принимать различия в стиле за ошибки.</small>
+        </label>
+      </div>
+
+      <p class="arm-section-note">
+        Прогон всегда выполняет три шага: модель находит ошибки, исправляет код,
+        исправленный код проверяется в DL.
+      </p>
+
+      <fieldset class="lab-repair-options" id="labRepairOptions">
+        <legend>Исправление кода</legend>
+        <div class="lab-grid">
+          <label class="lab-field">
+            <span>Кто исправляет</span>
+            <select id="labFixerMode">
+              <option value="same_model">Та же модель, что нашла ошибки</option>
+              <option value="fixed_model">Другая модель</option>
+            </select>
+          </label>
+          <label class="lab-field" id="labFixerModelField" hidden>
+            <span>Модель для исправления</span>
+            <select id="labFixerModel">
+              {% for model in model_options %}
+                <option value="{{ model.key }}">{{ model.title }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="lab-field">
+            <span>Попыток исправления</span>
+            <select id="labAttempts">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+            </select>
+            <small>Сколько раз пробовать, если проверка DL не приняла исправление.</small>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="lab-subhead-row">
+        <h3 class="lab-subhead">Модели</h3>
+        <label class="lab-check">
+          <input type="checkbox" id="labSelectAllModels">
+          <span>Выбрать все</span>
+        </label>
+        <span class="lab-muted" id="labModelCount"></span>
+      </div>
+      <div class="lab-models arm-models lab-models-scroll">
         {% for model in model_options %}
-          <label class="lab-check">
+          <label class="lab-check arm-model">
             <input type="checkbox" class="lab-model" value="{{ model.key }}">
             <span>{{ model.title }}</span>
-            {% if model.availability_note %}<em>({{ model.availability_note }})</em>{% endif %}
+            {% if model.availability_note %}<em class="arm-model-flag">({{ model.availability_note }})</em>{% endif %}
           </label>
         {% empty %}
-          <span class="lab-muted">Нет моделей, допущенных к прогонам.</span>
+          <span class="lab-muted arm-empty">Нет моделей, допущенных к прогонам.</span>
         {% endfor %}
       </div>
-    </div>
 
-    <label class="lab-check">
-      <input type="checkbox" id="labEvalSuffix" checked>
-      <span>Добавлять служебную строку <code>КОДЫ:</code> (без неё метрики не считаются)</span>
-    </label>
-  </div>
+      <p class="lab-muted">
+        В конце ответа модель всегда перечисляет найденные коды ошибок —
+        по ним считаются точность и полнота. На эти метрики не влияет
+        исправление: его результат показывает, прошёл ли исправленный код
+        проверку DL.
+      </p>
+      <p class="lab-muted" id="labDlHint">
+        Проверка DL использует текущую сессию dl.gsu.by. Если сессия истечёт,
+        выявление ошибок продолжится, а этап проверки DL остановится.
+      </p>
+    </section>
 
-  <div class="lab-card">
-    <h2>Кейсы <span class="lab-counter" id="labCaseCounter"></span></h2>
-    <div class="lab-filters">
-      <label class="lab-field">
-        <span>Группа</span>
-        <select id="labFilterGroup">
-          <option value="">Все группы</option>
-          {% for group in groups %}
-            <option value="{{ group.pk }}">{{ group.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label class="lab-field">
-        <span>Статус</span>
-        <select id="labFilterStatus">
-          <option value="">Любой</option>
-          {% for value, label in status_choices %}
-            <option value="{{ value }}">{{ label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label class="lab-field">
-        <span>Поиск</span>
-        <input type="search" id="labFilterSearch" placeholder="Имя, группа, код…">
-      </label>
-      <label class="lab-check lab-filter-check">
-        <input type="checkbox" id="labFilterStatement">
-        <span>Только с условием задачи</span>
-      </label>
+    <div class="lab-launch">
+      <div class="lab-launch-info">
+        <strong id="labSelectionSummary">Ничего не выбрано</strong>
+        <small>Проверьте модели и количество программ перед запуском.</small>
+      </div>
+      <button type="button" id="labStartBtn" class="lab-btn lab-btn-primary lab-btn-lg" disabled>
+        Запустить пакет
+      </button>
     </div>
-    <div class="lab-case-actions">
-      <button type="button" id="labSelectVisible">Выбрать видимые</button>
-      <button type="button" id="labClearSelection">Снять выбор</button>
-      <span class="lab-muted">Лимит: {{ max_cases }} кейсов за прогон.</span>
-    </div>
-    <div class="lab-cases" id="labCases"></div>
-    <div class="lab-warning" id="labCostWarning" hidden></div>
-    <button type="button" id="labStartBtn" class="default">Запустить прогон</button>
-    <div class="lab-message" id="labStartMessage"></div>
-    <div class="lab-links">
-      <a href="{{ cases_admin_url }}">Открыть базу ошибочных программ</a>
-    </div>
-  </div>
+    <div class="lab-message" id="labStartMessage" role="status" aria-live="polite"></div>
+  </form>
 
-  <div class="lab-card">
-    <h2>Процессы</h2>
-    <table class="lab-table" id="labRecentRuns">
+  <section class="arm-card lab-step">
+    <div class="lab-step-head">
+      <span class="lab-step-num">4</span>
+      <div>
+        <h2>Процессы</h2>
+        <p class="arm-section-note">Последние запуски. «Открыть» показывает сводку и результаты.</p>
+      </div>
+    </div>
+    <table class="lab-table arm-summary-table" id="labRecentRuns">
       <thead>
-        <tr><th>Начат</th><th>Промпт</th><th>Модели</th><th>Кейсов</th><th>Статус</th><th></th></tr>
+        <tr>
+          <th>Начат</th><th>Название</th><th>Промпт</th><th>Язык / тема</th>
+          <th>Модели</th><th>Кейсов</th><th>Статус</th><th></th>
+        </tr>
       </thead>
       <tbody>
         {% for run in recent_runs %}
           <tr data-run-id="{{ run.run_id }}">
             <td>{{ run.started_at }}</td>
+            <td>{{ run.run_name }}</td>
             <td>{{ run.prompt_name }}</td>
+            <td>{{ run.language_name }}<span class="lab-muted"> · {{ run.topic_name }}</span></td>
             <td>{{ run.model_titles|join:", " }}</td>
             <td>{{ run.case_count }}</td>
-            <td><span class="lab-badge lab-status-{{ run.status }}">{{ run.status }}</span></td>
-            <td><button type="button" class="lab-show-run" data-run-id="{{ run.run_id }}">Показать</button></td>
+            <td><span class="lab-badge lab-status-{{ run.status }}">{{ run.status_display }}</span></td>
+            <td><button type="button" class="lab-btn lab-btn-sm lab-show-run" data-run-id="{{ run.run_id }}">Открыть</button></td>
           </tr>
         {% empty %}
-          <tr><td colspan="6" class="lab-muted">Прогонов ещё нет.</td></tr>
+          <tr><td colspan="8" class="lab-muted">Прогонов ещё нет.</td></tr>
         {% endfor %}
       </tbody>
     </table>
-  </div>
+  </section>
 
-  <div class="lab-card" id="labRunPanel" hidden>
-    <div class="lab-run-head">
+  <section class="arm-card lab-step" id="labRunPanel" hidden aria-busy="false">
+    <div class="lab-run-head arm-section-head">
       <div>
-        <h2>Прогон <span id="labRunId"></span></h2>
+        <h2>Результаты прогона <span id="labRunId"></span></h2>
         <div class="lab-muted" id="labRunMeta"></div>
       </div>
       <div class="lab-run-actions">
-        <a id="labExportLink" class="button" href="#">Экспорт CSV</a>
-        <button type="button" id="labCancelBtn" class="lab-danger">Прервать</button>
+        <a id="labExportLink" class="lab-btn" href="#">Экспорт CSV</a>
+        <button type="button" id="labPauseBtn" class="lab-btn">Пауза</button>
+        <button type="button" id="labResumeBtn" class="lab-btn lab-btn-primary" hidden>Продолжить</button>
+        <button type="button" id="labCancelBtn" class="lab-btn lab-btn-danger">Прервать</button>
       </div>
     </div>
     <div class="lab-progress" id="labProgress" hidden>
-      <div class="lab-progress-bar"><div class="lab-progress-fill" id="labProgressFill"></div></div>
-      <span id="labProgressText"></span>
+      <progress id="labProgressBar" max="100" value="0"></progress>
+      <span id="labProgressText" role="status" aria-live="polite"></span>
     </div>
-    <div class="lab-message" id="labRunMessage"></div>
+    <div class="lab-message" id="labRunMessage" role="alert" aria-live="assertive"></div>
 
-    <h3>Сводка по моделям</h3>
-    <table class="lab-table" id="labSummary">
+    <div class="arm-section-head">
+      <div>
+        <h3>Итоги по моделям</h3>
+        <p class="arm-section-note">
+          «Точных ответов» — модель назвала ровно те коды ошибок, что размечены.
+          «Прошло DL» — исправленный код принят проверкой DL с первой попытки.
+        </p>
+      </div>
+    </div>
+    <table class="lab-table arm-summary-table" id="labSummary">
       <thead>
         <tr>
-          <th>Модель</th><th>Кейсов</th><th>Ошибок</th><th>Точных</th>
-          <th>Exact rate</th><th>Precision</th><th>Recall</th><th>F1</th>
-          <th>Ср. время</th><th>Токены</th>
+          <th>Модель</th><th>Кейсов (всего)</th><th>Ошибок вызова</th>
+          <th>Не ошибочных</th><th>Точных ответов</th><th>Точность</th>
+          <th>Полнота</th><th>Прошло DL (1-я попытка)</th>
         </tr>
       </thead>
       <tbody></tbody>
     </table>
+    <p class="arm-section-note" id="labReportNote"></p>
 
-    <h3>Сетка «кейс × модель»</h3>
-    <label class="lab-check">
-      <input type="checkbox" id="labOnlyProblems">
-      <span>Только проблемные (не exact / ошибка)</span>
-    </label>
-    <table class="lab-table lab-grid-table" id="labResults">
+    <details class="lab-advanced">
+      <summary>Подробные метрики</summary>
+      <div class="ai-scroll">
+        <table class="lab-table arm-summary-table" id="labSummaryDetails">
+          <thead>
+            <tr>
+              <th>Модель</th><th>Без разметки ошибок</th><th>Доля точных</th>
+              <th>F1</th><th>Прошло DL (все попытки)</th><th>Ср. время</th><th>Токены</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </details>
+
+    <details class="lab-advanced">
+      <summary>Что модель упустила: коды ошибок</summary>
+      <p class="arm-section-note">
+        Какие ошибки модель находила, а какие пропускала. Красная строка — были
+        пропуски (код не найден).
+      </p>
+      <div class="ai-scroll">
+        <table class="lab-table arm-summary-table" id="labCodeStats">
+          <thead>
+            <tr>
+              <th>Модель</th><th>Код</th><th>Ошибка</th><th>Ожидалось</th>
+              <th>Нашла</th><th>Пропустила</th><th>Лишние</th><th>Полнота</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </details>
+
+    <details class="lab-advanced">
+      <summary>Какие коды называли модели</summary>
+      <p class="arm-section-note">
+        Частота кодов в ответах моделей — считается и без разметки (DL-импорт).
+        Доля — от числа ответов модели по кейсам.
+      </p>
+      <div class="ai-scroll">
+        <table class="lab-table arm-summary-table" id="labDetectedCodes">
+          <thead>
+            <tr>
+              <th>Модель</th><th>Код</th><th>Ошибка</th><th>Нашла раз</th><th>Доля ответов</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </details>
+
+    <div class="arm-section-head">
+      <div>
+        <h3>Кейсы и проверка</h3>
+        <p class="arm-section-note">
+          «Отправлено» — время запроса к модели (без секунд). «Ошибки» — сколько
+          кодов ошибок она назвала. «Детали» открывают полный ответ, код и
+          комментарий DL.
+        </p>
+      </div>
+    </div>
+    <table class="lab-table arm-summary-table lab-results-compact" id="labResults">
       <thead>
         <tr>
-          <th>Кейс</th><th>Модель</th><th>Ожидалось</th><th>Найдено</th>
-          <th>Совпало</th><th>Пропущено</th><th>Лишние</th>
-          <th>Exact</th><th>P</th><th>R</th><th>F1</th><th></th>
+          <th>Кейс</th>
+          <th>Модель</th>
+          <th>Отправлено</th>
+          <th>Ошибки (шт.)</th>
+          <th>Исправления</th>
+          <th>Проверка DL</th>
+          <th></th>
         </tr>
       </thead>
       <tbody></tbody>
     </table>
-    <div class="lab-detail" id="labDetail" hidden>
+    <dialog class="lab-detail" id="labDetail" aria-labelledby="labDetailTitle">
       <div class="lab-detail-head">
         <strong id="labDetailTitle"></strong>
-        <button type="button" id="labDetailClose">Закрыть</button>
+        <form method="dialog">
+          <button type="submit" id="labDetailClose" class="lab-btn">Закрыть</button>
+        </form>
       </div>
       <div id="labDetailBody"></div>
-    </div>
-  </div>
+    </dialog>
+  </section>
+
+  <dialog id="labConfirm" class="lab-detail" aria-labelledby="labConfirmText">
+    <form method="dialog">
+      <p id="labConfirmText"></p>
+      <div class="lab-actions lab-actions-end">
+        <button value="cancel" class="lab-btn">Отмена</button>
+        <button id="labConfirmOk" value="ok" class="lab-btn lab-btn-danger">Прервать</button>
+      </div>
+    </form>
+  </dialog>
 </div>
 
-{{ cases_payload|json_script:"prompt-lab-cases" }}
-<script src="{% static 'admin/ai/prompt_lab/index.js' %}"></script>
+{{ error_catalog|json_script:"prompt-lab-error-catalog" }}
+<script src="{% static 'admin/ai/dl_tree_select.js' %}?v=3"></script>
+<script src="{% static 'admin/ai/prompt_lab/index.js' %}?v=9"></script>
 {% endblock %}

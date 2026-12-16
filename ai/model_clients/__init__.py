@@ -8,7 +8,10 @@
 
 from .registry import provider_module, registry
 
-__all__ = ["registry", "is_output_truncated", "get_no_think_handler", "supports_think"]
+__all__ = [
+    "registry", "is_output_truncated", "get_no_think_handler", "supports_think",
+    "supports_images",
+]
 
 # Провайдеры с известным потолком генерации (токенов ответа): модуль обработчика
 # → функция потолка. Определяем провайдера по __module__ handler'а из реестра
@@ -51,6 +54,11 @@ def _output_ceiling(model_key: str) -> int:
             cfg = _openrouter.OPENROUTER_FREE_MODELS.get(key)
             if isinstance(cfg, dict):
                 return int(cfg.get("max_tokens") or 0)
+        if provider == "freepay":
+            from . import freepay as _freepay
+            cfg = _freepay.FREEPAY_MODELS.get(key)
+            if isinstance(cfg, dict):
+                return int(cfg.get("max_tokens") or 0)
         if provider == "groq":
             from . import groq as _groq
             cfg = _groq.GROQ_MODELS.get(key)
@@ -89,6 +97,20 @@ def supports_think(handler) -> bool:
     ``__module__`` — как в _output_ceiling / get_no_think_handler.
     """
     return provider_module(handler) == "ollama"
+
+
+#: Провайдеры, чьи хендлеры принимают kwarg ``images`` (multimodal).
+_IMAGE_PROVIDERS = ("ollama", "openrouter")
+
+
+def supports_images(handler) -> bool:
+    """True — провайдер умеет принимать изображения kwarg'ом ``images``.
+
+    Проводная точка для картинок: ModelCaller передаёт ``images`` только этим
+    провайдерам (Ollama — поле ``images`` сообщения; OpenRouter — content
+    parts ``image_url``). Остальные (веб-пулы, Groq, SambaNova) text-only.
+    """
+    return provider_module(handler) in _IMAGE_PROVIDERS
 
 
 def get_no_think_handler(handler):

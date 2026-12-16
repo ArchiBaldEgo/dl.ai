@@ -296,15 +296,24 @@ def user_models_for(user) -> list:
     if not hasattr(user, "_meta") or not isinstance(getattr(user, "pk", None), int):
         return []
     return list(
-        AIUserModel.objects.filter(user=user, is_active=True).order_by("title")
+        AIUserModel.objects.filter(user=user, is_active=True)
+        .select_related("user", "user__external_dl_account")
+        .order_by("title")
     )
 
 
 def _option(model, access: str) -> dict:
-    """Опция модели для селектора (JSON для фронта)."""
+    """Опция модели для селектора (JSON для фронта).
+
+    ``owner`` — ФИО владельца отдельным полем: в списке показываем только
+    название (дубли различимы всплывающей подсказкой), а не «Название — ФИО».
+    """
+    from .user_directory import display_name_for_user
+
     return {
         "key": f"User_{model.pk}",
         "title": model.title,
+        "owner": display_name_for_user(model.user),
         "model_id": model.model_id,
         "provider": model.provider,
         "supports_vision": bool(model.supports_vision),
@@ -314,7 +323,7 @@ def _option(model, access: str) -> dict:
 
 
 def _owner_suffix_title(model) -> str:
-    """«Название — владелец»: одинаковые названия у разных людей различимы."""
+    """«Название — владелец» для журнала/таблиц админки (не селектора)."""
     from .user_directory import display_name_for_user
 
     owner = display_name_for_user(model.user)
@@ -464,19 +473,13 @@ def public_user_models_for(user) -> list:
 
 
 def shared_user_model_options(user) -> list:
-    """Опции «Доступные мне» (грант владельца)."""
-    return [
-        {**_option(model, "shared"), "title": _owner_suffix_title(model)}
-        for model in shared_user_models_for(user)
-    ]
+    """Опции «Доступные мне» (грант владельца); владелец — в ``owner``."""
+    return [_option(model, "shared") for model in shared_user_models_for(user)]
 
 
 def public_user_model_options(user) -> list:
-    """Опции «Публичные» (владелец открыл модель всем)."""
-    return [
-        {**_option(model, "public"), "title": _owner_suffix_title(model)}
-        for model in public_user_models_for(user)
-    ]
+    """Опции «Публичные» (владелец открыл модель всем); владелец — в ``owner``."""
+    return [_option(model, "public") for model in public_user_models_for(user)]
 
 
 def user_model_options_page(user) -> dict:
@@ -922,7 +925,8 @@ def delete_user_model(user, model_pk) -> tuple:
     return True, ""
 
 
-async def call_user_model(model, message: str, client_id: str = "") -> tuple:
+async def call_user_model(model, message: str, client_id: str = "",
+                          images: list[dict] | None = None) -> tuple:
     """Вызов ЛИЧНОЙ модели (OpenAI-совместимый chat/completions).
 
     Возвращает кортеж провайдера: ``(content, completion_tokens, is_error,
@@ -942,9 +946,28 @@ async def call_user_model(model, message: str, client_id: str = "") -> tuple:
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    content = message
+    if images:
+        if not model.supports_vision:
+            return "Эта модель не умеет работать с изображениями.", 0, True, False, 0
+        # OpenAI-совместимые content parts: текст + image_url (data URL).
+        import base64
+
+        parts = [{"type": "text", "text": message}]
+        for image in images:
+            if not isinstance(image, dict) or not image.get("data"):
+                continue
+            encoded = base64.b64encode(image["data"]).decode("ascii")
+            mime = image.get("mime") or "image/png"
+            parts.append({
+                "type": "image_url",
+                "image_url": {"url": f"data:{mime};base64,{encoded}"},
+            })
+        if len(parts) > 1:
+            content = parts
     payload = {
         "model": model.model_id,
-        "messages": [{"role": "user", "content": message}],
+        "messages": [{"role": "user", "content": content}],
         "max_tokens": int(model.max_tokens or 8000),
         "stream": False,
     }

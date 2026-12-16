@@ -6,7 +6,7 @@
  * который подключается ПЕРЕД этим файлом.
  *
  * Здесь только специфичная для «Реши задачу» логика:
- * - override initWebSocket() — type=2 и accordion logic в onmessage.
+ * - renderSavedDlMessage() — восстановление результатов тестирования DL.
  * - override sendMessage() / simulateSend() — nodeId + progLng/topic/preprompt
  *   (выбор языка/темы/препромта теперь есть на этой странице; условие задачи
  *   подставляется из DL-ссылки через loadTaskFromUrl). Селекторы опциональны.
@@ -72,80 +72,12 @@ function restoreTaskTextForNode() {
     } catch (e) { return false; }
 }
 
-// === override initWebSocket — type=2, accordion в onmessage ===
-function initWebSocket() {
-    try {
-        var wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        var wsUrl = wsProtocol + '//' + window.location.host + '/ai/chat/ws/' + client_id + window.location.search;
-
-        console.log('Connecting to WebSocket:', wsUrl);
-        ws = new WebSocket(wsUrl);
-
-        ws.onopen = function(event) {
-            console.log('WebSocket connection established');
-            updateVoiceStatus(getVoiceStatusText('connectionEstablished'));
-        };
-
-        ws.onmessage = function(event) {
-            // Восстановленный [[DL]]-статус (см. persistDlMessage в ai-common.js) —
-            // не реплика диалога: рендерим жёлтым DL-сообщением и выходим.
-            // Конверт {"v":1,...} несёт ещё и данные проваленного теста.
-            var dlPayload = parsePersistedDlPayload(event.data);
-            if (dlPayload !== null) {
-                var dlNode = _appendDlMessage(dlPayload.text);
-                if (dlPayload.tests.length) _renderDlTestData(dlNode, dlPayload.tests);
-                return;
-            }
-            appendPersistedMessage(event.data);
-            var wsData = stripAiStatus(event.data);
-            var messages = document.getElementById('messages');
-            var message = document.createElement('li');
-            var parsed = parseThinkTag(wsData);
-            var inThinkTag = document.createElement('div');
-            inThinkTag.classList.add('think');
-            inThinkTag.innerHTML = parsed.thinkContent;
-
-            var mainMess = document.createElement('div');
-            mainMess.innerHTML = parsed.remainingText;
-            var mainMessText = mainMess.innerText || "";
-            var parsedHTML = convertMarkdownToHTML(mainMessText);
-            var messageContent = document.createElement('div');
-            messageContent.innerHTML = parsedHTML;
-
-            if (parsed.thinkContent) message.appendChild(inThinkTag);
-            message.appendChild(messageContent);
-            messages.appendChild(message);
-            messages.scrollTo({ top: messages.scrollHeight, behavior: 'smooth' });
-
-            if (isTerminalAiMessage(event.data)) {
-                setRequestLock(false);
-                notEnter = false;
-            }
-
-            initAccordionForMessages();
-            collapseAllMessages();
-        };
-
-        ws.onerror = function(error) {
-            console.error('WebSocket error:', error);
-            updateVoiceStatus(getVoiceStatusText('wsError'));
-            setRequestLock(false);
-            notEnter = false;
-        };
-
-        ws.onclose = function(event) {
-            console.log('WebSocket connection closed');
-            if (isAiDisabledClose(event)) {
-                showAiDisabledMessage(event);
-            } else {
-                updateVoiceStatus(getVoiceStatusText('connectionClosed'));
-            }
-            setRequestLock(false);
-            notEnter = false;
-        };
-    } catch (error) {
-        console.error('Error initializing WebSocket:', error);
-    }
+function renderSavedDlMessage(raw) {
+    var payload = parsePersistedDlPayload(raw);
+    if (payload === null) return false;
+    var node = _appendDlMessage(payload.text);
+    if (payload.tests.length) _renderDlTestData(node, payload.tests);
+    return true;
 }
 
 // === override sendMessage — с nodeId (язык/тема/препромт убраны: на этой
@@ -169,26 +101,36 @@ function sendMessage(event) {
         return;
     }
 
-    var value = document.querySelector("#select").value;
+    var value = getSelectedModelKey();
     var language = document.querySelector("#selectLang").value;
     var input = document.getElementById("messageText");
     var progLng = getSelectorValue("selectProgLng");
     var topic = getSelectorValue("selectTheme");
     var preprompt = getSelectorValue("selectPrompt");
+    var attachment = getAttachmentPayload();
+
+    if (fileUploading) { alert(getUiString('fileUploading', "Загрузка файла…")); return; }
 
     if (!value) {
         alert(getUiString('noModelsToday', "Сегодня нет доступных моделей. Повторите позже."));
         return;
     }
 
-    if (!input.value.trim()) {
+    if (!input.value.trim() && !attachment) {
         alert(getUiString('enterMessage', "Пожалуйста, введите сообщение"));
+        return;
+    }
+
+    if (attachment && attachment.kind === 'image' && !currentModelSupportsVision()) {
+        alert(getUiString('fileRequiresVision', "Картинку можно приложить только к модели со зрением. Выберите другую модель."));
+        clearPendingFile(false);
+        updateFileUi();
         return;
     }
 
     if (!confirmTopicWithoutPreprompt()) return;
 
-    ws.send(JSON.stringify({
+    var payload = {
         type: '2',
         message: input.value,
         value: value,
@@ -198,7 +140,10 @@ function sendMessage(event) {
         topic: topic,
         preprompt: preprompt,
         nodeId: window.AI_TASK_NODE_ID || ''
-    }));
+    };
+    if (attachment) payload.file = attachment;
+    ws.send(JSON.stringify(payload));
+    if (attachment) clearPendingFile(true);
     setRequestLock(true);
     notEnter = true;
     // НЕ очищаем поле ввода в режиме «Реши задачу» — условие задачи
@@ -218,20 +163,28 @@ function simulateSend() {
         return;
     }
 
-    var value = document.querySelector("#select").value;
+    var value = getSelectedModelKey();
     var language = document.querySelector("#selectLang").value;
     var input = document.getElementById("messageText");
     var progLng = getSelectorValue("selectProgLng");
     var topic = getSelectorValue("selectTheme");
     var preprompt = getSelectorValue("selectPrompt");
+    var attachment = getAttachmentPayload();
 
-    if (!input.value.trim()) {
+    if (fileUploading) { updateVoiceStatus(getUiString('fileUploading', "Загрузка файла…")); return; }
+    if (!input.value.trim() && !attachment) {
+        return;
+    }
+    if (attachment && attachment.kind === 'image' && !currentModelSupportsVision()) {
+        updateVoiceStatus(getUiString('fileRequiresVision', ""));
+        clearPendingFile(false);
+        updateFileUi();
         return;
     }
 
     if (!confirmTopicWithoutPreprompt()) return;
 
-    ws.send(JSON.stringify({
+    var payload = {
         type: '2',
         message: input.value,
         value: value,
@@ -241,7 +194,10 @@ function simulateSend() {
         topic: topic,
         preprompt: preprompt,
         nodeId: window.AI_TASK_NODE_ID || ''
-    }));
+    };
+    if (attachment) payload.file = attachment;
+    ws.send(JSON.stringify(payload));
+    if (attachment) clearPendingFile(true);
 
     setRequestLock(true);
     notEnter = true;
@@ -268,7 +224,7 @@ document.addEventListener("DOMContentLoaded", function() {
             if (testOnDlBtn) testOnDlBtn.textContent = localization[selectedLang].dlTestButton;
 
             var messageTextEl = document.getElementById("messageText");
-            if (messageTextEl) messageTextEl.setAttribute("placeholder", localization[selectedLang].placeholder);
+            if (messageTextEl) messageTextEl.setAttribute("placeholder", getUiString('taskplace', 'Вставьте сюда условие задачи'));
 
             var testPanelLink = document.getElementById("testPanelLink");
             if (testPanelLink) testPanelLink.textContent = localization[selectedLang].testPanel;
@@ -475,11 +431,19 @@ document.addEventListener("DOMContentLoaded", async () => {
 // (<model>_<task_id>.<format>). Значение/текст опции берём безопасно:
 // селектора может не быть (страница без моделей).
 function selectedModelKey() {
-    var select = document.getElementById('select');
-    return select ? (select.value || '') : '';
+    // Новый UI — popup-радио; getSelectedModelKey() из ai-common.js знает и
+    // popup, и легаси #select.
+    return getSelectedModelKey();
 }
 
 function selectedModelTitle() {
+    var radio = document.querySelector(
+        '#model-select-popup-models input[name="model-select-item"]:checked');
+    if (radio) {
+        var label = radio.closest('label');
+        var span = label ? label.querySelector('span') : null;
+        return span ? (span.textContent || '').trim() : '';
+    }
     var select = document.getElementById('select');
     if (!select || select.selectedIndex < 0) return '';
     var option = select.options[select.selectedIndex];
@@ -844,12 +808,59 @@ function _resumePendingDlPoll() {
     _pollDlResult(queueId, content);
 }
 
+let popup = document.getElementById("model-select-popup");
+let availableModels = JSON.parse(document.getElementById("available-models-data").textContent);
+let filters = [];
+let modelTags = document.getElementById("model-select-popup-models").children;
+
+function updateModelList(filterName, newFilterState) {
+    if (filters.includes(filterName) && !newFilterState) {
+	filters = filters.filter(function(element) {
+	    return element !== filterName;
+	});
+    } else if (!filters.includes(filterName) && newFilterState) {
+	filters.push(filterName);
+    }
+
+    for (let i = 0; i < modelTags.length; i++) {
+	let passes = true;
+	for (filter of filters) {
+	    if (availableModels[i].capabilities[filter] !== true) passes = false;
+	}
+
+	modelTags[i].style.display = passes ? "flex" : "none";
+    }
+}
+
+document.getElementById("model-select-filter-vision").addEventListener("change", function(event) {
+    updateModelList("vision", event.target.checked);
+});
+
+document.getElementById("model-select-filter-reasoning").addEventListener("change", function(event) {
+    updateModelList("reasoning", event.target.checked);
+});
+
+document.getElementById("model-select-button").addEventListener("click", function(event) {
+    event.stopPropagation();
+    if (!popup.classList.contains("active")) {
+	popup.classList.add("active");
+    } else {
+	popup.classList.remove("active");
+    }
+});
+
+document.addEventListener("click", function(event) {
+    if (popup.classList.contains("active") && !popup.contains(event.target)) {
+	popup.classList.remove("active");
+    }
+});
+
 // === window.onload — init для decide_task ===
 window.onload = function () {
     console.log('Initializing WebSocket with client_id:', client_id);
     restoreInterfaceLanguage();
     restoreSelections();
-    initWebSocket();
+    initWebSocket(renderSavedDlMessage);
     restorePersistedMessages();
     _resumePendingDlPoll();
     document.getElementById("selectLang").dispatchEvent(new Event("change"));
@@ -857,6 +868,7 @@ window.onload = function () {
     updateVoiceStatus(getVoiceStatusText('ready'));
     initSelectionPersistence();
     initModelLimitsWidget();
+    initFileAttach();
 
     var speakThinkCheckbox = document.getElementById('speakThinkContent');
     if (speakThinkCheckbox) {

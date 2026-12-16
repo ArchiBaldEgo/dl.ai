@@ -453,7 +453,7 @@ def fetch_user_education(user_id: int | str, timeout: int = 10) -> dict[str, str
 
     GET /restapi/get-id-user-info?userId=<id> → ``{"education": {...}}``.
     The block has the same shape as in ``get-user-info``
-    (dl-rest-api.json, EducationInfo): ``form``/``schoolId``/``schoolKind``/
+    (docs/dl-rest-api.json, EducationInfo): ``form``/``schoolId``/``schoolKind``/
     ``schoolNo``/``groupMaskId``/``formLetter`` plus the human-readable
     ``schoolName``/``formName``/``groupName``.
 
@@ -594,7 +594,7 @@ def _send_solution_payload_context(node_id, code, file_extension, course_id=0, f
     )
 
 
-#: Контракт REST API (dl-rest-api.json, SendSolutionRequest.fileName):
+#: Контракт REST API (docs/dl-rest-api.json, SendSolutionRequest.fileName):
 #: ``^[A-Za-z0-9_-]+\.[A-Za-z0-9]+$``, maxLength 200, расширение должно
 #: ТОЧНО совпадать с ``fileExtension`` (включая регистр), зарезервированные
 #: имена Windows запрещены.

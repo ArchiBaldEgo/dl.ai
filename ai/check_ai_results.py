@@ -9,5 +9,7 @@ def ai_involvement_percent(human_percent):
 
 
 def is_suspicious_result(result):
+    if result.get("similar_confirmed"):
+        return True
     score = ai_involvement_percent(result.get("human_percent"))
     return not result.get("short_input") and score is not None and score >= SUSPICIOUS_AI_PERCENT

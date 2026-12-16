@@ -59,7 +59,7 @@ _STUDENT_INFO_FIELDS = (
 def _extract_student_info(user_info: dict) -> dict[str, str]:
     """Извлекает email и учебный блок education из ответа post/get-user-info.
 
-    Формат ответа описан в dl-rest-api.json (dl-rest-api.json): top-level
+    Формат ответа описан в docs/dl-rest-api.json (docs/dl-rest-api.json): top-level
     ``email`` и вложенный ``education`` (form, schoolId, schoolKind,
     schoolNo, groupMaskId, formLetter) + названия (schoolName, formName,
     groupName) — их DL отдаёт с версии 1.4.2 API. Отсутствующие ключи дают
@@ -141,7 +141,7 @@ def get_or_create_user_from_external(user_info: dict) -> tuple[User, bool]:
     3. Ищет существующего пользователя по ExternalDLAccount.external_user_id.
     4. Если не найден — создаёт User + ExternalDLAccount.
     5. Обновляет username/first_name/last_name при изменении; email и блок
-       education (учебные данные студента, dl-rest-api.json) обновляются при
+       education (учебные данные студента, docs/dl-rest-api.json) обновляются при
        каждом входе, если API отдал непустое значение.
     6. Зачисляет НОВОГО пользователя во встроенную группу доступа
        «Пользователи» (AIAccessGroup; без прав — входа в админку нет).

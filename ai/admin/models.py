@@ -29,6 +29,7 @@ from django.utils import timezone
 from ..models import (
     AIAppSettings,
     AIAccessGroup,
+    AuthorNickCanonical,
     DLEducationName,
     # ExternalDLAccount,
     GuestAccessAccount,
@@ -895,7 +896,7 @@ class ExternalDLAccountAdmin(
         "external_user_id", "external_login",
         "external_first_name", "external_last_name",
     )
-    # Учебные данные приходят из dl.gsu.by при входе пользователя (dl-rest-api.json
+    # Учебные данные приходят из dl.gsu.by при входе пользователя (docs/dl-rest-api.json
     # get-user-info) — руками их не правим, только смотрим. external_login
     # («Логин dl.gsu.by») тоже приходит извне — из формы убран полностью,
     # не обязательное поле (правится только самим dl.gsu.by).
@@ -1071,8 +1072,34 @@ class AuthorAliasAdmin(_StaffOnlyAdminMixin, admin.ModelAdmin):
 
     # Ключ «Групп доступа» (page.mgmt_*), открывающий модуль не-staff участнику группы.
     ACCESS_KEY = "page.mgmt_author_alias"
-    list_display = ("nick", "full_name", "group")
-    search_fields = ("nick", "full_name", "group")
+    list_display = ("nick", "full_name", "group", "user")
+    list_select_related = ("user",)
+    search_fields = ("nick", "full_name", "group", "user__username")
+    autocomplete_fields = ("user",)
+
+    def get_readonly_fields(self, request, obj=None):
+        # Привязку «ник → пользователь» меняют только staff/суперюзер:
+        # autocomplete-поиск по User требует доступа к page.mgmt_users,
+        # которого у держателя page.mgmt_author_alias может не быть.
+        if not is_staff_or_superuser(request.user):
+            return ("user",)
+        return ()
+
+
+class AuthorNickCanonicalAdmin(_StaffOnlyAdminMixin, admin.ModelAdmin):
+    """Каноническое написание ников: одно и то же лицо в git — один ник.
+
+    Нужен из-за того, что git берёт `%an` из git config коммиттера: кто-то
+    может закоммитить как «KuzyaTMD», а потом как «kuzyatmd» (другая машина,
+    переустановка). Запись здесь закрепляет правильное написание; правила
+    в `canonical_author_map` применяются и при импорте, и при рендере, а
+    `manage.py sync_update_log --fix-authors` чинит уже записанные строки.
+
+    Если явной записи нет, ник сворачивается с вариант из AuthorAlias
+    (регистр не важен); без алиаса — первый по алфавиту.
+    """
+    list_display = ("nick",)
+    search_fields = ("nick",)
 
 
 class DLEducationNameAdminForm(forms.ModelForm):

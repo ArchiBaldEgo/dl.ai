@@ -7,3 +7,36 @@
 .ai-pinned-table { margin: 8px 0; }
 .ai-pinned-empty { color: var(--body-quiet-color); padding: 12px 0; }
 .ai-pinned-actions { margin-top: 12px; display: flex; gap: 8px; }
+
+/* 4 вкладки: «Реши задачу»/«В чём Ошибка» × АСМ/С-МПА. */
+.ai-pinned-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.ai-pinned-tab {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--hairline-color); border-radius: 6px;
+  color: var(--body-quiet-color); text-decoration: none;
+}
+.ai-pinned-tab:hover { color: var(--body-fg); }
+.ai-pinned-tab-active {
+  color: var(--body-fg); font-weight: 600;
+  background: var(--darkened-bg);
+  border-color: var(--body-quiet-color);
+}
+.ai-pinned-tab-count {
+  min-width: 20px; padding: 0 6px;
+  border-radius: 10px;
+  background: var(--body-bg); border: 1px solid var(--hairline-color);
+  font-size: 11px; text-align: center;
+}
+
+/* Суперюзер: снятие чужого закрепления («× автор»). */
+.ai-pin-foreign-list {
+  margin-top: 4px; display: flex; flex-direction: column; gap: 2px;
+}
+.ai-pin-foreign-unpin {
+  background: none; border: 0; padding: 0;
+  color: var(--body-quiet-color);
+  font-size: 11px; text-align: left; cursor: pointer;
+  text-decoration: underline dotted;
+}
+.ai-pin-foreign-unpin:hover { color: #b91c1c; }

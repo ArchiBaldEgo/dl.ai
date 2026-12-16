@@ -60,12 +60,15 @@ WebPools/worker/.chrome-profiles/
 WebPools/worker/.chrome-profiles/*
 
 # Claude
-.claude/
 .claude/backups/
 backups/
+
+# Serena MCP (локальный кэш/индекс и профиль проекта)
+.serena/
 
 # Логи прогонов тестовой консоли (сервер пишет полный raw-вывод)
 logs/
 
 bot/worker/logs/
 bot/worker/logs/*backup.env
+ai/model_clients/freepay.py

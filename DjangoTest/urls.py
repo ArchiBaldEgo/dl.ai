@@ -14,6 +14,7 @@ from django.urls import path, include
 
 from ai.admin.site import ai_admin_site
 from ai.admin.urls import get_ai_admin_urls
+from ai import check_ai_api
 from ai.views import (
     get_languages,
     get_topics,
@@ -27,10 +28,11 @@ from ai.views import (
     get_solution_result_view,
     get_dl_test_data_view,
     health_view,
+    github_pr_verdict_view,
     set_password_view,
     get_groq_limits_view,
     wizard_seen_view,
-    upload_pdf_view,
+    upload_file_view,
 )
 
 urlpatterns = [
@@ -49,7 +51,20 @@ urlpatterns = [
     path('ai/api/send-solution/', send_solution_view, name='send_solution'),
     path('ai/api/get-solution-result/', get_solution_result_view, name='get_solution_result'),
     path('ai/api/dl-test-data/', get_dl_test_data_view, name='get_dl_test_data'),
+    path(
+        'ai/api/github/pr-verdict/',
+        github_pr_verdict_view,
+        name='github_pr_verdict',
+    ),
     path('ai/api/wizard-seen/', wizard_seen_view, name='ai_wizard_seen'),
-    path('ai/api/pdf/', upload_pdf_view, name='upload_pdf'),
+    path('ai/api/file/', upload_file_view, name='upload_file'),
+    # Легаси-алиас для открытых вкладок со старым JS (тот же view).
+    path('ai/api/pdf/', upload_file_view, name='upload_pdf'),
+    path('ai/api/check-ai/', check_ai_api.api_index, name='dl_check_ai_index'),
+    path('ai/api/check-ai/single/', check_ai_api.single_check, name='dl_check_ai_single'),
+    path('ai/api/check-ai/similar/', check_ai_api.similar_check, name='dl_check_ai_similar'),
+    path('ai/api/check-ai/batch/', check_ai_api.submit_batch, name='dl_check_ai_batch'),
+    path('ai/api/check-ai/batch/<uuid:batch_id>/', check_ai_api.batch_status, name='dl_check_ai_batch_status'),
+    path('ai/api/check-ai/batch/<uuid:batch_id>/results/', check_ai_api.batch_results, name='dl_check_ai_batch_results'),
 
 ] + static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)

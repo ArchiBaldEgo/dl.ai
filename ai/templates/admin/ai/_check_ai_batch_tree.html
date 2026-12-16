@@ -1,29 +1,40 @@
 {% load check_ai %}
+{% comment %}Дерево результатов в той же разметке, что и дерево задач на
+«Пакетном решении» (ul.arm-tree / details.arm-tree-folder / li.arm-tree-task):
+стили — static/admin/ai/arm_solve/index.css, поэтому дерево выглядит одинаково
+на обеих страницах и на вкладке «Протокол» (раскрытие пакета).{% endcomment %}
+<ul class="arm-tree">
 {% for child in node.folders %}
-  <details data-path="{{ child.path }}/">
-    <summary>
-      {{ child.name }} ·
-      {% if suspicious_only %}
-        <span class="check-ai-score--high">подозрительных программ: {{ child.visible_count }}</span>
-      {% elif child.average != None %}
-        <span class="{% if child.average > 10 %}check-ai-score--high{% elif child.average > 0 %}check-ai-score--medium{% else %}check-ai-score--low{% endif %}">средний ИИ {{ child.average|floatformat:1 }}%</span>
-      {% else %}
-        средний ИИ —
-      {% endif %}
-      · {% if child.duration_average != None %}
-        <span{% if child.duration_estimated %} title="Включает оценки по отметкам завершения"{% endif %}>
-          среднее время {% if child.duration_estimated %}≈ {% endif %}{{ child.duration_average|check_ai_duration }}
-          · общее время {% if child.duration_estimated %}≈ {% endif %}{{ child.duration_sum|check_ai_duration }}
+  <li>
+    <details data-path="{{ child.path }}/" class="arm-tree-folder">
+      <summary>
+        <span class="arm-tree-folder-name">{{ child.name }}</span>
+        <span class="check-ai-folder-stats">
+          {% if suspicious_only %}
+            <span class="check-ai-score--high">подозрительных программ: {{ child.visible_count }}</span>
+          {% elif child.average != None %}
+            <span class="{% if child.average > 10 %}check-ai-score--high{% elif child.average > 0 %}check-ai-score--medium{% else %}check-ai-score--low{% endif %}">средний ИИ {{ child.average|floatformat:1 }}%</span>
+          {% else %}
+            средний ИИ —
+          {% endif %}
+          {% if child.confirmed_count %} · <span class="check-ai-score--high">совпало с DL.AI: {{ child.confirmed_count }}</span>{% endif %}
+          · {% if child.duration_average != None %}
+            <span{% if child.duration_estimated %} title="Включает оценки по отметкам завершения"{% endif %}>
+              среднее время {% if child.duration_estimated %}≈ {% endif %}{{ child.duration_average|check_ai_duration }}
+              · общее время {% if child.duration_estimated %}≈ {% endif %}{{ child.duration_sum|check_ai_duration }}
+            </span>
+          {% else %}замеров времени нет{% endif %}
+          · {% if child.tokens_count %}токенов {{ child.tokens_sum }}{% else %}токенов нет{% endif %}
         </span>
-      {% else %}замеров времени нет{% endif %}
-    </summary>
-    {% include "admin/ai/_check_ai_batch_tree.html" with node=child suspicious_only=suspicious_only protocol_view=protocol_view only %}
-  </details>
+      </summary>
+      {% include "admin/ai/_check_ai_batch_tree.html" with node=child suspicious_only=suspicious_only protocol_view=protocol_view only %}
+    </details>
+  </li>
 {% endfor %}
 {% for item in node.files %}
-  <div class="check-ai-program" data-path="{{ item.relative_path }}">
-    <span title="{{ item.relative_path }}">{% include "admin/ai/_check_ai_program_name.html" with item=item label=item.filename only %}</span>
-    <span>
+  <li class="arm-tree-task check-ai-tree-file" data-path="{{ item.relative_path }}">
+    <span class="arm-tree-task-name" title="{{ item.relative_path }}">{% include "admin/ai/_check_ai_program_name.html" with item=item label=item.filename only %}</span>
+    <span class="check-ai-tree-score">
       {% if item.status == "done" %}
         {% include "admin/ai/_check_ai_scores.html" with result=item.result compact=True protocol_view=protocol_view only %}
       {% elif item.error %}
@@ -33,9 +44,11 @@
       {% endif %}
     </span>
     {% if item.estimated_duration != None %}
-      <span title="Оценка по времени завершения двух соседних проверок">≈ {{ item.estimated_duration|check_ai_duration }}</span>
+      <span class="arm-tree-task-meta" title="Оценка по времени завершения двух соседних проверок">≈ {{ item.estimated_duration|check_ai_duration }}</span>
     {% else %}
-      <span title="Длительность проверки">{{ item.duration_seconds|check_ai_duration }}</span>
+      <span class="arm-tree-task-meta" title="Длительность проверки">{{ item.duration_seconds|check_ai_duration }}</span>
     {% endif %}
-  </div>
+    <span class="arm-tree-task-meta" title="Токенов потрачено на проверку">{% if item.tokens != None %}{{ item.tokens }}{% else %}—{% endif %}</span>
+  </li>
 {% endfor %}
+</ul>

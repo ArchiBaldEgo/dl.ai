@@ -1,0 +1,28 @@
+{% load i18n %}
+{% include "admin/ai/_row_modal_styles.html" %}
+
+<div id="ai-task-modal" class="ai-row-modal" hidden>
+  <div class="ai-row-modal-backdrop" data-modal-close></div>
+  <div class="ai-row-modal-dialog" role="dialog" aria-modal="true"
+       aria-labelledby="ai-task-modal-title">
+    <div class="ai-row-modal-header">
+      <h2 id="ai-task-modal-title" data-modal-title>{% trans "Таск" %}</h2>
+      <button type="button" class="ai-row-modal-close"
+              data-modal-close aria-label="{% trans 'Закрыть' %}">&times;</button>
+    </div>
+    <div class="ai-row-modal-body">
+      <dl class="ai-row-modal-meta">
+        <dt>{% trans "Тип" %}</dt><dd data-field="kind"></dd>
+        <dt>{% trans "Номер" %}</dt><dd data-field="no"></dd>
+        <dt>{% trans "Кто дал" %}</dt><dd data-field="creator"></dd>
+        <dt>{% trans "Создан" %}</dt><dd data-field="created"></dd>
+        <dt>{% trans "Срок" %}</dt><dd data-field="estimate"></dd>
+        <dt>{% trans "Исполнитель" %}</dt><dd data-field="claimant"></dd>
+        <dt>{% trans "Назначен" %}</dt><dd data-field="taken"></dd>
+        <dt>{% trans "Закрыт" %}</dt><dd data-field="closed"></dd>
+        <dt>{% trans "Кто закрыл" %}</dt><dd data-field="closed_by"></dd>
+      </dl>
+      <div class="ai-row-modal-desc" data-field="description"></div>
+    </div>
+  </div>
+</div>

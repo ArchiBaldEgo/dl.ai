@@ -65,8 +65,13 @@ class AiConfig(AppConfig):
         elif not any(name in executable for name in ("daphne", "gunicorn", "uvicorn")):
             return
 
-        from .services.check_ai_queue import start_check_ai_worker
-        start_check_ai_worker()
+        # В worker-режиме очередь check_ai крутит отдельный контейнер
+        # (manage.py run_check_ai_worker), а не daemon-поток web.
+        if os.getenv("AI_CHECK_AI_WORKER", "").strip().lower() not in {
+            "1", "true", "yes", "on",
+        }:
+            from .services.check_ai_queue import start_check_ai_worker
+            start_check_ai_worker()
 
         if os.getenv("AI_DISABLE_HEALTH_SCHEDULER", "").strip().lower() in {"1", "true", "yes", "on"}:
             return

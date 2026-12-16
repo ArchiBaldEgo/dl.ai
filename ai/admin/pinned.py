@@ -21,18 +21,47 @@ snapshot_url, а ``admin_batch_snapshot_view`` отдаёт снапшот за�
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.template.response import TemplateResponse
 
-from ..models import AIModelTestRun, AIPinnedBatchRun
+from ..models import AIModelTestRun, AIPinnedBatchRun, PromptLabRun
 from .request_logs import (
     MOSCOW_TZ,
     _batch_run_id_from_log,
     _get_scoped_log,
     _is_batch_solve_log,
-    build_batch_rows_for_logs,
+    _is_lab_run_log,
+    _lab_run_id_from_log,
+    _pin_author_name,
+    build_journal_rows,
 )
-from .permissions import can_access_pinned_runs
+from .permissions import can_access_pinned_runs, is_superuser_user
 from .site import ai_admin_site
 
 PINNED_RUNS_URL = "/ai/admin/pinned-runs/"
+
+# Четыре вкладки «Избранного»: режим (решение/поиск ошибок) × язык (АСМ/C-MPA).
+# Язык берём из строки журнала (у lab-прогонов — снимок прогона либо группы
+# его кейсов); неизвестный/пустой язык считаем C-MPA (основной для поиска
+# ошибок), ассемблер узнаём по названию.
+PINNED_TABS = (
+    ("solve_asm", "«Реши задачу» АСМ"),
+    ("solve_cmpa", "«Реши задачу» С-МПА"),
+    ("find_asm", "«В чём Ошибка» АСМ"),
+    ("find_cmpa", "«В чём Ошибка» С-МПА"),
+)
+_ASM_MARKERS = ("ассемблер", "assembler", "i8086", "i86", "asm")
+
+
+def _pinned_tab(entry):
+    """Вкладка для записи «Избранного» (см. PINNED_TABS)."""
+    is_lab = bool(entry.get("is_lab"))
+    # Язык, выбранный при запуске (log), надёжнее, чем вычисленный по
+    # расширению первого результата (строка может быть без результатов).
+    language = (getattr(entry.get("log"), "programming_language_name", "") or "").strip()
+    if not language or language == "—":
+        language = ((entry.get("row") or {}).get("programming_language_name") or "").strip()
+    is_asm = any(marker in language.casefold() for marker in _ASM_MARKERS)
+    if is_lab:
+        return "find_asm" if is_asm else "find_cmpa"
+    return "solve_asm" if is_asm else "solve_cmpa"
 
 
 def admin_pinned_runs_view(request):
@@ -57,57 +86,88 @@ def admin_pinned_runs_view(request):
         AIPinnedBatchRun.objects.select_related("log", "user")
         .only(
             "log_id", "user_id",
-            "log__id", "log__batch_run_id", "log__message", "log__sent_at",
-            "log__received_at", "log__user_full_name", "log__username",
-            "log__external_user_id", "log__status", "log__mode",
+            "log__id", "log__batch_run_id", "log__lab_run_id", "log__message",
+            "log__sent_at", "log__received_at", "log__user_full_name",
+            "log__username", "log__external_user_id", "log__status", "log__mode",
+            "log__prompt_id", "log__prompt_name", "log__model_names",
+            "log__programming_language_name", "log__duration_seconds",
             "user__id", "user__username", "user__first_name", "user__last_name",
         )
         .order_by("-created_at", "-id")
     )
     logs = [pin.log for pin in pins]
-    own_pinned_log_ids = {
-        pin.log_id for pin in pins if pin.user_id == request.user.pk
-    }
-    rows = build_batch_rows_for_logs(
-        request, logs, pinned_log_ids=own_pinned_log_ids,
-    )
-    # Порядок страницы — по дате закрепления (AIPinnedBatchRun.ordering),
-    # а не по sent_at строк.
-    rows_by_log_id = {row["id"]: row for row in rows}
+    # Страница общая для batch-решений и прогонов «Пакетного поиска ошибок»:
+    # build_journal_rows сам решает, каким партиалом рисовать строку.
+    entries = build_journal_rows(request, logs)
 
-    # Один и тот же лог могут закрепить несколько человек — показываем один раз
-    # со списком авторов. Открепление — только своё; СМОТРЕТЬ чужие закреплённые
-    # прогоны может каждый с доступом (ТЗ 2026-10-19): snapshot_url ставится
-    # любой строке, а снапшот-эндпоинт сам допускает закреплённые чужие записи
-    # для промпт-разработчика (см. admin_batch_snapshot_view).
-    ordered_rows = []
-    # Пины по логу — один проход (был O(n²): список пинов перебирался для
-    # КАЖДОГО пина — на странице десятков закреплений это квадрат).
+    # Пины по логу — один проход. Открепление — только своё; СМОТРЕТЬ чужие
+    # закреплённые прогоны может каждый с доступом (общая витрина).
     pins_by_log = {}
     for pin in pins:
         pins_by_log.setdefault(pin.log_id, []).append(pin)
-    for pin in pins:
-        row = rows_by_log_id.pop(pin.log_id, None)
-        if row is None:
-            continue
-        row_pins = pins_by_log.get(pin.log_id, [])
+    can_unpin_others = is_superuser_user(request.user)
+    for entry in entries:
+        row = entry["row"]
+        row_pins = pins_by_log.get(row["id"], [])
         row["is_own"] = any(p.user_id == request.user.pk for p in row_pins)
-        row["pin_authors"] = ", ".join(_pin_author_display(p.user) for p in row_pins)
-        ordered_rows.append(row)
+        row["pin_authors"] = ", ".join(
+            _pin_author_name(p.user) for p in row_pins
+        )
+        # Суперюзер видит у каждого закрепа кнопку «снять» (в т.ч. чужой).
+        row["pin_items"] = [
+            {
+                "id": pin.id,
+                "user_id": pin.user_id,
+                "author": _pin_author_name(pin.user),
+                "is_own": pin.user_id == request.user.pk,
+            }
+            for pin in row_pins
+        ]
+        row["can_unpin_others"] = can_unpin_others
+
+    # Порядок страницы — по дате закрепления (AIPinnedBatchRun.ordering),
+    # а не по sent_at строк.
+    order = {pin.log_id: index for index, pin in enumerate(pins)}
+    entries.sort(key=lambda entry: order.get(entry["row"]["id"], 0))
+
+    # 4 вкладки: «Реши задачу»/«В чём Ошибка» × АСМ/С-МПА. Существующие
+    # закрепы раскладываются по языку автоматически — отдельной миграции нет.
+    counts = {key: 0 for key, _label in PINNED_TABS}
+    for entry in entries:
+        entry["pinned_tab"] = _pinned_tab(entry)
+        counts[entry["pinned_tab"]] += 1
+
+    valid_tabs = {key for key, _label in PINNED_TABS}
+    selected_tab = (request.GET.get("tab") or "").strip()
+    if selected_tab not in valid_tabs:
+        # По умолчанию — первая непустая вкладка, иначе первая.
+        selected_tab = next(
+            (key for key, _label in PINNED_TABS if counts[key]),
+            PINNED_TABS[0][0],
+        )
+    entries = [entry for entry in entries if entry["pinned_tab"] == selected_tab]
+    pinned_tabs = [
+        {
+            "key": key,
+            "label": label,
+            "count": counts[key],
+            "active": key == selected_tab,
+            "url": f"{PINNED_RUNS_URL}?tab={key}",
+        }
+        for key, label in PINNED_TABS
+    ]
 
     context = {
         **ai_admin_site.each_context(request),
-        "title": "Закреплённые пакетные решения",
-        "rows": ordered_rows,
+        "title": "Избранное",
+        "entries": entries,
+        "pinned_tabs": pinned_tabs,
+        "selected_tab": selected_tab,
+        # Совместимость со старыми тестами/потребителями контекста.
+        "rows": [entry["row"] for entry in entries],
         "moscow_tz": MOSCOW_TZ,
     }
     return TemplateResponse(request, "admin/ai/pinned_runs.html", context)
-
-
-def _pin_author_display(user):
-    """Читаемое имя автора закрепления (ФИО или логин)."""
-    name = user.get_full_name() if hasattr(user, "get_full_name") else ""
-    return name.strip() or user.username
 
 
 def admin_pinned_run_toggle_view(request, log_id):
@@ -127,7 +187,40 @@ def admin_pinned_run_toggle_view(request, log_id):
     if log is None:
         return error
 
-    if not _is_batch_solve_log(log):
+    # Суперюзер может снять чужое закрепление конкретного пользователя:
+    # страница присылает pin_id (кнопка «× автор» рядом с ★).
+    pin_id = (request.POST.get("pin_id") or "").strip()
+    if pin_id:
+        if not is_superuser_user(request.user):
+            return JsonResponse(
+                {"ok": False, "message": "Снимать чужие закрепления может только суперюзер"},
+                status=403,
+            )
+        try:
+            pin_pk = int(pin_id)
+        except (TypeError, ValueError):
+            return JsonResponse(
+                {"ok": False, "message": "Некорректное закрепление"},
+                status=400,
+            )
+        pin = AIPinnedBatchRun.objects.filter(pk=pin_pk, log=log).first()
+        if pin is None:
+            return JsonResponse(
+                {"ok": False, "message": "Закрепление не найдено"},
+                status=404,
+            )
+        removed_user_id = pin.user_id
+        pin.delete()
+        return JsonResponse({
+            "ok": True,
+            "pinned": False,
+            "removed_pin_id": pin_pk,
+            "removed_user_id": removed_user_id,
+        })
+
+    is_batch = _is_batch_solve_log(log)
+    is_lab = _is_lab_run_log(log)
+    if not (is_batch or is_lab):
         return JsonResponse(
             {"ok": False, "message": "Закреплять можно только пакетные прогоны"},
             status=400,
@@ -138,17 +231,35 @@ def admin_pinned_run_toggle_view(request, log_id):
         existing.delete()
         return JsonResponse({"ok": True, "pinned": False})
 
-    run_hex = _batch_run_id_from_log(log)
-    run = AIModelTestRun.objects.filter(run_id=run_hex).first() if run_hex else None
-    if run is None:
-        return JsonResponse(
-            {"ok": False, "message": "Прогон стёрт из БД — закреплять нечего"},
-            status=400,
-        )
-    if run.status == AIModelTestRun.STATUS_RUNNING:
-        return JsonResponse(
-            {"ok": False, "message": "Прогон ещё выполняется — закреплять можно только завершённые"},
-            status=400,
-        )
+    if is_batch:
+        run_hex = _batch_run_id_from_log(log)
+        run = AIModelTestRun.objects.filter(run_id=run_hex).first() if run_hex else None
+        if run is None:
+            return JsonResponse(
+                {"ok": False, "message": "Прогон стёрт из БД — закреплять нечего"},
+                status=400,
+            )
+        if run.status == AIModelTestRun.STATUS_RUNNING:
+            return JsonResponse(
+                {"ok": False, "message": "Прогон ещё выполняется — закреплять можно только завершённые"},
+                status=400,
+            )
+    else:
+        lab_run = PromptLabRun.objects.filter(
+            run_id=_lab_run_id_from_log(log),
+        ).only("status").first()
+        if lab_run is None:
+            return JsonResponse(
+                {"ok": False, "message": "Прогон стёрт из БД — закреплять нечего"},
+                status=400,
+            )
+        if lab_run.status in (
+            PromptLabRun.STATUS_RUNNING, PromptLabRun.STATUS_PAUSED,
+        ):
+            return JsonResponse(
+                {"ok": False, "message": "Прогон ещё выполняется — закреплять можно только завершённые"},
+                status=400,
+            )
+
     AIPinnedBatchRun.objects.create(user=request.user, log=log)
     return JsonResponse({"ok": True, "pinned": True})

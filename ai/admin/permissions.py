@@ -429,10 +429,10 @@ def can_access_prompt_developer_docs(user):
 
 
 def can_access_prompt_lab(request):
-    """«Лаборатория промптов»: staff/superuser ИЛИ ключ page.prompt_lab.
+    """«Пакетный поиск ошибок»: staff/superuser ИЛИ ключ page.prompt_lab.
 
     Ключ выдан встроенным группам «Разработчик промптов» и «Разработчик»
-    миграцией 0081: лаборатория тратит токены, поэтому не входит в baseline.
+    миграцией 0081: прогон тратит токены, поэтому не входит в baseline.
     Тем же ключом открывается база ошибочных программ (FindErrorCase*).
     """
     if not request.user.is_authenticated:

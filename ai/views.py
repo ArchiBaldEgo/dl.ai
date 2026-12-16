@@ -11,6 +11,7 @@
 
 import json
 import os
+import hmac
 import hashlib
 import mimetypes
 import logging
@@ -34,7 +35,8 @@ from django.views.static import was_modified_since
 from django.middleware import csrf
 from functools import wraps
 
-from django.views.decorators.http import require_http_methods  
+from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.csrf import csrf_exempt
 from django.conf import settings
 from .throttling import rate_limited
 from .model_health import get_available_model_options, trigger_model_health_refresh_async
@@ -60,6 +62,7 @@ from .admin.permissions import (
 )
 from .middleware import _dev_bypass_enabled
 from .services.auth import ai_disabled_reason, can_use_ai, get_user_identity_for_log
+from .services.github_pr_tasks import match_pr_to_task
 from .services.guest_access import is_guest_request
 from .services.docs import (
     CLIENT_HELP_SLUGS,
@@ -79,11 +82,13 @@ from .services.user_models import (
     user_model_rows,
 )
 from .services.user_directory import search_users_for_sharing
-from .services.pdf_upload import (
-    PdfValidationError,
-    max_size_mb as pdf_max_size_mb,
-    pdf_supports_vision,
-    validate_pdf_upload,
+from .services.file_upload import (
+    FileValidationError,
+    attachment_owner,
+    file_supports_vision,
+    max_size_mb as file_max_size_mb,
+    store_image_token,
+    validate_file_upload,
 )
 from .services.onboarding import (
     MARK_URL_USER,
@@ -189,6 +194,49 @@ logger = logging.getLogger(__name__)
 def health_view(request):
     """Простой health-check эндпоинт: возвращает {"ok": true}."""
     return JsonResponse({"ok": True})
+
+
+_GITHUB_PR_TOKEN_ENV = "AI_GITHUB_PR_TOKEN"
+
+
+@csrf_exempt
+@require_POST
+def github_pr_verdict_view(request):
+    """Машинная проверка PR из GitHub Actions: автор + заголовок → таск.
+
+    Эндпоинт вызывается workflow'ом ``PR gate`` (доверенный код из main),
+    поэтому пользователь Django здесь ни при чём. Доступ — только по общему
+    Bearer-токену ``AI_GITHUB_PR_TOKEN``; без токена эндпоинт выключен (503),
+    чтобы случайная выкладка не открыла проверку тасков всем желающим.
+    """
+    token = os.getenv(_GITHUB_PR_TOKEN_ENV, "").strip()
+    if not token:
+        return JsonResponse(
+            {"ok": False, "error": f"{_GITHUB_PR_TOKEN_ENV} не настроен"},
+            status=503,
+        )
+    supplied = request.headers.get("Authorization", "")
+    if not hmac.compare_digest(supplied, f"Bearer {token}"):
+        return JsonResponse({"ok": False, "error": "unauthorized"}, status=401)
+
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (UnicodeDecodeError, ValueError):
+        return JsonResponse({"ok": False, "error": "invalid json"}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"ok": False, "error": "invalid json"}, status=400)
+
+    verdict = match_pr_to_task(
+        author_login=str(payload.get("author") or ""),
+        title=str(payload.get("title") or ""),
+    )
+    return JsonResponse({
+        "ok": True,
+        "allowed": verdict.allowed,
+        "reason": verdict.reason,
+        "task_id": verdict.task_id,
+        "assignee": verdict.assignee,
+    })
 
 
 _groq_probe_lock = threading.Lock()
@@ -508,9 +556,9 @@ def _render_ai_page(request, template_name, extra_context=None,
         # реально доступна (super/staff/page.admin: «Разработчик промптов»+).
         'can_access_admin': can_access_admin(request.user),
         'active_page': active_page,
-        # Лимит PDF — один источник (ai/services/pdf_upload.py) для сервера
+        # Лимит файла — один источник (ai/services/file_upload.py) для сервера
         # и клиентской предпроверки размера.
-        'pdf_max_size_mb': pdf_max_size_mb(),
+        'file_max_size_mb': file_max_size_mb(),
     }
     if wizard_scope:
         context["ai_wizard"] = _user_wizard_payload(request, wizard_scope)
@@ -1578,27 +1626,37 @@ def transcribe_audio(request):
 
 
 @require_http_methods(["POST"])
-def upload_pdf_view(request):
-    """Загрузка PDF в чат: строгая проверка + извлечение только текста.
+def upload_file_view(request):
+    """Загрузка файла в чат: строгая проверка + извлечение текста.
 
-    Доступно любому пользователю страниц чата (_has_page_access, как у страниц),
-    НО только для модели со зрением: ключ модели приходит в POST ``model`` и
-    перепроверяется на сервере (реестр/личная модель). Извлечённый текст уходит
-    в браузер и затем в WS-payload; сам файл не сохраняется.
+    Доступно любому пользователю страниц чата (_has_page_access, как у страниц).
+    Текст/PDF/DOCX/XLSX извлекаются в текст и доступны любой модели; картинка
+    разрешена только модели со зрением (ключ приходит в POST ``model`` и
+    перепроверяется на сервере). Байты картинки в JSON не возвращаются — только
+    одноразовый токен; сами байты лежат в Django-кэше до WS-запроса.
     """
     if not _has_page_access(request):
         return _deny_access(request, as_json=True)
     if not _is_ai_app_enabled():
-        return JsonResponse({"ok": False, "code": "pdf_bad"}, status=404)
+        return JsonResponse({"ok": False, "code": "file_bad"}, status=404)
     model_key = str(request.POST.get("model") or "").strip()
-    if not pdf_supports_vision(model_key, request.user):
-        return JsonResponse(
-            {"ok": False, "code": "pdf_requires_vision"}, status=403,
-        )
     try:
-        info = validate_pdf_upload(request.FILES.get("file"))
-    except PdfValidationError as exc:
-        return JsonResponse({"ok": False, "code": exc.code}, status=400)
+        info = validate_file_upload(request.FILES.get("file"))
+        if info.get("kind") == "image":
+            if not file_supports_vision(model_key, request.user):
+                return JsonResponse(
+                    {"ok": False, "code": "file_requires_vision"}, status=403,
+                )
+            owner = attachment_owner(
+                request.user, request.session.get("external_user_info"),
+            )
+            data = info.pop("data", b"")
+            info["token"] = store_image_token(
+                owner, info["name"], info.get("mime") or "image/png", data,
+            )
+    except FileValidationError as exc:
+        status = 503 if exc.code == "file_store_unavailable" else 400
+        return JsonResponse({"ok": False, "code": exc.code}, status=status)
     return JsonResponse({"ok": True, **info})
 
 
@@ -1633,7 +1691,7 @@ def _client_doc_lang(slug: str, requested_lang: str) -> str:
 def chat_user_docs_view(request):
     """Документация для модалки «?» в шапке клиентских страниц.
 
-    По умолчанию — глава «Инструкция для пользователя» (DOCX.md); для
+    По умолчанию — глава «Инструкция для пользователя» (docs/DOCX.md); для
     пользователей с промпт-документацией доступна вкладка «Разработчику
     препромпта „В чём ошибка“» (docs/find_error_prompt.md). Гейт как у
     страниц чата (_has_page_access → 403); выбор главы — ?chapter=slug,

@@ -11,9 +11,9 @@ from django.template.response import TemplateResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
-from ..check_ai_results import is_suspicious_result
 from ..constants import CHECK_AI_TITLE
 from ..models import AICheckBatch, AICheckBatchFile
+from ..services.check_ai_archive import is_archive
 from ..services.pangram_client import PangramError, check_text
 from .permissions import can_access_check_ai
 from .site import ai_admin_site
@@ -67,8 +67,9 @@ class CheckAiForm(forms.Form):
         label="Файл решения",
         required=False,
         help_text=(
-            f"Текстовый файл или исходный код до {MAX_INPUT_LABEL}. "
-            "Поддерживаются UTF-8, Windows-1251, а также UTF-16 и UTF-32 с меткой кодировки."
+            f"Один текстовый файл или исходный код до {MAX_INPUT_LABEL}. "
+            "Архивы и папки проверяются пакетной проверкой. Поддерживаются UTF-8, "
+            "Windows-1251, а также UTF-16 и UTF-32 с меткой кодировки."
         ),
         error_messages={
             "empty": "Загруженный файл пуст.",
@@ -89,9 +90,17 @@ class CheckAiForm(forms.Form):
         if text.strip() and upload:
             raise forms.ValidationError("Выберите один способ: вставьте текст или загрузите файл.")
         max_bytes = self.max_input_mib * 1024 * 1024
+        if upload and is_archive(upload):
+            # Одиночная проверка — всегда один файл; папки и архивы идут пакетом.
+            raise forms.ValidationError(
+                "Одиночная проверка принимает один файл, а не архив. "
+                "Архивы и папки проверяются пакетной проверкой."
+            )
         if upload:
             if upload.size > max_bytes:
-                raise forms.ValidationError(f"Максимальный размер файла — {self.max_input_mib} МиБ.")
+                raise forms.ValidationError(
+                    f"Максимальный размер файла — {self.max_input_mib} МиБ.", code="input_too_large",
+                )
             try:
                 text = _decode_uploaded_text(upload.read())
             except UnicodeDecodeError as exc:
@@ -105,8 +114,14 @@ class CheckAiForm(forms.Form):
         has_control_characters = upload and re.search(r"[\x01-\x08\x0e-\x1f\x7f-\x9f]", text)
         if "\x00" in text or has_control_characters:
             raise forms.ValidationError("Для проверки нужен обычный текст или исходный код.")
-        if len(text.encode("utf-8")) > max_bytes:
-            raise forms.ValidationError(f"Максимальный размер текста — {self.max_input_mib} МиБ.")
+        try:
+            size = len(text.encode("utf-8"))
+        except UnicodeEncodeError as exc:
+            raise forms.ValidationError("Текст содержит недопустимые символы.") from exc
+        if size > max_bytes:
+            raise forms.ValidationError(
+                f"Максимальный размер текста — {self.max_input_mib} МиБ.", code="input_too_large",
+            )
         data["text"] = text
         return data
 
@@ -118,18 +133,35 @@ def _record_single_check(user, data, started_at, duration_seconds, result, error
             kind=AICheckBatch.Kind.SINGLE,
             created_by=user,
             created_at=started_at,
-            checker_name=user.get_full_name() or user.get_username(),
+            checker_name=(user.get_full_name() or user.get_username()) if user is not None else "DL",
             name=data["name"],
         )
+        # Исходник сохраняем у любой проверки (не только подозрительной):
+        # из протокола по ссылке открывается любая проверенная программа.
         check.files.create(
             relative_path=data["file"].name if data["file"] else "Текст решения",
             status=status,
             result=result or {},
-            source_text=data["text"] if result and is_suspicious_result(result) else "",
+            source_text=data["text"],
             error=error or "",
             checked_at=timezone.now(),
             duration_seconds=duration_seconds,
         )
+    return check
+
+
+def run_single_check(user, data):
+    text = data["text"]
+    started_at = timezone.now()
+    started = monotonic()
+    result, error, status = None, None, 200
+    try:
+        result = check_text(text)
+        result["short_input"] = len(text.split()) < SHORT_INPUT_WORDS
+    except PangramError as exc:
+        status, error = exc.status, str(exc)
+    check = _record_single_check(user, data, started_at, monotonic() - started, result, error)
+    return check, result, error, status
 
 
 @require_http_methods(["GET", "POST"])
@@ -144,15 +176,7 @@ def admin_check_ai_view(request):
     if request.method == "POST":
         form = CheckAiForm(request.POST, request.FILES)
         if form.is_valid():
-            text = form.cleaned_data["text"]
-            started_at = timezone.now()
-            started = monotonic()
-            try:
-                result = check_text(text)
-                result["short_input"] = len(text.split()) < SHORT_INPUT_WORDS
-            except PangramError as exc:
-                status, error = exc.status, str(exc)
-            _record_single_check(request.user, form.cleaned_data, started_at, monotonic() - started, result, error)
+            _, result, error, status = run_single_check(request.user, form.cleaned_data)
         else:
             status = 400
 
