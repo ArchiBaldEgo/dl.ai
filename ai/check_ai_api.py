@@ -57,7 +57,8 @@ def api_index(request):
              "description": "Найти похожие сохранённые ответы DL.AI"},
             {"method": "POST", "path": batch, "description": "Отправить архив (RAR, ZIP, 7z) с решениями"},
             {"method": "GET", "path": f"{batch}{{batch_id}}/", "description": "Узнать статус пакета"},
-            {"method": "GET", "path": f"{batch}{{batch_id}}/results/?format=json", "description": "Получить результаты пакета в JSON"},
+            {"method": "GET", "path": f"{batch}{{batch_id}}/results/?format=json", "description": "Получить краткие результаты пакета в JSON"},
+            {"method": "GET", "path": f"{batch}{{batch_id}}/results/?format=details", "description": "Получить результаты по путям файлов с деталями совпадений"},
             {"method": "GET", "path": f"{batch}{{batch_id}}/results/", "description": "Скачать ZIP результатов"},
         ],
     }, json_dumps_params={"ensure_ascii": False, "indent": 2})
@@ -300,6 +301,25 @@ def _accepted_batch(batch):
     return JsonResponse(state, status=202, headers={"Location": state["status_url"], "Retry-After": "3"})
 
 
+def _apply_batch_context(items, raw_context):
+    if raw_context is None:
+        return
+    contexts = json.loads(raw_context)
+    if not isinstance(contexts, dict) or set(contexts) != {item.relative_path for item in items}:
+        raise ValueError("file_context должен содержать контекст каждого файла архива.")
+    for item in items:
+        raw = contexts[item.relative_path]
+        if not isinstance(raw, dict):
+            raise ValueError("Некорректный контекст файла.")
+        context = _similar_context(raw)
+        if not context:
+            raise ValueError("В контексте файла нет задания, автора или времени сдачи.")
+        if context["submitted_at"] is not None:
+            context["submitted_at"] = context["submitted_at"].isoformat()
+        if item.status == Status.QUEUED:
+            item.result["_dl_context"] = context
+
+
 @_dl_api
 @require_POST
 def submit_batch(request):
@@ -333,6 +353,11 @@ def submit_batch(request):
         return JsonResponse({"error": str(exc)}, status=503)
     if not items:
         return JsonResponse({"error": "В архиве нет файлов решений."}, status=400)
+
+    try:
+        _apply_batch_context(items, request.POST.get("file_context"))
+    except (ValueError, OverflowError, OSError):
+        return JsonResponse({"error": "Некорректный file_context: проверьте пути и контекст сдачи."}, status=400)
 
     batch = save_batch(items, user=None, name=form.cleaned_data["name"], skipped=skipped, api_id=batch_id)
     return _accepted_batch(batch)
@@ -415,4 +440,16 @@ def batch_results(request, batch_id):
         return JsonResponse({**state, "error": "Пакет ещё проверяется."}, status=409, headers={"Retry-After": "3"})
     if request.GET.get("format") == "json":
         return _results_json(batch)
+    if request.GET.get("format") == "details":
+        fields = (
+            "ai_percent", "short_input", "similar_confirmed", "similar_percent",
+            "similar_kind", "similar_author", "similar_sent_at", "similar_delta_seconds",
+        )
+        return JsonResponse({"files": [
+            {"path": item.relative_path, "error": (item.error or "Не удалось проверить файл.")
+             if item.status == Status.ERROR else None,
+             "result": {key: item.result[key] for key in fields if key in item.result}
+             if item.status == Status.DONE else None}
+            for item in batch.files.only("relative_path", "status", "error", "result").order_by("relative_path")
+        ]})
     return _result_archive(batch, state)
