@@ -16,6 +16,13 @@ SC_TOKEN = os.getenv("SC_TOKEN")
 GROQ_TOKEN = os.getenv("GROQ_TOKEN")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
 
+# FreePay — OpenAI-совместимый агрегатор (https://api.freepay.space/v1).
+# strip() — вставленный из буфера ключ с пробелами/CR ломает Bearer-заголовок.
+FREEPAY_API_KEY = (os.getenv("FREEPAY_API_KEY") or "").strip() or None
+FREEPAY_BASE_URL = (
+    (os.getenv("FREEPAY_BASE_URL") or "https://api.freepay.space/v1").strip().rstrip("/")
+)
+
 BOT_POOL_URL = os.getenv("BOT_POOL_URL", "http://localhost:3000").rstrip("/")
 
 # Web Kimi bot-пул (WebPools/, сайт kimi, loopback :3001). Отдельный от DeepSeek —

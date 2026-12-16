@@ -516,6 +516,17 @@
             { sel: ".ai-dlapi-table", title: "Заявки", text: "Описание, кто попросил и когда. Кнопка «API создано» переносит заявку в «Неактуальные» и запоминает, кто и когда сделал.", pos: "top" }
         ],
 
+        // Перенос БД: установка/обновление локальной базы из дампа.
+        // Шаги «Файлы в папке» и «Результат» выпадают на пустой странице
+        // сами — их целей нет в DOM, движок их пропускает.
+        admin_db_transfer: [
+            { sel: "#id_path", title: "Имя файла дампа", text: "Впиши только имя файла, который лежит в папке db_import: например backup.sql. Полный путь вставлять не нужно — файл должен быть в этой папке. Подходят .sql и .sql.gz.", pos: "right" },
+            { sel: "#db-transfer-files", title: "Файлы в папке", text: "Дампы, которые уже лежат в db_import. Нажми на имя — поле выше заполнится само, чтобы не набирать руками.", pos: "top" },
+            { sel: "#id_delete_old", title: "Старую базу можно оставить", text: "Без галочки прежняя база остаётся под именем dl_ai_old_<дата> — её можно вернуть. Галочка удаляет её сразу, освобождая место.", pos: "right" },
+            { sel: ".submit-row input[type=submit]", title: "Установить БД", text: "Кнопка создаёт временную базу, заливает в неё дамп и только после проверки таблиц переключает базы. Рабочая база не пропадает даром.", pos: "top" },
+            { sel: "#db-transfer-result", title: "Результат", text: "Шаги установки: что сделано и где ошибка, если она была. Блок появляется после нажатия кнопки.", pos: "top" }
+        ],
+
         admin_check_ai: [
             { sel: ".check-ai-tabs", title: "Выбор режима", text: "«Одиночная» проверяет одно решение. «Пакетная» ставит несколько программ в очередь. «Протокол» показывает историю обоих видов проверок.", pos: "bottom" },
             { sel: "#check-ai-form #id_name", title: "Название проверки", text: "Укажи название, чтобы найти одиночную проверку в протоколе. Поле можно оставить пустым.", pos: "bottom" },
@@ -611,10 +622,16 @@
             var parts_ = cookies[i].trim().split("=");
             var name = parts_[0].toLowerCase();
             if (name === "csrftoken" || name.slice(-"csrftoken".length) === "csrftoken") {
-                return parts_[1];
+                return parts_.slice(1).join("=");
             }
         }
-        return "";
+        // CSRF_COOKIE_HTTPONLY=True (настройка по умолчанию в проекте): куку
+        // JS не видит, токен получался пустым и отметка падала с 403. Берем
+        // токен из формы — {% csrf_token %} есть на каждой странице админки.
+        var input = document.querySelector('input[name="csrfmiddlewaretoken"]');
+        if (input && input.value) return input.value;
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        return meta ? (meta.getAttribute("content") || "") : "";
     }
 
     // === Слои тура ===
