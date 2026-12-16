@@ -1,9 +1,12 @@
 {% extends "admin/base_site.html" %}
 {% load static %}
 
+{% block bodyclass %}arm-page{% endblock %}
+
 {% block extrastyle %}
   {{ block.super }}
-  <link rel="stylesheet" href="{% static 'admin/ai/check_ai/index.css' %}?v=6">
+  <link rel="stylesheet" href="{% static 'admin/ai/arm_solve/index.css' %}?v=5">
+  <link rel="stylesheet" href="{% static 'admin/ai/check_ai/index.css' %}?v=18">
 {% endblock %}
 
 {% block extrahead %}
@@ -12,51 +15,65 @@
 {% endblock %}
 
 {% block content %}
-{% include "admin/ai/_check_ai_tabs.html" with check_ai_tab="single" %}
-<form id="check-ai-form" data-user-id="{{ request.user.pk|stringformat:'s' }}"
-      action="{% url 'ai_check_ai' %}" method="post" enctype="multipart/form-data">
-  {% csrf_token %}
-  <fieldset class="module aligned">
-    <p class="help">Вставьте текст или выберите файл. Содержимое будет отправлено в Pangram.</p>
-    {{ form.non_field_errors }}
-    {% for field in form %}
-      <div class="form-row">
-        {{ field.errors }}
-        {{ field.label_tag }}
-        {{ field }}
-        {% if field.help_text %}<div class="help">{{ field.help_text }}</div>{% endif %}
-      </div>
-    {% endfor %}
-  </fieldset>
-  <div class="submit-row">
-    <input id="check-ai-submit" type="submit" class="default" value="Проверить">
+<div class="arm-wrap">
+  <div class="arm-header">
+    <div class="arm-title-block">
+      {% include "admin/ai/_ai_back_nav.html" %}
+      <h1>Одиночная проверка ИИ-генерации</h1>
+      <p class="arm-subtitle">Pangram проверит исходный код на признаки использования ИИ.</p>
+    </div>
   </div>
-</form>
 
-{% if error %}
-  <p class="errornote" role="alert">{{ error }}</p>
-{% endif %}
+  {% include "admin/ai/_check_ai_tabs.html" with check_ai_tab="single" %}
 
-{% if result %}
-  <section class="module" aria-labelledby="check-ai-result">
-    <h2 id="check-ai-result">Результат Pangram</h2>
-    {% if result.short_input %}
-      <p><strong>Недостаточно данных для вывода об авторстве.</strong> Короткий фрагмент может получить ошибочную оценку.</p>
-      <details>
-        <summary>Показать проценты Pangram</summary>
-    {% else %}
-      <p class="help">Ниже показана оценка Pangram. Для исходного кода она может быть неточной.</p>
-    {% endif %}
-    <dl>
-      <dt>Сгенерировано ИИ</dt>
-      <dd>{{ result.ai_percent }}%</dd>
-      <dt>Написано с помощью ИИ</dt>
-      <dd>{{ result.ai_assisted_percent }}%</dd>
-      <dt>Написано человеком</dt>
-      <dd>{{ result.human_percent }}%</dd>
-    </dl>
-    {% if result.short_input %}</details>{% endif %}
-  </section>
-{% endif %}
+  <form id="check-ai-form" class="arm-card" data-user-id="{{ request.user.pk|stringformat:'s' }}"
+        action="{% url 'ai_check_ai' %}" method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <div class="arm-section-head">
+      <div>
+        <h2>Исходник</h2>
+        <p class="arm-section-note">Вставьте код или выберите один файл.</p>
+      </div>
+    </div>
 
+    {{ form.non_field_errors }}
+    <div class="check-ai-fields">
+      {% for field in form %}
+        <div class="check-ai-field">
+          {{ field.label_tag }}
+          {{ field.errors }}
+          {{ field }}
+          {% if field.help_text %}<div class="arm-section-note">{{ field.help_text }}</div>{% endif %}
+        </div>
+      {% endfor %}
+    </div>
+
+    {% if error %}<p class="arm-error" role="alert">{{ error }}</p>{% endif %}
+    <div class="arm-actions">
+      <button id="check-ai-submit" type="submit" class="default">Отправить на проверку</button>
+    </div>
+  </form>
+
+  {% if result %}
+    <section class="arm-card" aria-labelledby="check-ai-result">
+      <div class="arm-section-head"><h2 id="check-ai-result">Результат Pangram</h2></div>
+      {% if result.short_input %}
+        <p><strong>Недостаточно данных для вывода об авторстве.</strong> Короткий фрагмент может получить ошибочную оценку.</p>
+        <details>
+          <summary>Показать проценты Pangram</summary>
+      {% else %}
+        <p class="arm-section-note">Ниже показана оценка Pangram. Для исходного кода она может быть неточной.</p>
+      {% endif %}
+      <dl>
+        <dt>Сгенерировано ИИ</dt>
+        <dd>{{ result.ai_percent }}%</dd>
+        <dt>Написано с помощью ИИ</dt>
+        <dd>{{ result.ai_assisted_percent }}%</dd>
+        <dt>Написано человеком</dt>
+        <dd>{{ result.human_percent }}%</dd>
+      </dl>
+      {% if result.short_input %}</details>{% endif %}
+    </section>
+  {% endif %}
+</div>
 {% endblock %}
