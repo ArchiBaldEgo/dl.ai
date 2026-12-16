@@ -425,6 +425,28 @@ class MyConsumer(AsyncWebsocketConsumer):
                 )
             )
 
+        # Автосбор ошибочной программы режима «В чём ошибка» ТЗ
+        if not result.is_error and log_mode == "find_error":
+            try:
+                from .grading import parse_error_codes
+                from .services.find_error_collector import collect_from_find_error
+                parsed = parse_error_codes(result.response_text or "")
+                await sync_to_async(collect_from_find_error)(
+                    code=str(data.get("code") or ""),
+                    statement=str(data.get("message") or ""),
+                    user=self.user,
+                    node_id=node_id,
+                    course_id=self._resolve_course_id(),
+                    programming_language=prog_lng_id,
+                    topic_name=topic_name or "",
+                    model_key=model_key or "",
+                    model_title=getattr(result, "model_title", "") or "",
+                    ai_response=result.response_text or "",
+                    parsed_codes=parsed,
+                )
+            except Exception:
+                logger.exception("Не удалось сохранить FindErrorCase (find_error)")        
+
     def _resolve_prompt_id_for_log(self, prompt_id):
         if not prompt_id:
             return None
