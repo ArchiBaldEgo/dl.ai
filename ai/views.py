@@ -41,7 +41,7 @@ from django.conf import settings
 from .throttling import rate_limited
 from .model_health import get_available_model_options, trigger_model_health_refresh_async
 from .model_clients import registry
-from .model_clients.registry import DEFAULT_MODEL_KEY
+from .model_clients.registry import BEST_MODEL_KEY, DEFAULT_MODEL_KEY
 from .models import (
     AIUserModel, AIAppSettings, ExternalDLAccount, ProgrammingLanguage,
     Prompt, SharedPrompt, Topic,
@@ -129,13 +129,13 @@ from .serializers import (
 def _build_model_selector(available_models, language_id=None):
     """Плоский список каталога (по убыванию качества) и модель по умолчанию.
 
-    Порядок и дефолт считаются по статистике ВЫБРАННОГО языка: если для языка
-    есть хотя бы одна непустая метрика — по ``get_model_stats_map(...,
+    Порядок считается по статистике ВЫБРАННОГО языка: если для языка есть
+    хотя бы одна непустая метрика — по ``get_model_stats_map(...,
     language_id=...)``; иначе по глобальному агрегату, уже приложенному к
     элементам ``get_available_model_options()`` (``avg_seconds`` /
     ``percent_solved``). Модели без данных уходят в конец по алфавиту.
-    ``OR_*`` равноправны и могут быть выбраны по умолчанию. Без статистики
-    вовсе — прежний фолбэк ``DEFAULT_MODEL_KEY``.
+    Дефолт — ``DEFAULT_MODEL_KEY`` (рекомендуемая BEST_MODEL_KEY), если она
+    доступна; иначе лучшая по статистике, иначе первая в списке.
 
     Возвращает ``(flat_models, default_model_key)``.
     """
@@ -177,12 +177,13 @@ def _build_model_selector(available_models, language_id=None):
 
     flat = sorted(available_models, key=sort_key)
     default_model_key = ""
-    for item in flat:
-        if scores.get(item["key"]) is not None:
-            default_model_key = item["key"]
-            break
-    if not default_model_key and DEFAULT_MODEL_KEY in model_map:
+    if DEFAULT_MODEL_KEY in model_map:
         default_model_key = DEFAULT_MODEL_KEY
+    if not default_model_key:
+        for item in flat:
+            if scores.get(item["key"]) is not None:
+                default_model_key = item["key"]
+                break
     if not default_model_key and flat:
         default_model_key = flat[0]["key"]
     return flat, default_model_key
@@ -548,6 +549,8 @@ def _render_ai_page(request, template_name, extra_context=None,
         'shared_user_models': shared_user_models,
         'public_user_models': public_user_models,
         'default_model_key': default_model_key,
+        # Ключ модели, помечаемой в селекторе бейджем «лучшая».
+        'best_model_key': BEST_MODEL_KEY,
         'external_session_id': external_session_id,
         'last_update_date': _get_last_update_date(),
         'saved_lang': saved_state.get('lang') or '',

@@ -126,6 +126,7 @@ _CLIENT_STRINGS = {
             "оберните код в ```(буква Ё на клавиатуре)"
         ),
         "models": "Модели",
+        "bestModel": "★ Лучшая",
         "adminPanel": "Админ-Панель",
         "myModels": "Мои AI-модели",
         "chat": "Чат с DLAI",
@@ -184,6 +185,7 @@ _CLIENT_STRINGS = {
             "in ``` (the 'Ё' key on the keyboard)"
         ),
         "models": "Models",
+        "bestModel": "★ Best",
         "adminPanel": "Admin Panel",
         "myModels": "My AI models",
         "chat": "Chat with DLAI",
@@ -242,6 +244,7 @@ _CLIENT_STRINGS = {
             "encadrez le code dans ``` (touche 'Ё' du clavier)"
         ),
         "models": "Modèles",
+        "bestModel": "★ Meilleure",
         "adminPanel": "Panneau Admin",
         "myModels": "Mes modèles IA",
         "chat": "Chat avec DLAI",

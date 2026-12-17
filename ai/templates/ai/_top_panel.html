@@ -30,6 +30,9 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
                                        data-avg-seconds="{{ model.avg_seconds|default_if_none:'' }}"
                                        data-percent-solved="{{ model.percent_solved|default_if_none:'' }}"{% if model.key == default_model_key %} checked{% endif %}>
                                 <span>{{ model.title }}</span>
+                                {% if model.key == best_model_key %}
+                                    <span class="model-select-popup-models-best" data-best-badge>{{ t.bestModel }}</span>
+                                {% endif %}
                             </label>
                         {% endfor %}
 			{% if user_models_options %}

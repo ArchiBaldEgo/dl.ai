@@ -1988,9 +1988,11 @@ class ModelKeyResolutionTests(SimpleTestCase):
         for variant in ("web deepseek", "Web-DeepSeek", "WEB_DEEPSEEK", "web_deepseek"):
             self.assertEqual(self._resolve(variant), "Web_DeepSeek", variant)
 
-    def test_default_key_variant(self):
+    def test_title_variant_resolves_to_canonical_key(self):
         from ai.model_clients.registry import DEFAULT_MODEL_KEY
-        self.assertEqual(self._resolve("ollama gemma 4 cloud"), DEFAULT_MODEL_KEY)
+        self.assertEqual(self._resolve("ollama gemma 4 cloud"), "Ollama_Gemma_4_Cloud")
+        self.assertEqual(
+            self._resolve("ollama deepseek v4 1 flash cloud"), DEFAULT_MODEL_KEY)
 
     def test_title_with_mixed_case(self):
         # «Web Deepseek» — реальный ввод пользователя (без большой S) — title.
@@ -2399,7 +2401,7 @@ class FileUploadServiceTests(SimpleTestCase):
         from ai.services.file_upload import file_supports_vision
 
         self.assertTrue(file_supports_vision("Ollama_Gemma_4_Cloud"))
-        self.assertFalse(file_supports_vision("Ollama_DeepSeek_V4_Pro_Cloud"))
+        self.assertFalse(file_supports_vision("Ollama_Glm_5_2_Cloud"))
         self.assertFalse(file_supports_vision("does_not_exist"))
         self.assertFalse(file_supports_vision(""))
         # Личная модель без пользователя не резолвится.
@@ -2556,7 +2558,7 @@ class UploadFileViewTests(TestCase):
         self.factory = RequestFactory()
         self.user = get_user_model().objects.create_user(username="file-user", password="x")
 
-    def _post(self, name, data, model="Ollama_DeepSeek_V4_Pro_Cloud",
+    def _post(self, name, data, model="Ollama_Glm_5_2_Cloud",
               access=True, enabled=True):
         from django.core.files.uploadedfile import SimpleUploadedFile
 
@@ -2590,7 +2592,7 @@ class UploadFileViewTests(TestCase):
 
     def test_image_requires_vision(self):
         response = self._post(
-            "pic.png", _PNG_BYTES, model="Ollama_DeepSeek_V4_Pro_Cloud",
+            "pic.png", _PNG_BYTES, model="Ollama_Glm_5_2_Cloud",
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(json.loads(response.content)["code"], "file_requires_vision")
@@ -2706,7 +2708,7 @@ class ConsumerAttachmentTests(TestCase):
     def test_image_requires_vision(self):
         consumer = self._consumer()
         self._run(consumer, {
-            "type": "1", "value": "Ollama_DeepSeek_V4_Pro_Cloud",
+            "type": "1", "value": "Ollama_Glm_5_2_Cloud",
             "file": {"kind": "image", "name": "pic.png", "token": "t"},
         })
         self.assertIn("со зрением", "\n".join(self._sent(consumer)))
@@ -2750,7 +2752,7 @@ class ConsumerAttachmentTests(TestCase):
     def test_legacy_pdf_normalized_and_composed(self):
         consumer = self._consumer()
         data = {
-            "type": "1", "value": "Ollama_DeepSeek_V4_Pro_Cloud", "message": "Read it",
+            "type": "1", "value": "Ollama_Glm_5_2_Cloud", "message": "Read it",
             "pdf": {"name": "doc.pdf", "pages": 2, "text": "PDF TEXT"},
         }
         self._run(consumer, data)
@@ -2770,7 +2772,7 @@ class ConsumerAttachmentTests(TestCase):
     def test_text_attachment_available_to_text_only_model(self):
         consumer = self._consumer()
         self._run(consumer, {
-            "type": "3", "value": "Ollama_DeepSeek_V4_Pro_Cloud",
+            "type": "3", "value": "Ollama_Glm_5_2_Cloud",
             "message": "Find the error", "code": "print(1)",
             "file": {"kind": "text", "name": "a.py", "text": "CODE"},
         })
@@ -2979,6 +2981,37 @@ class TopPanelIncludeTests(SimpleTestCase):
         self.assertNotIn('data-ai-group="favorites"', panel)
         self.assertNotIn('data-ai-group="all"', panel)
         self.assertNotIn('data-ai-group="experimental"', panel)
+
+    def test_best_model_badge_marked_only_for_best_key(self):
+        from ai.model_clients import registry
+        from ai.model_clients.registry import BEST_MODEL_KEY
+
+        best = {
+            "key": BEST_MODEL_KEY,
+            "title": "Ollama DeepSeek 4.1 Flash",
+            "capabilities": registry.capabilities(BEST_MODEL_KEY),
+        }
+        other = {
+            "key": "Ollama_Gemma_4_Cloud",
+            "title": "Ollama Gemma 4",
+            "capabilities": registry.capabilities("Ollama_Gemma_4_Cloud"),
+        }
+        panel = self._render(
+            "chat",
+            available_models=[other, best],
+            default_model_key=best["key"],
+            best_model_key=BEST_MODEL_KEY,
+            t={"bestModel": "★ Лучшая"},
+        )
+        self.assertEqual(panel.count("data-best-badge"), 1)
+        self.assertIn("★ Лучшая", panel)
+        # Бейдж — отдельный span ПОСЛЕ названия: selectedModelTitle() берёт
+        # первый span label'а, и имя файла решения не должно содержать «★».
+        label_start = panel.index(f'value="{BEST_MODEL_KEY}"')
+        label_html = panel[label_start:panel.index("</label>", label_start)]
+        first_span = label_html.index("<span")
+        title_end = label_html.index("</span>", first_span)
+        self.assertLess(title_end, label_html.index("data-best-badge"))
 
     def test_user_model_option_uses_supports_vision(self):
         panel = self._render(
@@ -7043,6 +7076,18 @@ class ModelSelectorBuildTests(SimpleTestCase):
         self.assertEqual(default_key, "Aaa")
         self.assertEqual(flat[0]["key"], "Aaa")
 
+    def test_best_model_is_default_even_with_stats(self):
+        """BEST_MODEL_KEY доступна → она дефолт, даже если статистика лучше у другой."""
+        from ai.views import _build_model_selector
+        from ai.model_clients.registry import BEST_MODEL_KEY
+        models = [
+            self._model("Faster", "Faster", avg=1.0, pct=100.0),
+            self._model(BEST_MODEL_KEY, "Best", avg=8.0, pct=0.0),
+        ]
+        flat, default_key = _build_model_selector(models, None)
+        self.assertEqual([m["key"] for m in flat], ["Faster", BEST_MODEL_KEY])
+        self.assertEqual(default_key, BEST_MODEL_KEY)
+
     # --- _render_ai_page: язык из ai_state применяется только на задачных
     # страницах (чат и «Мои AI-модели» — глобальный дефолт).
 
@@ -7971,7 +8016,6 @@ class OllamaRegistryTests(SimpleTestCase):
         "Ollama_Glm_5_3_Flash_Cloud",
         "Ollama_Glm_5_2_Cloud",
         "Ollama_DeepSeek_V4_1_Flash_Cloud",
-        "Ollama_DeepSeek_V4_Pro_Cloud",
         "Ollama_Gemma_4_Cloud",
         "Ollama_Nemotron_3_Super_Cloud",
         "Ollama_Kimi_K2_7_Code_Cloud",
@@ -7980,6 +8024,8 @@ class OllamaRegistryTests(SimpleTestCase):
         "Ollama_Gpt_Oss_120B_Cloud",
         "Ollama_MiniMax_M3_1_Flash_Cloud",
         "Ollama_Beam_Cloud",
+        "Ollama_Inkling_2_Small_Cloud",
+        "Ollama_Mimo_V2_6_Flash_Cloud",
     ]
 
     # Ollama-модели с vision по их страницам в библиотеке Ollama. Все
@@ -7992,6 +8038,8 @@ class OllamaRegistryTests(SimpleTestCase):
         "Ollama_Kimi_K2_7_Code_Cloud",
         "Ollama_Kimi_K2_6_Cloud",
         "Ollama_MiniMax_M3_1_Flash_Cloud",
+        "Ollama_Inkling_2_Small_Cloud",
+        "Ollama_Mimo_V2_6_Flash_Cloud",
     }
 
     def _expected_caps(self, key):
@@ -20416,8 +20464,9 @@ class ModelStatusCapabilityBadgeTests(SimpleTestCase):
         """Возможности Ollama-моделей — по их страницам в библиотеке Ollama.
 
         Vision+thinking: glm-5.3-flash, deepseek-v4.1-flash, gemma4,
-        kimi-k2.7-code, kimi-k2.6, minimax-m3.1-flash. Thinking без vision:
-        glm-5.2, deepseek-v4-pro, nemotron-3-super, gpt-oss 20b/120b, beam
+        kimi-k2.7-code, kimi-k2.6, minimax-m3.1-flash, inkling-2-small,
+        mimo-v2.6-flash. Thinking без vision:
+        glm-5.2, nemotron-3-super, gpt-oss 20b/120b, beam
         (Reflection, «Text in, text out»). Clef сюда не входит — это
         decision-модель (System One API), а не чат: /api/chat её не обслуживает.
         """
@@ -20430,10 +20479,11 @@ class ModelStatusCapabilityBadgeTests(SimpleTestCase):
             "Ollama_Kimi_K2_7_Code_Cloud",
             "Ollama_Kimi_K2_6_Cloud",
             "Ollama_MiniMax_M3_1_Flash_Cloud",
+            "Ollama_Inkling_2_Small_Cloud",
+            "Ollama_Mimo_V2_6_Flash_Cloud",
         }
         thinking_only = {
             "Ollama_Glm_5_2_Cloud",
-            "Ollama_DeepSeek_V4_Pro_Cloud",
             "Ollama_Nemotron_3_Super_Cloud",
             "Ollama_Gpt_Oss_20B_Cloud",
             "Ollama_Gpt_Oss_120B_Cloud",

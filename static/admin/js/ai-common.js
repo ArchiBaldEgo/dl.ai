@@ -1667,6 +1667,7 @@ var localization = {
         programmingLanguageLabel: "Язык программирования",
         topicLabel: "Тема",
 	models: "Модели",
+        bestModel: "★ Лучшая",
         testPanel: "Тест-панель",
         chat: "Чат с DLAI",
         decideTask: "Реши задачу",
@@ -1817,6 +1818,7 @@ var localization = {
         programmingLanguageLabel: "Programming language",
         topicLabel: "Topic",
 	models: "Models",
+        bestModel: "★ Best",
         testPanel: "Test Panel",
         chat: "Chat with DLAI",
         decideTask: "Solve the task",
@@ -1965,6 +1967,7 @@ var localization = {
         programmingLanguageLabel: "Langage de programmation",
         topicLabel: "Sujet",
 	models: "Modèles",
+        bestModel: "★ Meilleure",
         testPanel: "Panneau Test",
         chat: "Chat avec DLAI",
         decideTask: "Résoudre la tâche",
@@ -3555,6 +3558,9 @@ function applySharedUiLanguageTexts() {
         themeBtn.setAttribute('aria-label', themeLabel);
         themeBtn.setAttribute('title', themeLabel);
     }
+    document.querySelectorAll('[data-best-badge]').forEach(function (el) {
+        el.textContent = getUiString('bestModel', '★ Лучшая');
+    });
     var thinkBtn = document.getElementById('thinkToggleBtn');
     if (thinkBtn) updateThinkToggleLabel();
     // Верхняя панель: «Мои модели» и «Админ-Панель» (последняя рендерится

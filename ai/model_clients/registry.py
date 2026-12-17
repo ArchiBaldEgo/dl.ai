@@ -31,9 +31,14 @@ _VISION_REASONING = {"text": True, "vision": True, "reasoning": True}
 #: который реально реализует возможность.
 IMPLEMENTED_CAPABILITIES = {"text": True, "vision": True, "reasoning": True}
 
-# Модель по умолчанию для селектора на страницах AI: используется только как
-# фолбэк, когда статистики нет вовсе (см. views._build_model_selector).
-DEFAULT_MODEL_KEY = "Ollama_Gemma_4_Cloud"
+#: Лучшая (рекомендуемая пользователям) модель каталога: помечается бейджем
+#: в селекторе моделей и выбирается по умолчанию, пока доступна.
+BEST_MODEL_KEY = "Ollama_DeepSeek_V4_1_Flash_Cloud"
+
+# Модель по умолчанию для селектора на страницах AI: приоритетнее статистики,
+# фолбэк — лучшая по статистике / первая в списке, когда BEST_MODEL_KEY
+# недоступна (см. views._build_model_selector).
+DEFAULT_MODEL_KEY = BEST_MODEL_KEY
 
 #: Провайдер (хвост ``handler.__module__``) → тариф для админской страницы
 #: «Состояние моделей». Наружу (селектор моделей, ARM) НЕ отдаётся.
@@ -149,12 +154,6 @@ _MODELS: Dict[str, Dict[str, object]] = {
         # deepseek-v4.1-flash:1214-cloud — vision + thinking.
         "capabilities": _VISION_REASONING,
     },
-    "Ollama_DeepSeek_V4_Pro_Cloud": {
-        "title": "Ollama DeepSeek V4 Pro",
-        "handler": ollama.ask_Ollama_DeepSeek_V4_Pro_Cloud_async,
-        # deepseek-v4-pro:cloud — thinking, но без зрения (text-only).
-        "capabilities": _REASONING,
-    },
     "Ollama_Gemma_4_Cloud": {
         "title": "Ollama Gemma 4",
         "handler": ollama.ask_Ollama_Gemma_4_Cloud_async,
@@ -205,6 +204,20 @@ _MODELS: Dict[str, Dict[str, object]] = {
         # beam:cloud (Reflection, 501B MoE / 23B active) — reasoning + tools,
         # мультимодальности нет: «Text in, text out».
         "capabilities": _REASONING,
+    },
+    "Ollama_Inkling_2_Small_Cloud": {
+        "title": "Ollama Inkling 2 Small",
+        "handler": ollama.ask_Ollama_Inkling_2_Small_Cloud_async,
+        # inkling-2-small:cloud (Thinking Machines, 594B MoE) — текст + изображения,
+        # variable reasoning effort (thinking) + tools.
+        "capabilities": _VISION_REASONING,
+    },
+    "Ollama_Mimo_V2_6_Flash_Cloud": {
+        "title": "Ollama MiMo V2.6 Flash",
+        "handler": ollama.ask_Ollama_Mimo_V2_6_Flash_Cloud_async,
+        # mimo-v2.6-flash:cloud (Xiaomi, 309B MoE) — omnimodal input (текст/изображения/
+        # видео/аудио), thinking + tools.
+        "capabilities": _VISION_REASONING,
     },
 }
 

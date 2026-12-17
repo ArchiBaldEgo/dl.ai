@@ -465,6 +465,23 @@ form {
     color: white;
 }
 
+.model-select-popup-models-item .model-select-popup-models-best {
+    display: inline-block;
+    margin-left: 0.35em;
+    padding: 0 0.45em;
+    border-radius: 999px;
+    background: #f5b301;
+    color: #1f1f1f;
+    font-size: 0.72em;
+    font-weight: 700;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+.model-select-popup-models-item:has(input[type="radio"]:checked) .model-select-popup-models-best {
+    color: #1f1f1f;
+}
+
 .model-select-popup-models-item input[type="radio"]:focus-visible + span {
     outline: 2px solid #ccc;
 }

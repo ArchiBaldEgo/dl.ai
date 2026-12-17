@@ -69,9 +69,10 @@ DLSID cookie authentication is delegated to dl.gsu.by via `EXTERNAL_AUTH_API_URL
   «Экспериментальные» нет — не возвращать). Порядок — по убыванию качества
   (`ai/services/model_stats.py::quality_scores`; сервер — `ai/views.py::_build_model_selector`,
   в JS зеркало `sortModelOptionsByStats`, сортирует прямые `<option>` перед optgroup'ами личных
-  моделей), без статистики — в конце по title. Дефолт: на «Реши задачу»/«В чём ошибка» — лучшая
-  по СОХРАНЁННОМУ языку (`ai_state.progLng`), иначе глобальный агрегат; `DEFAULT_MODEL_KEY` —
-  только когда статистики нет вовсе. Цифры показываются ТОЛЬКО у фактического скоупа (язык
+  моделей), без статистики — в конце по title. Дефолт — `DEFAULT_MODEL_KEY`
+  (`BEST_MODEL_KEY` = DeepSeek 4.1 Flash, помечена бейджем «★ Лучшая» в селекторе), пока
+  модель доступна; если её нет в списке — лучшая по статистике (язык `ai_state.progLng` на
+  задачных страницах, иначе глобальный агрегат), иначе первая. Цифры показываются ТОЛЬКО у фактического скоупа (язык
   [+тема] на задачных страницах); в чате и в глобальном фолбэке их нет (`displayStatsForOption`
   vs `rankingStatsForOption`). Авто-выбор при смене языка — только если модель не выбрана
   вручную (`ai_state.modelAuto`: 1 = авто, 0/нет флага = ручной; `selectBestModelForScope`),

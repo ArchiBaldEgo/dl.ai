@@ -1,9 +1,10 @@
 """Ollama API клиент — cloud-модели (вид ``<name>:cloud``) и локальный Ollama.
 
 Использует официальную Python-библиотеку ``ollama`` (``from ollama import Client``).
-Cloud-модели (glm-5.2:cloud, deepseek-v4.1-flash:1214-cloud, deepseek-v4-pro:cloud,
+Cloud-модели (glm-5.2:cloud, deepseek-v4.1-flash:1214-cloud,
 gemma4:cloud, nemotron-3-super:cloud, kimi-k2.7-code:cloud, kimi-k2.6:cloud,
-gpt-oss:20b-cloud, gpt-oss:120b-cloud, beam:cloud) требуют bearer-токен
+gpt-oss:20b-cloud, gpt-oss:120b-cloud, beam:cloud, inkling-2-small:cloud,
+mimo-v2.6-flash:cloud) требуют bearer-токен
 ``OLLAMA_API_KEY`` и
 хост ``https://ollama.com`` (облачный REST живёт на ``https://ollama.com/api/*``).
 Локальный Ollama работает без ключа на ``http://localhost:11434``.
@@ -119,10 +120,6 @@ OLLAMA_MODELS: dict[str, dict] = {
         "model": "deepseek-v4.1-flash:1214-cloud",
         "description": "Ollama DeepSeek 4.1 Flash — обычный чат",
     },
-    "Ollama_DeepSeek_V4_Pro_Cloud": {
-        "model": "deepseek-v4-pro:cloud",
-        "description": "Ollama DeepSeek V4 Pro — обычный чат",
-    },
     "Ollama_Gemma_4_Cloud": {
         "model": "gemma4:cloud",
         "description": "Ollama Gemma 4 — обычный чат",
@@ -154,6 +151,14 @@ OLLAMA_MODELS: dict[str, dict] = {
     "Ollama_Beam_Cloud": {
         "model": "beam:cloud",
         "description": "Ollama Beam — reasoning (Reflection, 501B MoE, текст без зрения)",
+    },
+    "Ollama_Inkling_2_Small_Cloud": {
+        "model": "inkling-2-small:cloud",
+        "description": "Ollama Inkling 2 Small — обычный чат",
+    },
+    "Ollama_Mimo_V2_6_Flash_Cloud": {
+        "model": "mimo-v2.6-flash:cloud",
+        "description": "Ollama MiMo V2.6 Flash — обычный чат",
     },
 }
 
