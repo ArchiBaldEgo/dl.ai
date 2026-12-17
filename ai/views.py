@@ -1492,7 +1492,7 @@ def get_solution_result_view(request):
                     logger.exception("Не удалось сохранить FindErrorCase (solve_dl, queue %s)", queue_id)
         except Exception:
             logger.exception("Failed to record solution result for queue %s", queue_id)
-
+    return JsonResponse(data)
 
 @require_http_methods(["POST"])
 def get_dl_test_data_view(request):
