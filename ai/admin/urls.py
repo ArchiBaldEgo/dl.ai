@@ -228,7 +228,7 @@ def get_ai_admin_urls():
         path("ai-groups/", ai_admin_site.admin_view(admin_access_groups_view), name="ai_access_groups"),
         path("updates/", ai_admin_site.admin_view(admin_updates_view), name="ai_updates"),
         # «Перенос БД» — установка/обновление локальной базы из дампа.
-        # Открыт только суперюзеру и только когда перенос разрешён (DEBUG/флаг).
+        # Доступен пользователям админки, когда включён перенос (DEBUG/флаг).
         path("db-transfer/", ai_admin_site.admin_view(admin_db_transfer_view), name="ai_db_transfer"),
         path(
             "updates/<int:log_id>/hide/",
