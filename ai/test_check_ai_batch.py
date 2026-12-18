@@ -309,10 +309,11 @@ class CheckAiBatchTests(TestCase):
 
     @patch("ai.admin.check_ai.can_access_check_ai", return_value=True)
     @patch("ai.admin.check_ai.check_text", return_value={"ai_percent": 10, "human_percent": 90})
-    def test_single_check_searches_journal_before_moscow_submission_time(self, pangram, _access):
+    def test_single_check_searches_journal_around_moscow_submission_time(self, pangram, _access):
         source = "int main() { int sum = 17; return sum; }"
+        submitted_at = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
         log = AIRequestLog.objects.create(
-            sent_at=datetime(2026, 12, 18, 9, 1, tzinfo=UTC),
+            sent_at=submitted_at,
             status=AIRequestLog.STATUS_SUCCESS,
             mode=AIRequestLog.MODE_SOLVE,
             response_text=source,
@@ -322,18 +323,23 @@ class CheckAiBatchTests(TestCase):
             {"text": source, "submitted_at": "2026-12-18T12:00"},
         )
         request.user = self.user
-        fallback = admin_check_ai_view(request)
-        self.assertEqual(fallback.status_code, 200)
-        self.assertEqual(json.loads(fallback.content)["ai_percent"], 10)
-        pangram.assert_called_once_with(source)
+        for offset_minutes, should_match in [(-121, False), (-120, True), (10, True), (11, False)]:
+            with self.subTest(offset_minutes=offset_minutes):
+                pangram.reset_mock()
+                log.sent_at = submitted_at + timedelta(minutes=offset_minutes)
+                log.save(update_fields=["sent_at"])
 
-        log.sent_at -= timedelta(minutes=2)
-        log.save(update_fields=["sent_at"])
-        matched = admin_check_ai_view(request)
-        self.assertEqual(matched.status_code, 200)
-        self.assertEqual(json.loads(matched.content)["similar_percent"], 100)
-        self.assertTrue(AICheckBatchFile.objects.latest("pk").result["similar_confirmed"])
-        pangram.assert_called_once_with(source)
+                response = admin_check_ai_view(request)
+
+                self.assertEqual(response.status_code, 200)
+                result = json.loads(response.content)
+                if should_match:
+                    self.assertEqual(result["similar_percent"], 100)
+                    self.assertTrue(AICheckBatchFile.objects.latest("pk").result["similar_confirmed"])
+                    pangram.assert_not_called()
+                else:
+                    self.assertEqual(result["ai_percent"], 10)
+                    pangram.assert_called_once_with(source)
 
     @patch("ai.admin.batch_check.can_access_check_ai", return_value=True)
     @patch("ai.admin.check_ai.can_access_check_ai", return_value=True)

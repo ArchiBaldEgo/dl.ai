@@ -23,6 +23,7 @@ MAX_INPUT_MIB = 1
 MAX_INPUT_LABEL = f"{MAX_INPUT_MIB} МиБ"
 SHORT_INPUT_WORDS = 50
 JOURNAL_LOOKBACK_MINUTES = 120
+JOURNAL_LOOKAHEAD_MINUTES = 10
 
 
 def _decode_uploaded_text(content: bytes) -> str:
@@ -134,7 +135,10 @@ class AdminCheckAiForm(CheckAiForm):
         required=False,
         input_formats=["%Y-%m-%dT%H:%M", "%d.%m.%Y %H:%M"],
         widget=forms.DateTimeInput(format="%Y-%m-%dT%H:%M", attrs={"type": "datetime-local"}),
-        help_text="Время сдачи из журнала DL (московское). Сверка ищет ответы DL.AI за два часа до сдачи.",
+        help_text=(
+            "Время сдачи из журнала DL (московское). Сверка ищет ответы DL.AI "
+            "в интервале от 2 часов до сдачи до 10 минут после неё."
+        ),
     )
 
 
@@ -173,7 +177,7 @@ def run_single_check(user, data):
             text=text,
             submitted_at=submitted_at,
             window_minutes=JOURNAL_LOOKBACK_MINUTES,
-            window_after_minutes=0,
+            window_after_minutes=JOURNAL_LOOKAHEAD_MINUTES,
         )
         if submitted_at is not None
         else []
