@@ -34,7 +34,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
                         {% endfor %}
 			{% if user_models_options %}
 			    {% for model in user_models_options %}
-			        <label class="model-select-popup-models-item" hidden>
+			    <label class="model-select-popup-models-item" hidden>
 				    <input type="radio"
 					   name="model-select-item"
 					   value="{{ model.key }}"
@@ -47,7 +47,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
 			{% endif %}
 			{% if shared_user_models %}
 			     {% for model in shared_user_models %}
-			        <label class="model-select-popup-models-item" hidden
+			    <label class="model-select-popup-models-item" hidden
 			               title="{{ model.owner }}"
 			               aria-label="{{ model.title }}{% if model.owner %} — {{ model.owner }}{% endif %}">
 				    <input type="radio"
@@ -62,7 +62,7 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
 			{% endif %}
 			{% if public_user_models %}
 			    {% for model in public_user_models %}
-			        <label class="model-select-popup-models-item" hidden
+			    <label class="model-select-popup-models-item" hidden
 			               title="{{ model.owner }}"
 			               aria-label="{{ model.title }}{% if model.owner %} — {{ model.owner }}{% endif %}">
 				    <input type="radio"

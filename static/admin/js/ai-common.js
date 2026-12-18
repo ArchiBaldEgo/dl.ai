@@ -525,7 +525,7 @@ function applyModelOptionSuffix(item, cols) {
 // Суффиксы доступны на всех клиентских страницах, где есть селектор моделей;
 // цифры появляются только у фактического скоупа (см. displayStatsForOption).
 function modelSuffixesEnabled() {
-    return !!document.getElementById('select');
+    return !!document.getElementById('model-select-popup-models');
 }
 
 // Суффикс статистики вешается на все опции селектора, у которых есть данные
@@ -533,7 +533,7 @@ function modelSuffixesEnabled() {
 // (название, процент, время), второй вешает суффиксы — тогда данные во всех
 // строках стоят ровно в одном столбце, а не «каждая строка сама по себе».
 function applyModelOptionSuffixes() {
-    var modelSelect = document.getElementById('select');
+    var modelSelect = document.getElementById('model-select-popup-models');
     if (!modelSelect || !modelSuffixesEnabled()) return;
     var items = [];
     var cols = {
@@ -541,15 +541,17 @@ function applyModelOptionSuffixes() {
         pctW: 0, pctChars: 0, secW: 0, secChars: 0,
         nbspW: 0, pixels: false, units: [],
     };
-    Array.prototype.forEach.call(modelSelect.options, function (opt) {
-        if (!opt.value) return;  // заглушка «Сегодня нет доступных моделей» — не модель
-        if (!opt.hasAttribute('data-base-title')) {
-            opt.setAttribute('data-base-title', opt.textContent.trim());
+    Array.prototype.forEach.call(modelSelect.children, function (opt) {
+        var input = opt.querySelector('input');
+        
+        if (!input.value) return;  // заглушка «Сегодня нет доступных моделей» — не модель
+        if (!input.hasAttribute('data-base-title')) {
+            input.setAttribute('data-base-title', input.textContent.trim());
         }
-        var title = opt.getAttribute('data-base-title');
-        var stats = displayStatsForOption(opt);
+        var title = input.getAttribute('data-base-title');
+        var stats = displayStatsForOption(input);
         var item = {
-            opt: opt,
+            opt: input,
             title: title,
             // Десятичные отбрасываем (Math.floor) — в строках целые числа.
             pct: stats.percentSolved !== null ? String(Math.floor(stats.percentSolved)) : '',
@@ -592,11 +594,15 @@ function applyModelOptionSuffixes() {
 // (единая компактная ширина на всех страницах), статистика видна только
 // в развёрнутом списке.
 function stripModelOptionSuffixes() {
-    var modelSelect = document.getElementById('select');
+    var modelSelect = document.getElementById('model-select-popup-models');
     if (!modelSelect) return;
-    Array.prototype.forEach.call(modelSelect.options, function (opt) {
-        var base = opt.getAttribute('data-base-title');
-        if (base !== null) opt.textContent = base;
+    Array.prototype.forEach.call(modelSelect.children, function (opt) {
+        var input = opt.querySelector('input');
+
+        var base = input.getAttribute('data-base-title');
+        if (base !== null && base !== undefined) {
+            opt.querySelector('span').textContent = base;
+        }
     });
 }
 
@@ -715,8 +721,22 @@ function selectBestModelForScope() {
 }
 
 function initModelSelectorStats() {
-    var modelSelect = document.getElementById('select');
+    var modelSelect = document.getElementById('model-select-popup-models');
     if (!modelSelect) return;
+
+    Array.prototype.forEach.call(modelSelect.children, function (opt) {
+        var input = opt.querySelector('input');
+        var span = opt.querySelector('span');
+
+        var dataPercentSolved = input.getAttribute('data-percent-solved');
+        console.log(dataPercentSolved);
+        if (dataPercentSolved) {
+            span.textContent += " " + dataPercentSolved;
+
+        }
+    });
+
+    return;
 
     // Слушатели статистики вешаются ВСЕГДА, даже если какая-то optgroup
     // пуста/отсутствует: пустой каталог не должен выключать цифры у
@@ -2135,24 +2155,20 @@ function getFormCsrfToken() {
 // В новом интерфейсе модель выбирается радиокнопками в popup-селекторе
 // (#model-select-popup-models); #select остаётся только в классическом DOM.
 function getSelectedModelRadio() {
-    return document.querySelector(
+    var radio = document.querySelector(
         '#model-select-popup-models input[name="model-select-item"]:checked');
+
+    if (!radio) console.error("Error no radio, broken template or script.");
 }
 
 function getSelectedModelKey() {
     var radio = getSelectedModelRadio();
     if (radio && radio.value) return radio.value;
-    var select = document.getElementById('select');
-    return select ? (select.value || '') : '';
 }
 
 function currentModelSupportsVision() {
     var radio = getSelectedModelRadio();
     if (radio) return radio.getAttribute('data-vision') === '1';
-    var select = document.getElementById('select');
-    if (!select || select.selectedIndex < 0) return false;
-    var option = select.options[select.selectedIndex];
-    return !!(option && option.getAttribute('data-vision') === '1');
 }
 
 function fileUiText(key, fallback, value) {
@@ -2342,8 +2358,6 @@ function initFileAttach() {
         // доступности кнопки и vision-гейта для уже прикреплённой картинки.
         var popupModels = document.getElementById('model-select-popup-models');
         if (popupModels) popupModels.addEventListener('change', updateFileUi);
-        var select = document.getElementById('select');
-        if (select) select.addEventListener('change', updateFileUi);
     }
     updateFileUi();
     applyFileAttachLabels();
