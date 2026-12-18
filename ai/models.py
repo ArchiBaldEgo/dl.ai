@@ -2826,8 +2826,8 @@ class UserToEmailDictionary(models.Model):
 
 class EmailSubscriptionTypes(models.TextChoices):
   UPDATE_REPORT = "update_report", "Получение обновления"  
-  TASK_ASSIGN = "task_assign", "Репорт о назначение задачи"
-  WEEKLY_TASKS_REPORT = "weekly_tasks_report", "Еженедельная рассылка"
+  TASK_ASSIGN = "task_assign", "Сообщение о назначении вам таска"
+  WEEKLY_TASKS_REPORT = "weekly_tasks_report", "Еженедельное напоминание о незакрытых тасках"
 
 class EmailSubscriptions(models.Model):
   user = models.CharField("ФИО (Фамилия Имя)", max_length=255, db_index=True)
