@@ -129,6 +129,7 @@ def send_tasks_notifications() -> None:
 
         send_email_message_dl(
           [
+            _dolinsky_email(),
             developer_email
           ],
           email_subject,
