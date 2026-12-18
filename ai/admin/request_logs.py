@@ -1550,16 +1550,16 @@ def admin_request_logs_view(request):
         if user_filter is not None:
             qs = qs.filter(user_filter)
     # Период «от и до» (МСК) — диапазон по sent_at (индекс-хостильно).
-    group_raw = (request.GET.get("group") or "").strip()
-    group_filters = [g.strip() for g in group_raw.split(",") if g.strip()]
-    if group_filters:
-        group_q = Q()
-        for term in group_filters:
-            group_q |= Q(education_group_name__icontains=term)
-        group_accounts = ExternalDLAccount.objects.filter(group_q).values_list(
+    org_raw = (request.GET.get("org") or "").strip()
+    org_terms = [t.strip() for t in org_raw.split(",") if t.strip()]
+    if org_terms:
+        org_q = Q()
+        for term in org_terms:
+            org_q |= Q(education_group_name__icontains=term) | Q(education_school_name__icontains=term)
+        org_accounts = ExternalDLAccount.objects.filter(org_q).values_list(
             "external_user_id", flat=True
         )
-        qs = qs.filter(external_user_id__in=list(group_accounts))
+        qs = qs.filter(external_user_id__in=list(org_accounts))
 
     # response_text в таблицу не вшивается (ленивая подгрузка detail-json по
     # раскрытию строки, см. request_logs_table.html) — с страницы его не читаем,
@@ -1642,7 +1642,7 @@ def admin_request_logs_view(request):
                 "mode": mode,
                 "model": model,
                 "user": user_q,
-                "group": group_raw,
+                "org": org_raw,
                 "date_from": date_from,
                 "date_to": date_to,
             },
