@@ -11,16 +11,18 @@ from django.template.response import TemplateResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
-from ..constants import CHECK_AI_TITLE
+from ..constants import CHECK_AI_TITLE, MOSCOW_TZ
 from ..models import AICheckBatch, AICheckBatchFile
 from ..services.check_ai_archive import is_archive
 from ..services.pangram_client import PangramError, check_text
+from ..services.similar_check import SIMILAR_CONFIRM_PERCENT, find_matches
 from .permissions import can_access_check_ai
 from .site import ai_admin_site
 
 MAX_INPUT_MIB = 1
 MAX_INPUT_LABEL = f"{MAX_INPUT_MIB} МиБ"
 SHORT_INPUT_WORDS = 50
+JOURNAL_LOOKBACK_MINUTES = 120
 
 
 def _decode_uploaded_text(content: bytes) -> str:
@@ -126,6 +128,16 @@ class CheckAiForm(forms.Form):
         return data
 
 
+class AdminCheckAiForm(CheckAiForm):
+    submitted_at = forms.DateTimeField(
+        label="Время сдачи решения",
+        required=False,
+        input_formats=["%Y-%m-%dT%H:%M", "%d.%m.%Y %H:%M"],
+        widget=forms.DateTimeInput(format="%Y-%m-%dT%H:%M", attrs={"type": "datetime-local"}),
+        help_text="Время сдачи из журнала DL (московское). Сверка ищет ответы DL.AI за два часа до сдачи.",
+    )
+
+
 def _record_single_check(user, data, started_at, duration_seconds, result, error):
     status = AICheckBatchFile.Status.DONE if result is not None else AICheckBatchFile.Status.ERROR
     with transaction.atomic():
@@ -155,8 +167,26 @@ def run_single_check(user, data):
     started_at = timezone.now()
     started = monotonic()
     result, error, status = None, None, 200
+    submitted_at = data.get("submitted_at")
+    matches = (
+        find_matches(
+            text=text,
+            submitted_at=submitted_at,
+            window_minutes=JOURNAL_LOOKBACK_MINUTES,
+            window_after_minutes=0,
+        )
+        if submitted_at is not None
+        else []
+    )
     try:
-        result = check_text(text)
+        if matches and matches[0].percent >= SIMILAR_CONFIRM_PERCENT:
+            result = {
+                "similar_percent": matches[0].percent,
+                "similar_confirmed": True,
+                "pangram_skipped": True,
+            }
+        else:
+            result = check_text(text)
         result["short_input"] = len(text.split()) < SHORT_INPUT_WORDS
     except PangramError as exc:
         status, error = exc.status, str(exc)
@@ -169,13 +199,15 @@ def admin_check_ai_view(request):
     if not can_access_check_ai(request):
         return HttpResponseForbidden("У вас нет доступа к проверке на ИИ.")
 
-    form = CheckAiForm()
+    form = AdminCheckAiForm()
     status = 200
     result = None
     error = None
     if request.method == "POST":
-        form = CheckAiForm(request.POST, request.FILES)
-        if form.is_valid():
+        form = AdminCheckAiForm(request.POST, request.FILES)
+        with timezone.override(MOSCOW_TZ):
+            valid = form.is_valid()
+        if valid:
             _, result, error, status = run_single_check(request.user, form.cleaned_data)
         else:
             status = 400
