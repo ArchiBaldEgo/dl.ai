@@ -255,7 +255,7 @@ def _score(submitted, submitted_tokens, submitted_structure, answer_text):
     return round(best, 1), kind
 
 
-def _candidates(*, task_node_id, user_id, submitted_at, window_minutes):
+def _candidates(*, task_node_id, user_id, submitted_at, window_minutes, window_after_minutes):
     """Записи журнала, которые стоит сравнить: точные ключи + окно времени."""
     base = AIRequestLog.objects.filter(
         status=AIRequestLog.STATUS_SUCCESS,
@@ -289,7 +289,7 @@ def _candidates(*, task_node_id, user_id, submitted_at, window_minutes):
         window = Q(
             sent_at__range=(
                 submitted_at - timedelta(minutes=window_minutes),
-                submitted_at + timedelta(minutes=window_minutes),
+                submitted_at + timedelta(minutes=window_after_minutes),
             ),
         )
         query = base.filter(window).order_by("-sent_at")
@@ -336,10 +336,11 @@ def _match(log, percent, kind, submitted_at, task_node_id, user_id):
 
 
 def find_matches(*, text, task_node_id=None, user_id="", submitted_at=None,
-                 window_minutes=SIMILAR_WINDOW_MINUTES, limit=5):
+                 window_minutes=SIMILAR_WINDOW_MINUTES, window_after_minutes=None, limit=5):
     """Похожие сохранённые ответы DL.AI, самые близкие по коду и по времени.
 
     ``submitted_at`` — aware datetime сдачи (наивное значение считается UTC).
+    ``window_after_minutes`` переопределяет верхнюю границу общего окна.
     Возвращает список ``Match`` (не больше ``limit``), пустой, если похожего
     ничего нет.
     """
@@ -359,6 +360,7 @@ def find_matches(*, text, task_node_id=None, user_id="", submitted_at=None,
         user_id=user_id,
         submitted_at=submitted_at,
         window_minutes=window_minutes,
+        window_after_minutes=window_minutes if window_after_minutes is None else window_after_minutes,
     )
 
     matches = []

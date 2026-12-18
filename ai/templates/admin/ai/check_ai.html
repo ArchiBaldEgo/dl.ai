@@ -20,7 +20,7 @@
     <div class="arm-title-block">
       {% include "admin/ai/_ai_back_nav.html" %}
       <h1>Одиночная проверка ИИ-генерации</h1>
-      <p class="arm-subtitle">Pangram проверит исходный код на признаки использования ИИ.</p>
+      <p class="arm-subtitle">Сверьте решение с журналом DL.AI по времени сдачи или проверьте его через Pangram.</p>
     </div>
   </div>
 
@@ -56,23 +56,28 @@
 
   {% if result %}
     <section class="arm-card" aria-labelledby="check-ai-result">
-      <div class="arm-section-head"><h2 id="check-ai-result">Результат Pangram</h2></div>
-      {% if result.short_input %}
-        <p><strong>Недостаточно данных для вывода об авторстве.</strong> Короткий фрагмент может получить ошибочную оценку.</p>
-        <details>
-          <summary>Показать проценты Pangram</summary>
+      {% if result.similar_confirmed %}
+        <div class="arm-section-head"><h2 id="check-ai-result">Найдено совпадение в журнале DL.AI</h2></div>
+        <p>Совпадение с сохранённым ответом — {{ result.similar_percent }}%. Pangram не запускался.</p>
       {% else %}
-        <p class="arm-section-note">Ниже показана оценка Pangram. Для исходного кода она может быть неточной.</p>
+        <div class="arm-section-head"><h2 id="check-ai-result">Результат Pangram</h2></div>
+        {% if result.short_input %}
+          <p><strong>Недостаточно данных для вывода об авторстве.</strong> Короткий фрагмент может получить ошибочную оценку.</p>
+          <details>
+            <summary>Показать проценты Pangram</summary>
+        {% else %}
+          <p class="arm-section-note">Ниже показана оценка Pangram. Для исходного кода она может быть неточной.</p>
+        {% endif %}
+        <dl>
+          <dt>Сгенерировано ИИ</dt>
+          <dd>{{ result.ai_percent }}%</dd>
+          <dt>Написано с помощью ИИ</dt>
+          <dd>{{ result.ai_assisted_percent }}%</dd>
+          <dt>Написано человеком</dt>
+          <dd>{{ result.human_percent }}%</dd>
+        </dl>
+        {% if result.short_input %}</details>{% endif %}
       {% endif %}
-      <dl>
-        <dt>Сгенерировано ИИ</dt>
-        <dd>{{ result.ai_percent }}%</dd>
-        <dt>Написано с помощью ИИ</dt>
-        <dd>{{ result.ai_assisted_percent }}%</dd>
-        <dt>Написано человеком</dt>
-        <dd>{{ result.human_percent }}%</dd>
-      </dl>
-      {% if result.short_input %}</details>{% endif %}
     </section>
   {% endif %}
 </div>
