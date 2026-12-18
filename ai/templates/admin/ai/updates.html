@@ -41,6 +41,7 @@
     <thead>
       <tr>
         <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd; width: 120px;">{% trans "Дата" %}</th>
+        <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd;">{% trans "Название" %}</th>
         <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd;">{% trans "Содержание" %}</th>
         <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd; width: 180px;">{% trans "Автор" %}</th>
         {% if can_hide %}
@@ -65,6 +66,11 @@
         <td class="ai-update-desc-cell" style="padding: 8px; border-bottom: 1px solid #eee;">
           {{ row.entry.description }}
           <span data-modal-text="description" hidden>{{ row.entry.description }}</span>
+          {% if row.entry.details %}<span data-modal-text="details" hidden>{{ row.entry.details }}</span>{% endif %}
+        </td>
+        <td class="ai-update-desc-cell" style="padding: 8px; border-bottom: 1px solid #eee;">
+          {{ row.entry.description }}
+          <span data-modal-text="description" hidden>{{ row.entry.details }}</span>
           {% if row.entry.details %}<span data-modal-text="details" hidden>{{ row.entry.details }}</span>{% endif %}
         </td>
         <td style="padding: 8px; border-bottom: 1px solid #eee;">{{ row.display_author }}</td>

@@ -90,6 +90,7 @@ def send_tasks_notifications() -> None:
   from itertools import groupby
   from operator import attrgetter
   from django.db.models import Prefetch
+  from ai.admin.tasks import _claimant_display
   
   logging.info("[emails]  send_tasks_notifications")
 
@@ -110,7 +111,8 @@ def send_tasks_notifications() -> None:
         tasks = list(developer_tasks)
         developer = tasks[0].taken_by
         
-        email_text = f"Еженедельное напоминание о том, что у вас есть незакрытые задачи:"
+        email_subject = "Еженедельное напоминание о незакрытых заданиях"
+        email_text = f"У вас ({_claimant_display(developer)}) есть незакрытые задачи:"
         task_counter = 0
         for task in tasks:
           task_counter+=1
@@ -122,9 +124,10 @@ def send_tasks_notifications() -> None:
 
         send_email_message_dl(
           [
+            _dolinsky_email(),
             developer_email
           ],
-          "Напоминание о заданиях",
+          email_subject,
           email_text
         )
         
@@ -137,7 +140,7 @@ def send_task_assign_notification(task, assigned_to, assigned_by) -> None:
   from ai.services.user_directory import display_name_for_user
   from ai.admin.tasks import _claimant_display
   
-  email = get_email_of_user(assigned_to)
+  assignee_email = get_email_of_user(assigned_to)
   
   email_subject = "Вам выдали задачу"
   email_text =f"""{_claimant_display(assigned_to)}, {display_name_for_user(assigned_by)} поручил вам задачу:
@@ -147,7 +150,8 @@ def send_task_assign_notification(task, assigned_to, assigned_by) -> None:
 
   send_email_message_dl(
     [
-      email,
+      _dolinsky_email(),
+      assignee_email,
     ],
     email_subject,
     email_text

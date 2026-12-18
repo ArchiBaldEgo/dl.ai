@@ -19,7 +19,6 @@ from ..i18n import get_localized_name
 from ..model_health import get_arm_solve_model_options
 from ..models import FindErrorCase, FindErrorCaseGroup, Prompt, PromptLabResult, PromptLabRun
 from ..prompt_lab_runner import (
-    PROMPT_LAB_MAX_CASES,
     PromptLabError,
     cancel_prompt_lab_run,
     get_prompt_lab_snapshot,
@@ -106,7 +105,6 @@ def admin_prompt_lab_view(request):
         "labels_status_choices": labels_field.choices,
         "baseline_status_choices": baseline_field.choices,
         "recent_runs": [_run_payload(run) for run in PromptLabRun.objects.all()[:15]],
-        "max_cases": PROMPT_LAB_MAX_CASES,
         # Подписи кодов ошибок для таблицы «Коды ошибок по моделям» —
         # единственный источник (services/find_error_catalog).
         "error_catalog": get_error_catalog(),

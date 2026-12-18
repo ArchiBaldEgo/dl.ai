@@ -9,6 +9,12 @@ ExecStart=/bin/bash /home/archi/dlai/scripts/backup_runner.sh
 # Прокси (api.telegram.org с этого хоста доступен ТОЛЬКО через прокси):
 # прямое соединение не работает, env нужен скриптовым curl-ам.
 EnvironmentFile=/etc/environment
+# Секреты Telegram (токен/chat_id) — отдельный файл, chmod 600, вне git.
+EnvironmentFile=/home/archi/dlai/backup.env
+# Localhost через прокси не гоняем: если в /etc/environment нет no_proxy,
+# любой скриптовый curl к 127.0.0.1 получает 400 от корпоративного прокси.
+Environment="no_proxy=localhost,127.0.0.1,db,nginx,.local"
+Environment="NO_PROXY=localhost,127.0.0.1,db,nginx,.local"
 Restart=always
 RestartSec=15
 

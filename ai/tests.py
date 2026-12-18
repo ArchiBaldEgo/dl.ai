@@ -3309,6 +3309,18 @@ class ModelHealthGuardTests(TestCase):
             mock_handlers.assert_not_called()
         self.assertFalse(result)
 
+    def test_trigger_refresh_respects_disable_env(self):
+        """AI_DISABLE_HEALTH_SCHEDULER выключает self-heal без NameError.
+
+        Regression: ``os.getenv`` в ``trigger_model_health_refresh_async``
+        вызывался без ``import os`` — кнопка «Обновить состояние моделей»
+        падала с «name 'os' is not defined».
+        """
+        from ai.model_health import trigger_model_health_refresh_async
+
+        with patch.dict(os.environ, {"AI_DISABLE_HEALTH_SCHEDULER": "1"}):
+            self.assertFalse(trigger_model_health_refresh_async())
+
     def test_cold_start_creates_run_and_completes_without_real_api(self):
         from ai.model_health import get_health_window_date, run_model_health_check
         from ai.models import AIModelHealthRun
@@ -8073,7 +8085,7 @@ class OllamaHandlerTests(SimpleTestCase):
             self.assertIs(kwargs.get("stream"), True)
 
     async def test_deepseek_v4_1_flash_uses_cloud_model_id(self):
-        """DeepSeek 4.1 Flash ходит через ollama.chat с model='deepseek-v4.1-flash:cloud'."""
+        """DeepSeek 4.1 Flash ходит через ollama.chat с model='deepseek-v4.1-flash:1214-cloud'."""
         from ai.model_clients import ollama
         with patch("ai.model_clients.ollama.OLLAMA_API_KEY", "test-key"), \
              patch("ai.model_clients.ollama.OLLAMA_HOST", "https://ollama.com"), \
@@ -8085,7 +8097,7 @@ class OllamaHandlerTests(SimpleTestCase):
             result = await deepseek_flash("hi", "client")
             self.assertEqual(result, ("ok", 1, False, False, 0))
             _, kwargs = mock_client.chat.call_args
-            self.assertEqual(kwargs.get("model"), "deepseek-v4.1-flash:cloud")
+            self.assertEqual(kwargs.get("model"), "deepseek-v4.1-flash:1214-cloud")
 
     async def test_gpt_oss_cloud_model_ids(self):
         """gpt-oss ходит через ollama.chat с model='gpt-oss:<size>b-cloud'."""
@@ -17631,11 +17643,12 @@ class AIDevTaskBoardTests(_AdminViewRequestMixin, TestCase):
         second = AIDevTask.objects.create(title="Б", kind="front", priority_no=2)
         wish = AIDevTask.objects.create(title="Х", kind="wish")
 
-        # Забыли один фронт-таск.
+        # Подмножество видимых фронт-тасков допустимо: порядок применяется,
+        # скрытые задачи остаются на своих позициях.
         resp = self.reorder_view(
             self._request(self.superuser, "post", "/x/tasks/reorder/", body=self._reorder_body([second])),
         )
-        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(resp.status_code, 200)
         first.refresh_from_db()
         second.refresh_from_db()
         self.assertEqual(first.priority_no, 1)
@@ -23604,8 +23617,10 @@ class UserModelSharingTests(TestCase):
         options = shared_user_model_options(self.friend)
         self.assertEqual([o["key"] for o in options], [self.key])
         self.assertEqual(options[0]["access"], "shared")
-        # В title — владелец, чтобы одинаковые названия различались.
-        self.assertIn("sh-owner", options[0]["title"])
+        # В списке — только название; владелец отдельным полем (title-tooltip),
+        # чтобы одинаковые названия различались.
+        self.assertEqual(options[0]["title"], "Общая")
+        self.assertIn("sh-owner", options[0]["owner"])
         self.assertIsNotNone(find_user_model(self.friend, self.key))
         self.assertIsNone(find_user_model(self.stranger, self.key))
         self.assertEqual(shared_user_model_options(self.stranger), [])
@@ -23654,7 +23669,7 @@ class UserModelSharingTests(TestCase):
         self.owner.refresh_from_db()
         self.assertIsNone(find_user_model(self.stranger, self.key))
 
-    def test_owner_suffix_distinguishes_duplicate_titles(self):
+    def test_owner_hint_distinguishes_duplicate_titles(self):
         from ai.models import AIUserModel
         from ai.services.user_models import public_user_model_options
         self.owner.first_name = "Иван"
@@ -23665,10 +23680,14 @@ class UserModelSharingTests(TestCase):
             user=self.friend, title="Общая", provider=AIUserModel.PROVIDER_OPENAI,
             model_id="m2", is_public=True,
         )
-        titles = [o["title"] for o in public_user_model_options(self.stranger)]
-        self.assertEqual(len(titles), 2)
-        self.assertEqual(len(set(titles)), 2)
-        self.assertTrue(any("Иван" in title for title in titles))
+        options = public_user_model_options(self.stranger)
+        self.assertEqual(len(options), 2)
+        # В видимом списке — только название; владелец отдельным полем
+        # (шаблон выводит его в title-tooltip).
+        self.assertEqual({option["title"] for option in options}, {"Общая"})
+        owners = {option["owner"] for option in options}
+        self.assertEqual(len(owners), 2)
+        self.assertTrue(any("Иван" in owner for owner in owners))
 
 
 class UserModelSharingCrudTests(TestCase):
@@ -29452,6 +29471,33 @@ class PromptLabBaselineTests(TestCase):
         self.assertEqual(report["overall"]["unscored"], 0)
         self.assertEqual(report["models"][0]["invalid"], 1)
 
+    def test_build_report_unscored_has_no_detection_metrics(self):
+        """Без разметки detection-метрики — None, а не 1.0/0; DL-метрики есть."""
+        from ai.prompt_lab_runner import _build_report
+
+        run = PromptLabRun.objects.create(
+            run_id="run-unscored-report", status=PromptLabRun.STATUS_COMPLETED,
+            case_count=1, model_keys=["M"], model_titles=["M"],
+        )
+        PromptLabResult.objects.create(
+            run=run, case=self.case, case_ref=self.case.source_ref,
+            case_name="1", group_name="Задача", model_key="M", model_title="M",
+            status=PromptLabResult.STATUS_OK,
+            metrics_status="unscored", labels_status="unknown",
+            baseline_status="failed", dl_status="passed", dl_attempts=1,
+        )
+        report = _build_report(run)
+        model = report["models"][0]
+        self.assertEqual(model["total_cases"], 1)
+        self.assertEqual(model["cases"], 0)
+        self.assertIsNone(model["precision"])
+        self.assertIsNone(model["recall"])
+        self.assertIsNone(model["f1"])
+        self.assertIsNone(model["exact_rate"])
+        self.assertIsNone(model["exact"])
+        # DL-проверка не зависит от разметки и продолжает считаться.
+        self.assertEqual(model["repair"]["pass_at_1"], 1.0)
+
 
 class PromptLabAdminTests(_AdminViewRequestMixin, TestCase):
     def setUp(self):
@@ -29504,7 +29550,7 @@ class PromptLabAdminTests(_AdminViewRequestMixin, TestCase):
         source = get_template(
             "admin/ai/prompt_lab.html",
         ).template.source
-        self.assertIn("prompt_lab/index.css' %}?v=8", source)
+        self.assertIn("prompt_lab/index.css' %}?v=9", source)
         css = (
             Path(settings.BASE_DIR) / "static/admin/ai/prompt_lab/index.css"
         ).read_text(encoding="utf-8")
@@ -30232,6 +30278,87 @@ class FindErrorArchiveImportTests(TestCase):
         with self.assertRaises(FindErrorImportError):
             import_archive(uploaded_file=upload, user=None, dataset_key="ds5")
 
+    def test_import_labeled_asm_archive(self):
+        """Одношаговый ZIP-импорт понимает .i86 и сохраняет error_N.txt."""
+        from ai.services.find_error_import import import_archive
+
+        upload = self._upload([
+            ("task/info.txt", "Найти ошибки"),
+            ("task/correct.i86", "mov ax, 1\nret\n"),
+            ("task/1/1.i86", "mov ax, 2\nret\n"),
+            ("task/1/error_3.txt", "Неверный регистр."),
+        ])
+        batch = import_archive(uploaded_file=upload, user=None, dataset_key="ds-asm")
+        self.assertEqual(batch.status, batch.STATUS_READY)
+        self.assertEqual(batch.counts["cases"], 1)
+        self.assertEqual(batch.counts["labeled_cases"], 1)
+        group = FindErrorCaseGroup.objects.get(source_ref="ds-asm/task")
+        self.assertEqual(group.file_extension, ".i86")
+        self.assertIn("mov ax, 1", group.reference_code)
+        case = FindErrorCase.objects.get(source_ref="ds-asm/task/1")
+        self.assertEqual(case.labels_status, "known")
+        self.assertEqual([label.code for label in case.labels.all()], [3])
+
+    def test_two_step_programs_import_keeps_labels_and_language(self):
+        """Двухшаговый импорт ZIP-программ не теряет error_N.txt и язык."""
+        from ai.services.find_error_selection import (
+            import_selected_archive_programs,
+            inspect_archive,
+        )
+
+        language = ProgrammingLanguage.objects.create(language_name="Ассемблер i86")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="asm2", name="task", source_ref="asm2/task",
+            programming_language=language, file_extension=".mpc",
+        )
+        upload = self._upload([
+            ("task/1/1.i86", "mov ax, 2\nret\n"),
+            ("task/1/error_3.txt", "Неверный регистр."),
+            ("task/correct.i86", "mov ax, 1\nret\n"),
+        ])
+        inspected = inspect_archive(
+            uploaded_file=upload, user=None, mode="programs",
+            extension=".i86", groups=[group],
+        )
+        import_selected_archive_programs(
+            token=inspected["token"], user=None,
+            selections=[{"path": "task/1/1.i86", "group_id": group.pk}],
+            language_id=language.pk,
+        )
+        group.refresh_from_db()
+        self.assertEqual(group.file_extension, ".i86")
+        self.assertEqual(group.programming_language_id, language.pk)
+        self.assertIn("mov ax, 1", group.reference_code)
+        case = FindErrorCase.objects.get(
+            group=group, source_ref__endswith="/archive/task/1/1.i86",
+        )
+        self.assertEqual(case.labels_status, "known")
+        self.assertEqual([label.code for label in case.labels.all()], [3])
+
+    def test_second_language_does_not_overwrite_existing_group(self):
+        """C-MPA и ASM одной DL-задачи не перезаписывают друг друга."""
+        from ai.services.find_error_selection import _group_for_language
+
+        asm = ProgrammingLanguage.objects.create(language_name="Ассемблер i86")
+        cmpa = ProgrammingLanguage.objects.create(language_name="C-MPA")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="mix", name="task", source_ref="mix/task",
+            programming_language=asm, file_extension=".i86",
+            reference_code="mov ax, 9\nret", reference_source="archive",
+        )
+        FindErrorCase.objects.create(
+            group=group, name="1", source_ref="mix/task/1", code="mov ax, 1",
+        )
+        scoped = _group_for_language(group, cmpa, ".mpc")
+        self.assertNotEqual(scoped.pk, group.pk)
+        self.assertEqual(scoped.programming_language_id, cmpa.pk)
+        self.assertEqual(scoped.file_extension, ".mpc")
+        # Эталон другого языка не копируется (для .i86 нужен correct.i86).
+        self.assertEqual(scoped.reference_code, "")
+        group.refresh_from_db()
+        self.assertEqual(group.programming_language_id, asm.pk)
+        self.assertEqual(group.file_extension, ".i86")
+
 
 class FindErrorPipelineMetricsTests(TestCase):
     """Отчёт конвейера: разметка/без разметки и repair-метрики."""
@@ -30432,6 +30559,64 @@ class FindErrorPipelineRunnerTests(TransactionTestCase):
         result = run.results.get()
         self.assertEqual(result.fix_status, PromptLabResult.FIX_STATUS_SKIPPED)
         self.assertEqual(result.metrics_status, "unscored")
+
+    def test_asm_detect_and_fix_use_8086_requirements(self):
+        """Ассемблерный кейс: детектор и фиксер получают правила 8086."""
+        from ai.prompt_lab_runner import start_prompt_lab_run
+
+        asm = ProgrammingLanguage.objects.create(language_name="Ассемблер i86")
+        group = FindErrorCaseGroup.objects.create(
+            dataset="asm-pipe", name="Задача", source_ref="asm-pipe/task",
+            programming_language=asm, statement="Условие",
+            file_extension=".i86", dl_node_id=124, dl_course_id=1415,
+        )
+        case = FindErrorCase.objects.create(
+            group=group, name="1", source_ref="asm-pipe/task/1",
+            code="mov ax, 2\nret\n", labels_status="known",
+            baseline_status="failed",
+        )
+        FindErrorCaseLabel.objects.create(case=case, code=3, text="init")
+        seen = {}
+
+        async def handler(message, client_id):
+            if "Ошибки, которые нужно исправить" in message:
+                seen["fix"] = message
+                return "CODE:\n```asm\nmov ax, 1\nret\n```", 5, False, False, 10
+            seen["detect"] = message
+            return "Разбор.\nКОДЫ: 3", 5, False, False, 10
+
+        models = [{"key": "Ollama_test", "title": "Test", "handler": handler}]
+        with patch("ai.prompt_lab_runner._resolve_models", return_value=models):
+            run = start_prompt_lab_run(
+                user=self.user, case_ids=[case.pk], model_keys=["Ollama_test"],
+                pipeline=PromptLabRun.PIPELINE_DETECT_REPAIR,
+            )
+            run = self._wait(run)
+        self.assertIn("8086", seen["detect"])
+        self.assertIn("8086", seen["fix"])
+        self.assertNotIn("C-MPA", seen["fix"])
+        result = run.results.get()
+        self.assertEqual(result.fix_status, PromptLabResult.FIX_STATUS_OK)
+        self.assertIn("mov ax, 1", result.fixed_code)
+
+    def test_repair_message_is_language_aware(self):
+        from ai.services.find_error_repair import build_repair_message
+
+        asm = build_repair_message(
+            statement="Условие", code="mov ax, 1\nret",
+            errors_text="error_3: регистр",
+            file_extension=".i86", language_name="Ассемблер i86",
+        )
+        self.assertIn("8086", asm)
+        self.assertNotIn("C-MPA", asm)
+        self.assertIn("```asm", asm)
+
+        cmpa = build_repair_message(
+            statement="Условие", code="int a;", errors_text="error_3",
+            file_extension=".mpc", language_name="C-MPA",
+        )
+        self.assertIn("C-MPA", cmpa)
+        self.assertIn("```cmpa", cmpa)
 
     def test_reference_require_filters_unreferenced_cases(self):
         from ai.prompt_lab_runner import PromptLabError, start_prompt_lab_run
@@ -30641,6 +30826,24 @@ class ArmWorkerQueueTests(TransactionTestCase):
         run = self.AIModelTestRun.objects.get(run_id=run_id)
         self.assertEqual(run.executor, self.AIModelTestRun.EXECUTOR_WORKER)
         enq.assert_called_once()
+        # worker без run_id в payload падает KeyError'ом и прогон висит
+        # «running» навсегда — контракт очереди обязан его передавать.
+        payload = enq.call_args[0][0]
+        self.assertEqual(payload["run_id"], run_id)
+        self.assertEqual(payload["node_ids"], [101])
+
+        # Регрессия: worker обязан поднять задание из payload. Раньше run_id
+        # в задании не было, и `_execute` падал KeyError'ом — прогон навсегда
+        # оставался «running».
+        from ai.management.commands.run_arm_worker import Command
+
+        with patch("ai.model_health.get_runtime_model_handlers",
+                   return_value=self.handlers), \
+             patch("ai.model_health.is_arm_solve_model", return_value=True), \
+             patch("ai.arm_runner._run_batch_job_worker") as worker_mock:
+            Command()._execute(payload)
+        worker_mock.assert_called_once()
+        self.assertEqual(worker_mock.call_args[0][0], run_id)
 
     def test_update_job_writes_progress_to_db(self):
         from ai import arm_runner

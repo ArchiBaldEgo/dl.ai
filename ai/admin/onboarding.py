@@ -38,6 +38,7 @@ _ADMIN_SCOPES_BY_PATH = (
     ("/ai/admin/ai/tokens/", "admin_tokens"),
     ("/ai/admin/user-models/", "admin_user_models"),
     ("/ai/admin/dl-api-requests/", "admin_dl_api_requests"),
+    ("/ai/admin/db-transfer/", "admin_db_transfer"),
     (CHECK_AI_ADMIN_PATH + "batch/", "admin_check_ai_batch"),
     (CHECK_AI_ADMIN_PATH + "protocol/", "admin_check_ai_protocol"),
     (CHECK_AI_ADMIN_PATH + "suspicious/", "admin_check_ai_suspicious"),

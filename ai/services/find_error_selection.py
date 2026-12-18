@@ -38,6 +38,7 @@ from .find_error_import import (
     _URL_CID_RE,
     _URL_NID_RE,
     _api_reference,
+    read_error_labels,
     read_text,
     safe_extract_zip,
     source_hash,
@@ -454,11 +455,62 @@ def _set_group_language(group, language, extension):
     ])
 
 
+def _group_for_language(group, language, extension):
+    """Группа для выбранного языка без перезаписи чужой.
+
+    Одна задача DL может допускать и .mpc, и .i86. ``source_ref`` у группы
+    один, поэтому при импорте второго языка нельзя менять язык уже
+    размеченной группы — создаём language-scoped копию
+    (``source_ref`` + ``__<language_id>``). Если группа ещё пустая/без языка,
+    просто обновляем её.
+    """
+    same_language = (
+        group.programming_language_id in (None, language.pk)
+    )
+    has_cases = group.cases.exists()
+    if same_language or not has_cases:
+        _set_group_language(group, language, extension)
+        return group
+
+    scoped_ref = f"{group.source_ref}__{language.pk}"
+    scoped = FindErrorCaseGroup.objects.filter(source_ref=scoped_ref).first()
+    if scoped is None:
+        # Эталон другого языка не переносим: для .i86 нужен correct.i86,
+        # а не correct.mpc исходной группы.
+        same_extension = (
+            (group.file_extension or "").lower()
+            == (extension or "").lower()
+        )
+        scoped = FindErrorCaseGroup.objects.create(
+            dataset=group.dataset,
+            name=group.name,
+            source_ref=scoped_ref,
+            source_kind=group.source_kind,
+            import_batch=group.import_batch,
+            dl_node_id=group.dl_node_id,
+            dl_course_id=group.dl_course_id,
+            dl_task_id=group.dl_task_id,
+            topic_name=group.topic_name,
+            statement=group.statement,
+            statement_source=group.statement_source,
+            reference_code=group.reference_code if same_extension else "",
+            reference_source=group.reference_source if same_extension else "",
+            reference_hash=group.reference_hash if same_extension else "",
+        )
+    _set_group_language(scoped, language, extension)
+    return scoped
+
+
 def _archive_reference(base: Path, extension: str) -> str:
-    names = set(_REFERENCE_NAMES)
-    names |= {
-        f"correct{extension}", f"reference{extension}", f"solution{extension}",
-    }
+    # Только эталоны выбранного языка: в смешанном архиве correct.mpc не
+    # должен подхватываться как эталон для .i86.
+    if extension:
+        names = {
+            f"correct{extension}", f"reference{extension}",
+            f"solution{extension}",
+        }
+    else:
+        names = set(_REFERENCE_NAMES)
     for name in names:
         candidate = base / name
         if candidate.is_file():
@@ -509,7 +561,7 @@ def import_selected_dl_tasks(
             batch=None,
             source_kind=FindErrorImportBatch.SOURCE_DL_API,
         )
-        _set_group_language(group, language, extension)
+        group = _group_for_language(group, language, extension)
         topic = _guess_topic_from_path(data.get("path") or "", language.pk)
         if topic and not group.topic_name:
             group.topic_name = topic.topic_name_ru
@@ -573,7 +625,7 @@ def import_selected_archive_tasks(
             batch=None,
             source_kind=FindErrorImportBatch.SOURCE_ARCHIVE,
         )
-        _set_group_language(group, language, extension)
+        group = _group_for_language(group, language, extension)
         topic = _guess_topic_from_path(rel, language.pk)
         if topic and not group.topic_name:
             group.topic_name = topic.topic_name_ru
@@ -598,6 +650,7 @@ def import_selected_dl_programs(
         .filter(pk__in=group_ids)
         .select_related("programming_language")
     }
+    resolved_groups = {}
     cases = []
     for item in selected or ():
         try:
@@ -607,6 +660,11 @@ def import_selected_dl_programs(
         group = groups.get(group_id)
         if group is None:
             continue
+        if group_id not in resolved_groups:
+            resolved_groups[group_id] = _group_for_language(
+                group, language, extension,
+            )
+        group = resolved_groups[group_id]
         code = str(item.get("code") or "")
         if not code.strip():
             continue
@@ -649,7 +707,7 @@ def import_selected_archive_programs(
     root, manifest = _load_upload(token, user)
     if manifest.get("mode") != "programs":
         raise FindErrorSelectionError("Этот архив разобран не для выбора программ.")
-    _language, extension = _language_extension(language_id)
+    language, extension = _language_extension(language_id)
     if extension != (manifest.get("extension") or extension):
         raise FindErrorSelectionError(
             "Расширение архива не совпадает с выбранным языком — разберите архив заново."
@@ -663,6 +721,7 @@ def import_selected_archive_programs(
         group.pk: group
         for group in FindErrorCaseGroup.objects.filter(pk__in=group_ids)
     }
+    resolved_groups = {}
     cases = []
     for item in selections or ():
         rel = str(item.get("path") or "")
@@ -675,15 +734,37 @@ def import_selected_archive_programs(
         group = groups.get(group_id)
         if group is None:
             continue
+        if group_id not in resolved_groups:
+            resolved_groups[group_id] = _group_for_language(
+                group, language, extension,
+            )
+        group = resolved_groups[group_id]
         path = _safe_file(root, rel)
         code = read_text(path)
         name = Path(rel).stem or Path(rel).name
+        # error_N.txt лежат рядом с программой (формат A: task/1/1.<ext>).
+        # Раньше здесь всегда передавался None — разметка ZIP-импорта терялась,
+        # и detection-метрики показывали нули.
+        labels = read_error_labels(path.parent)
+        if not (group.reference_code or "").strip():
+            reference = (
+                _archive_reference(path.parent.parent, extension)
+                or _archive_reference(path.parent, extension)
+            )
+            if reference:
+                group.reference_code = reference
+                group.reference_source = "archive"
+                group.reference_hash = source_hash(reference, ())
+                group.save(update_fields=[
+                    "reference_code", "reference_source", "reference_hash",
+                    "updated_at",
+                ])
         case, _created, _updated, _labeled = upsert_case(
             group=group,
             case_ref=f"{group.source_ref}/archive/{rel}",
             name=name,
             code=code,
-            labels=None,
+            labels=labels,
             user=user,
         )
         cases.append(case_payload(case))

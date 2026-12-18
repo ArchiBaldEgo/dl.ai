@@ -52,6 +52,7 @@ SCOPES = (
     "admin_tokens",
     "admin_user_models",
     "admin_dl_api_requests",
+    "admin_db_transfer",
     "admin_check_ai",
     "admin_check_ai_batch",
     "admin_check_ai_protocol",

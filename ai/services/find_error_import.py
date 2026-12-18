@@ -64,7 +64,13 @@ IGNORED_FILE_NAMES = frozenset({
     ".gitignore", ".gitattributes", ".dockerignore",
 })
 IGNORED_SUFFIXES = frozenset({".pyc", ".pyo"})
+# Имена эталонов в архиве. C-MPA-вариант оставлен для обратной совместимости
+# (его импортирует find_error_selection); для остальных языков имя строится
+# как «correct<ext>» / «reference<ext>» / «solution<ext>».
 _REFERENCE_NAMES = ("correct.mpc", "reference.mpc", "solution.mpc")
+_REFERENCE_STEMS = ("correct", "reference", "solution")
+# Расширения программ, допущенные к пакетному решению (C-MPA, ассемблер и т. д.).
+_PROGRAM_SUFFIXES = tuple(EXTENSION_TO_LANG)
 _ERROR_FILE_RE = re.compile(r"^error_(\d+)\.txt$", re.IGNORECASE)
 _URL_NID_RE = re.compile(r"nid=(\d+)", re.IGNORECASE)
 _URL_CID_RE = re.compile(r"cid=(\d+)", re.IGNORECASE)
@@ -161,13 +167,65 @@ def safe_extract_zip(data: bytes, dest: Path) -> None:
     archive.close()
 
 
+def _is_program_file(path: Path) -> bool:
+    """Файл программы на языке, допущенном к пакетному решению."""
+    return path.is_file() and path.suffix.lower() in EXTENSION_TO_LANG
+
+
+def _is_reference_file(path: Path) -> bool:
+    """correct.<ext> / reference.<ext> / solution.<ext> — это не кейс."""
+    return (
+        _is_program_file(path)
+        and path.stem.lower() in _REFERENCE_STEMS
+    )
+
+
+def _case_program(case_dir: Path) -> Path | None:
+    """Программа кейса — ``1<ext>`` (``1.mpc``, ``1.i86``, ``1.asm``…)."""
+    if not case_dir.is_dir():
+        return None
+    for ext in _PROGRAM_SUFFIXES:
+        candidate = case_dir / f"1{ext}"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def read_error_labels(directory: Path) -> list[tuple[int, str]] | None:
+    """Метки ``error_N.txt`` из каталога кейса.
+
+    ``None`` — файлов разметки нет (разметка НЕИЗВЕСТНА), а не «ошибок нет»:
+    для таких кейсов detection-метрики не считаются. Язык программы не важен —
+    метки лежат рядом с кодом и читаются одинаково для C-MPA и ассемблера.
+    """
+    labels = []
+    try:
+        entries = sorted(directory.iterdir())
+    except OSError:
+        return None
+    for label_path in entries:
+        if not label_path.is_file():
+            continue
+        match = _ERROR_FILE_RE.match(label_path.name)
+        if not match:
+            continue
+        code_num = int(match.group(1))
+        text = read_text(label_path).strip()
+        if code_num not in valid_error_codes():
+            # Новый номер ошибки: добавляем в каталог с описанием из
+            # error_N.txt, иначе метка потеряется и метрики не увидят код.
+            add_error_code(code_num, text)
+        labels.append((code_num, text))
+    return labels or None
+
+
 def _is_group_dir(path: Path) -> bool:
     if not path.is_dir():
         return False
     for child in path.iterdir():
-        if child.is_dir() and (child / "1.mpc").is_file():
+        if _case_program(child) is not None:
             return True
-        if child.is_file() and child.suffix.lower() == _DEFAULT_EXTENSION and child.name.lower() not in _REFERENCE_NAMES:
+        if _is_program_file(child) and not _is_reference_file(child):
             return True
     return False
 
@@ -206,68 +264,59 @@ def _url_for(group_dir: Path) -> tuple[int | None, int | None]:
     return (int(nid.group(1)) if nid else None, int(cid.group(1)) if cid else None)
 
 
-def _reference_for(group_dir: Path) -> str:
-    for name in _REFERENCE_NAMES:
-        path = group_dir / name
-        if path.is_file():
-            return read_text(path).strip()
-    nested = group_dir / "correct" / "1.mpc"
-    if nested.is_file():
-        return read_text(nested).strip()
+def _reference_for(group_dir: Path, extension: str = "") -> str:
+    """Эталон ``correct<ext>``/``reference<ext>``/``solution<ext>``.
+
+    ``extension`` сужает поиск до языка группы; без него перебираем все
+    допущенные расширения (``correct.mpc``, ``correct.i86``, …).
+    """
+    extensions = [extension.lower()] if extension else list(_PROGRAM_SUFFIXES)
+    for ext in extensions:
+        for stem in _REFERENCE_STEMS:
+            path = group_dir / f"{stem}{ext}"
+            if path.is_file():
+                return read_text(path).strip()
+    # Старый расклад: correct/1.mpc (и correct/1<ext> для других языков).
+    for ext in extensions:
+        nested = group_dir / "correct" / f"1{ext}"
+        if nested.is_file():
+            return read_text(nested).strip()
     return ""
 
 
 def _parse_group(group_dir: Path) -> dict:
     statement, statement_source = _statement_for(group_dir)
     node_id, course_id = _url_for(group_dir)
-    reference = _reference_for(group_dir)
     case_dirs = sorted(
         child for child in group_dir.iterdir()
-        if child.is_dir() and (child / "1.mpc").is_file()
+        if _case_program(child) is not None
     )
     cases = []
+    sample = None
     if case_dirs:
         for case_dir in case_dirs:
-            code = read_text(case_dir / "1.mpc")
-            labels = []
-            for label_path in sorted(case_dir.iterdir()):
-                match = _ERROR_FILE_RE.match(label_path.name)
-                if not match:
-                    continue
-                code_num = int(match.group(1))
-                text = read_text(label_path).strip()
-                if code_num not in valid_error_codes():
-                    # Новый номер ошибки: добавляем в каталог с описанием из
-                    # error_N.txt, иначе метка потеряется и метрики не увидят код.
-                    add_error_code(code_num, text)
-                labels.append((code_num, text))
+            program = _case_program(case_dir)
+            if program is None:
+                continue
+            sample = sample or program
             cases.append({
                 "name": case_dir.name,
-                "code": code,
-                # Нет error_N.txt — метки неизвестны, а не «ошибок нет».
-                "labels": labels if labels else None,
+                "code": read_text(program),
+                "labels": read_error_labels(case_dir),
             })
     else:
         for path in sorted(group_dir.iterdir()):
-            if not path.is_file() or path.suffix.lower() != _DEFAULT_EXTENSION:
+            if not _is_program_file(path) or _is_reference_file(path):
                 continue
-            if path.name.lower() in _REFERENCE_NAMES:
-                continue
+            sample = sample or path
             cases.append({
                 "name": path.stem,
                 "code": read_text(path),
+                # Плоский расклад: метки не привязаны к конкретной программе.
                 "labels": None,
             })
-    extension = _DEFAULT_EXTENSION
-    if cases:
-        # Все кейсы группы — один язык; расширение берём из файла.
-        sample = case_dirs[0] / "1.mpc" if case_dirs else next(
-            (p for p in group_dir.iterdir()
-             if p.is_file() and p.suffix.lower() == _DEFAULT_EXTENSION),
-            None,
-        )
-        if sample is not None:
-            extension = sample.suffix.lower() or _DEFAULT_EXTENSION
+    extension = sample.suffix.lower() if sample is not None else _DEFAULT_EXTENSION
+    reference = _reference_for(group_dir, extension)
     return {
         "name": group_dir.name,
         "statement": statement,

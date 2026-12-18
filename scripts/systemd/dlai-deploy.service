@@ -8,5 +8,11 @@ WorkingDirectory=/home/archi/dlai
 ExecStart=/bin/bash /home/archi/dlai/scripts/deploy_if_changed.sh
 # Прокси для git fetch на GitHub (как у dlai-backup.service).
 EnvironmentFile=/etc/environment
+# /etc/environment задаёт HTTP_PROXY без no_proxy, из-за чего curl к
+# 127.0.0.1:8000 уходил в корпоративный прокси и получал 400: health
+# «не поднимался», деплой откатывался и повторялся (инцидент 2026-12-14).
+# Дублируем no_proxy здесь, чтобы юнит не зависел от правки /etc/environment.
+Environment="no_proxy=localhost,127.0.0.1,db,nginx,.local"
+Environment="NO_PROXY=localhost,127.0.0.1,db,nginx,.local"
 TimeoutStartSec=1800
 Nice=10

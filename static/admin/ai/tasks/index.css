@@ -65,6 +65,12 @@
 .ai-tasks-create-row input[type="text"] { flex: 1 1 auto; }
 .ai-tasks-create textarea { width: 100%; resize: vertical; }
 .ai-tasks-create button { justify-self: start; }
+.ai-tasks-direction-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ai-tasks-create button[type="submit"] { min-width: 200px; }
 
 .ai-tasks-hint { color: var(--body-quiet-color); font-size: 12px; }
 

@@ -135,13 +135,71 @@ jobs:
           fi
           payload=$(jq -n --arg author "$PR_AUTHOR" --arg title "$PR_TITLE" \
             '{author: $author, title: $title}')
-          if ! response=$(curl -fsS --max-time 30 -X POST \
-            "$base/ai/api/github/pr-verdict/" \
-            -H "Authorization: Bearer $APP_TOKEN" \
-            -H "Content-Type: application/json" \
-            --data "$payload"); then
-            echo "allowed=false" >> "$GITHUB_OUTPUT"
-            echo "reason=Приложение dl.ai не ответило на проверку таска. Нужен ручной мерж." >> "$GITHUB_OUTPUT"
+
+          # Внешний фронт dl.gsu.by периодически отвечает 429 на IP-диапазоны
+          # GitHub Actions (2026-12-15: три прогона подряд). Ретраим 429/5xx и
+          # сетевые ошибки, а код, заголовки и тело пишем в лог шага — по ним
+          # видно, какой слой ограничивает запрос (наш Django или фронт).
+          max_attempts=3
+          delay=5
+          http_code=""
+          response=""
+          body_file=$(mktemp)
+          headers_file=$(mktemp)
+          trap 'rm -f "$body_file" "$headers_file"' EXIT
+          for attempt in $(seq 1 "$max_attempts"); do
+            http_code=$(curl -sS --max-time 30 -o "$body_file" -D "$headers_file" \
+              -w '%{http_code}' -X POST \
+              "$base/ai/api/github/pr-verdict/" \
+              -H "Authorization: Bearer $APP_TOKEN" \
+              -H "Content-Type: application/json" \
+              --data "$payload") || http_code="000"
+            response=$(cat "$body_file")
+            echo "Попытка $attempt/$max_attempts: HTTP $http_code"
+            if [ "$http_code" = "200" ]; then
+              break
+            fi
+            echo "--- Заголовки ответа ---"
+            cat "$headers_file"
+            echo "--- Тело ответа (начало) ---"
+            printf '%s' "$response" | tr '\n' ' ' | cut -c1-500
+            echo
+            case "$http_code" in
+              429|5??|000) ;;  # имеет смысл повторить
+              *) break ;;      # 4xx (кроме 429) повтором не лечится
+            esac
+            if [ "$attempt" -lt "$max_attempts" ]; then
+              echo "Повтор через ${delay}s..."
+              sleep "$delay"
+              delay=$((delay * 3))
+            fi
+          done
+
+          if [ "$http_code" != "200" ]; then
+            case "$http_code" in
+              429)
+                verdict_reason="Приложение dl.ai ограничило частоту (HTTP 429). Похоже, внешний фронт dl.gsu.by лимитирует IP GitHub Actions. Повторите проверку позже или смержите вручную."
+                ;;
+              401)
+                verdict_reason="Приложение dl.ai отклонило токен (HTTP 401): AI_GITHUB_PR_TOKEN в секретах GitHub не совпадает с .env на сервере. Нужен ручной мерж."
+                ;;
+              503)
+                verdict_reason="Проверка тасков на сервере недоступна (HTTP 503): не задан AI_GITHUB_PR_TOKEN в .env. Нужен ручной мерж."
+                ;;
+              000)
+                verdict_reason="Приложение dl.ai не ответило (таймаут или сетевая ошибка) за ${max_attempts} попыток. Нужен ручной мерж."
+                ;;
+              *)
+                snippet=$(printf '%s' "$response" | tr '\n' ' ' | cut -c1-200)
+                verdict_reason="Приложение dl.ai ответило HTTP ${http_code}: ${snippet:-<пустое тело>}. Нужен ручной мерж."
+                ;;
+            esac
+            {
+              echo "allowed=false"
+              echo "reason<<EOF"
+              echo "$verdict_reason"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           allowed=$(jq -r '.allowed // false' <<<"$response")

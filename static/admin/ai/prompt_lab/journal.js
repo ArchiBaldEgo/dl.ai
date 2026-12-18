@@ -95,7 +95,7 @@
     if (value === null || value === undefined || value === '') return '—';
     var num = Number(value);
     if (!isFinite(num)) return '—';
-    return num.toFixed(digits === undefined ? 3 : digits);
+    return num.toFixed(digits === undefined ? 1 : digits);
   }
 
   function fmtPercent(value) {
@@ -145,7 +145,7 @@
     var mainTable = el('table', 'lab-table arm-summary-table');
     var mainHead = el('thead');
     var mainRow = el('tr');
-    ['Модель', 'Кейсов', 'Ошибок вызова', 'Не ошибочных', 'Точных ответов',
+    ['Модель', 'Кейсов (всего)', 'Ошибок вызова', 'Не ошибочных', 'Точных ответов',
      'Точность', 'Полнота', 'Прошло DL (1-я попытка)'].forEach(function (h) {
       mainRow.appendChild(el('th', null, h));
     });
@@ -153,10 +153,12 @@
     mainTable.appendChild(mainHead);
     fillSummaryTable(mainTable, models, [
       { value: function (item) { return item.model_title || item.model_key; } },
-      { value: function (item) { return item.cases; } },
+      { value: function (item) {
+        return item.total_cases != null ? item.total_cases : item.cases;
+      } },
       { value: function (item) { return item.errors; } },
       { value: function (item) { return item.invalid || 0; } },
-      { value: function (item) { return item.exact; } },
+      { value: function (item) { return item.exact == null ? '—' : item.exact; } },
       { value: function (item) { return fmtNum(item.precision); } },
       { value: function (item) { return fmtNum(item.recall); } },
       { value: function (item) { return fmtPercent((item.repair || {}).pass_at_1); } },
@@ -260,7 +262,8 @@
     var rows = [];
     models.forEach(function (item) {
       var detected = item.detected_codes || {};
-      var cases = item.cases || 0;
+      // Доля ответов — от всех пар модели, включая кейсы без разметки.
+      var cases = item.total_cases || item.cases || 0;
       Object.keys(detected).forEach(function (code) {
         var count = detected[code] || 0;
         if (!count) return;
@@ -493,8 +496,9 @@
         'p', 'arm-section-note',
         'Без разметки ошибок: ' + (overall.unscored || 0) +
         ' · не ошибочных (прошли DL): ' + (overall.invalid || 0) +
-        '. Для кейсов без error_N.txt точность и полнота не считаются — ' +
-        'видны только коды, которые называла модель.',
+        '. Для кейсов без error_N.txt точность, полнота и «точных ответов» ' +
+        'не считаются (в таблице «—») — видны только коды, которые называла ' +
+        'модель. «Прошло DL» считается отдельно и от разметки не зависит.',
       ));
     }
 

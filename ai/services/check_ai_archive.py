@@ -27,7 +27,7 @@ PROGRAM_EXTENSIONS = frozenset("""
     .lisp .lpr .lua .m .mjs .ml .mli .nim .ocaml .p .pas .php .pl .pp .pro .py .pyw .r .rb
     .rs .scala .scm .sh .sql .swift .tcl .ts .tsx .vb .vbs .zig
     .g131 .g131x64 .g142 .ppw26 .g131x64 .abc .abc390 .g131d .py37 
-    .py311 .bc5 .c34 .c48 .cs4 .cs7 .cs11 .g34 .g48 .g49 .g53 .g53d 
+    .py311 .bc5 .c34 .c48 .cs4 .cs7 .cs11 .g34 .gc4 .g48 .g49 .g53 .g53d
     .g54 .g73 .gnu .java4–java7 .mvc .mvc9 .ppw .ppw02 .ppw24 .ppw30 .ppw32 .py2 .pypy .rs19 .i86 .mpc .v
 """.split())
 IGNORED_FOLDERS = frozenset({"__pycache__", "node_modules", "venv"})
