@@ -6,7 +6,7 @@ import os
 import smtplib
 import logging
 
-from .models import UserToEmailDictionary
+from ai.models import UserToEmailDictionary, EmailSubscriptions
 
 from email.mime.text import MIMEText
 
@@ -19,7 +19,6 @@ SMTP_PORT = int(os.getenv("DL_EMAIL_SMTP_PORT", "587"))
 
 DL_EMAIL = os.getenv("DL_EMAIL_BOT_USERNAME")
 DL_EMAIL_PASSWORD = os.getenv("DL_EMAIL_BOT_PASSWORD")
-
 
 def send_email_message_dl(to_emails: list[str], msg_subject: str, msg_body: str):
     send_email_message(DL_EMAIL, DL_EMAIL_PASSWORD, to_emails, msg_subject, msg_body)
@@ -97,3 +96,46 @@ def get_email_of_user(user) -> str:
     email = UserToEmailDictionary.objects.filter(user=name).values_list("email", flat=True).first() or ""
 
     return email
+
+def get_subscribed_users(subscription_type: str) -> list[str]:
+  """ Возвращает список ФИО ("Фамилия Имя") пользователей,
+  подписанных на указанный вид рассылки.
+  
+  EX: get_subscribed_users(EmailSubscriptionTypes.UPDATE_REPORT)
+  -> ["Долинский Михаил", "Гурьянов Вадим", "Беспалов Егор", ...]
+  """
+  if not subscription_type:
+      return []
+
+  return list(
+      EmailSubscriptions.objects.filter(subscription_type=subscription_type)
+      .values_list("user", flat=True)
+      .order_by("user")
+  )
+
+def is_user_subscribed(user_or_email: str, subscription_type: str) -> bool:
+    """
+    Проверяет, подписан ли пользователь на указанный вид рассылки.
+    По умолчанию (если записи в БД нет) возвращает True.
+    """
+    if not subscription_type:
+        return True
+
+    user_name = user_or_email.strip()
+    # Если передан email, пытаемся найти ФИО в справочнике
+    if "@" in user_name:
+        user_name = (
+            UserToEmailDictionary.objects.filter(email=user_name)
+            .values_list("user", flat=True)
+            .first()
+            or ""
+        )
+
+    if not user_name:
+        return True
+
+    sub = EmailSubscriptions.objects.filter(
+        user=user_name, subscription_type=subscription_type
+    ).first()
+
+    return sub.is_subscribed if sub is not None else True
