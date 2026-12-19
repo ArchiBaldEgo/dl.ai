@@ -129,16 +129,16 @@ def view(request: HttpRequest) -> TemplateResponse:
   ]
 
   context = {
-      **ai_admin_site.each_context(request),
-      "title": TITLE,
-      "form": form,
-      "email_form": email_form,
-      "rows": qs,
-      "filters": {"q": q},
-      # Контекст для подписок:
-      "all_users": all_users,
-      "selected_sub_user": selected_sub_user,
-      "subscriptions_list": subscriptions_list,
+    **ai_admin_site.each_context(request),
+    "title": TITLE,
+    "form": form,
+    "email_form": email_form,
+    "rows": qs,
+    "filters": {"q": q},
+    # Контекст для подписок:
+    "all_users": all_users,
+    "selected_sub_user": selected_sub_user,
+    "subscriptions_list": subscriptions_list,
   }
   return TemplateResponse(request, "admin/ai/emails.html", context)
 
