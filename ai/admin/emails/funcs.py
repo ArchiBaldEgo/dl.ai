@@ -129,7 +129,6 @@ def send_tasks_notifications() -> None:
 
         send_email_message_dl(
           [
-            _dolinsky_email(),
             developer_email
           ],
           email_subject,
@@ -145,6 +144,7 @@ def send_task_assign_notification(task, assigned_to, assigned_by) -> None:
   from ai.services.user_directory import display_name_for_user
   from ai.admin.tasks import _claimant_display
   
+  # не подписан -> не высылаем (return) 
   assignee_email = get_email_of_user(assigned_to)
   if not (is_user_subscribed(assignee_email, EmailSubscriptionTypes.TASK_ASSIGN)):
     return
