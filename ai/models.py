@@ -2845,3 +2845,5 @@ class EmailSubscriptions(models.Model):
 
   def __str__(self):
     return f"{self.user} — {self.get_subscription_type_display()}: Подписан"
+
+# end of models.py
