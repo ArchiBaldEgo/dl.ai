@@ -3332,7 +3332,20 @@ def _process_batch_pair(ctx, task_ctx, model, dl_lock, context_block=""):
                 "updated_at": timezone.now(),
             },
         )
-
+        # Автосбор ошибочной программы при пакетном тестировании ARM (ТЗ).
+        if verdict == _VERDICT_FAILED:
+            try:
+                from .services.find_error_collector import collect_from_arm_result
+                collect_from_arm_result(
+                    result_obj,
+                    task=task,
+                    course_id=ctx.get("course_id"),
+                )
+            except Exception:
+                logger.exception(
+                    "Не удалось сохранить FindErrorCase (arm_batch, run %s, node %s)",
+                    ctx.get("run_id"), getattr(task, "node_id", None),
+                )
         result_item = {
             "result_id": result_obj.pk,
             "task_id": task.id,
