@@ -721,22 +721,23 @@ function selectBestModelForScope() {
 }
 
 function initModelSelectorStats() {
-    var modelSelect = document.getElementById('model-select-popup-models');
+    var modelSelect = document.getElementById('select');
     if (!modelSelect) return;
 
+    /*
     Array.prototype.forEach.call(modelSelect.children, function (opt) {
         var input = opt.querySelector('input');
         var span = opt.querySelector('span');
 
         var dataPercentSolved = input.getAttribute('data-percent-solved');
+        var dataAverageSeconds = input.getAttribute('data-avg-seconds');
         console.log(dataPercentSolved);
         if (dataPercentSolved) {
-            span.textContent += " " + dataPercentSolved;
+            span.textContent += " | " + dataPercentSolved + "% " + dataAverageSeconds + "s";
 
         }
     });
-
-    return;
+    */
 
     // Слушатели статистики вешаются ВСЕГДА, даже если какая-то optgroup
     // пуста/отсутствует: пустой каталог не должен выключать цифры у
@@ -1807,6 +1808,7 @@ var localization = {
         sharedModelsGroup: "Доступные мне",
         publicModelsGroup: "Публичные",
         noModels: "Сегодня нет доступных моделей",
+        modelName: "Название модели",
         docsTour: "Подсказки",
         openMenu: "Открыть меню",
         notConnected: "Соединение не установлено. Пожалуйста, подождите...",
@@ -1955,6 +1957,7 @@ var localization = {
         sharedModelsGroup: "Shared with me",
         publicModelsGroup: "Public",
         noModels: "No models available today",
+        modelName: "Model name",
         docsTour: "Guide tips",
         openMenu: "Open menu",
         notConnected: "Connection not established. Please wait...",
@@ -2103,6 +2106,7 @@ var localization = {
         sharedModelsGroup: "Partagés avec moi",
         publicModelsGroup: "Publics",
         noModels: "Aucun modèle disponible aujourd'hui",
+        modelName: "Nom du modèle",
         docsTour: "Aide",
         openMenu: "Ouvrir le menu",
         notConnected: "Connexion non établie. Veuillez patienter...",
@@ -3563,6 +3567,8 @@ function applySharedUiLanguageTexts() {
         var noModelsOpt = modelSelect.querySelector('option[value=""]');
         if (noModelsOpt) noModelsOpt.textContent = getUiString('noModels', 'Сегодня нет доступных моделей');
     }
+    var modelNameText = document.getElementById('model-select-popup-model-name-text');
+    if (modelNameText) modelNameText.textContent = getUiString('modelName', 'Название модели');
     var themeBtn = document.getElementById('themeToggleBtn');
     if (themeBtn) {
         var themeLabel = getUiString('themeToggle', 'Сменить тему');
