@@ -21084,10 +21084,10 @@ class RequestLogFiltersUiTests(TestCase):
         src = get_template("admin/ai/request_logs.html").template.source
         self.assertIn("ai-logs-actions", src)
         actions = src.index("ai-logs-actions")
-        self.assertLess(actions, src.index("Дневной отчёт →"))
+        self.assertLess(actions, src.index("Отчёт по пользователям →"))
         # ?reset=1 ищем ПОСЛЕ начала .ai-logs-actions: комментарий над рядком
         # тоже упоминает «?reset=1» (и он раньше самой ссылки «Сбросить»).
-        self.assertLess(src.index("Дневной отчёт →"), src.index("?reset=1", actions))
+        self.assertLess(src.index("Отчёт по пользователям →"), src.index("?reset=1", actions))
         # Убраны: submit «Фильтровать», AJAX «Обновить таблицу», «Добавить
         # запись» (генератор живёт в меню «Тестовые данные») и флаг show_test_data_link.
         self.assertNotIn("Фильтровать", src)

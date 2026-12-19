@@ -1479,7 +1479,7 @@ def admin_daily_report_view(request):
 
     context = {
         **ai_admin_site.each_context(request),
-        "title": "DL.AI: Дневной отчёт",
+        "title": "DL.AI: Отчёт по пользователям",
         "date_label": (
             now_msk.strftime("%d.%m.%Y")
             if not (date_from or date_to)
