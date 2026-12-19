@@ -4,23 +4,35 @@
 Функции связанные с работой с email
 """
 
-from ai.models import UpdateLog, AuthorAlias, canonical_author_map
-from ai.email import send_email_message_dl, get_email_of_user
-import logging
-
-import os
+from ai.models import EmailSubscriptionTypes, UpdateLog, AuthorAlias, canonical_author_map
+from ai.email import (
+  get_subscribed_users,
+  is_user_subscribed,
+  send_email_message_dl,
+  get_email_of_user
+)
 from ai.debug import not_debug_only
+
+
+import logging
+import os
 
 logger = logging.getLogger(__name__)
 
 def _dolinsky_email() -> str:
-  """Email Долинского из справочника.
-
+  """ Email Долинского из справочника.
   Раньше вызывалось на импорте модуля, где БД ещё не готова (импорт в
   urls/signals до `django.setup`) — падало; вызов теперь ленивый, на отправке.
   """
   return get_email_of_user("Долинский Михаил")
 
+# TODO: В рефактор. Сделать format.py где будут лежать ВСЕ функции
+#   отвечающие исключительно за работу с общими форматами
+# Первые 16 знаков из даты из бд
+# EX: "11-09-2026 19:02:15:1020240...."
+#  -> "11-09-2026 19:02"
+def format_date(raw_date: str) -> str:
+  return raw_date[0:16]
 
 @not_debug_only
 def send_update_log_email(log: UpdateLog) -> None:
@@ -49,25 +61,14 @@ def send_update_log_email(log: UpdateLog) -> None:
   Название: {log.description}
   Описание: {log.details}
   """
-  #
-  # В ПРОДУ ПОПРАВИТЬ
+  
+  emails = [get_email_of_user(u) for u in get_subscribed_users(EmailSubscriptionTypes.UPDATE_REPORT)]  
   
   send_email_message_dl(
-    [
-      _dolinsky_email(),
-    ],
+    emails,
     title,
     text
   )
-  
-
-# TODO: В рефактор. Сделать format.py где будут лежать ВСЕ функции
-#   отвечающие исключительно за работу с общими форматами
-# Первые 16 знаков из даты из бд
-# EX: "11-09-2026 19:02:15:1020240...."
-#  -> "11-09-2026 19:02"
-def format_date(raw_date: str) -> str:
-  return raw_date[0:16]
 
 @not_debug_only
 def send_tasks_notifications() -> None:
@@ -111,6 +112,10 @@ def send_tasks_notifications() -> None:
         tasks = list(developer_tasks)
         developer = tasks[0].taken_by
         
+        # Если не подписан -> не высылаем
+        if not is_user_subscribed(developer, EmailSubscriptionTypes.WEEKLY_TASKS_REPORT):
+          return
+        
         email_subject = "Еженедельное напоминание о незакрытых заданиях"
         email_text = f"У вас ({_claimant_display(developer)}) есть незакрытые задачи:"
         task_counter = 0
@@ -141,6 +146,8 @@ def send_task_assign_notification(task, assigned_to, assigned_by) -> None:
   from ai.admin.tasks import _claimant_display
   
   assignee_email = get_email_of_user(assigned_to)
+  if not (is_user_subscribed(assignee_email, EmailSubscriptionTypes.TASK_ASSIGN)):
+    return
   
   email_subject = "Вам выдали задачу"
   email_text =f"""{_claimant_display(assigned_to)}, {display_name_for_user(assigned_by)} поручил вам задачу:
@@ -150,7 +157,6 @@ def send_task_assign_notification(task, assigned_to, assigned_by) -> None:
 
   send_email_message_dl(
     [
-      _dolinsky_email(),
       assignee_email,
     ],
     email_subject,

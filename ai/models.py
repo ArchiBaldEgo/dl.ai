@@ -2822,3 +2822,26 @@ class UserToEmailDictionary(models.Model):
 
     def __str__(self):
         return f"{self.user} [{self.email}]"
+
+
+class EmailSubscriptionTypes(models.TextChoices):
+  UPDATE_REPORT = "update_report", "Получение обновления"  
+  TASK_ASSIGN = "task_assign", "Сообщение о назначении вам таска"
+  WEEKLY_TASKS_REPORT = "weekly_tasks_report", "Еженедельное напоминание о незакрытых тасках"
+
+class EmailSubscriptions(models.Model):
+  user = models.CharField("ФИО (Фамилия Имя)", max_length=255, db_index=True)
+  subscription_type = models.CharField(
+      "Тип рассылки",
+      max_length=50,
+      choices=EmailSubscriptionTypes.choices,
+  )
+    
+
+  class Meta:
+    unique_together = ("user", "subscription_type")
+    verbose_name = "Подписка на рассылку"
+    verbose_name_plural = "Подписки на рассылки"
+
+  def __str__(self):
+    return f"{self.user} — {self.get_subscription_type_display()}: Подписан"

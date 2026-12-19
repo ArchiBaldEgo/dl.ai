@@ -115,7 +115,53 @@
     </form>
   </div>
 
+    {# ---------- Управление подписками ---------- #}
+  <div class="section" id="ai_admin_email_subscriptions">
+    <div class="section_header">
+      <h2 class="section_name">Подписки на рассылки</h2>
+      <p class="section_description">
+        Индивидуальная настройка получения уведомлений (по умолчанию все рассылки выключены)
+      </p>
+    </div>
 
+    {# Выбор пользователя для просмотра/редактирования его подписок #}
+    <form method="get" class="ai-logs-filters">
+      <div class="filter-field">
+        <label for="id_sub_user">Пользователь</label>
+        <select id="id_sub_user" name="sub_user" onchange="this.form.submit()">
+          {% for u in all_users %}
+            <option value="{{ u }}" {% if u == selected_sub_user %}selected{% endif %}>
+              {{ u }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+    </form>
+
+    {# Сохранение статусов подписок #}
+    <form method="post" class="ai-logs-filters">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_subscriptions">
+      <input type="hidden" name="sub_user" value="{{ selected_sub_user }}">
+
+      <div class="subscriptions-list">
+        {% for item in subscriptions_list %}
+          <div class="filter-field">
+            <label>
+              <input type="checkbox"
+                     name="sub_{{ item.value }}"
+                     {% if item.is_subscribed %}checked{% endif %}>
+              {{ item.label }}
+            </label>
+          </div>
+        {% endfor %}
+      </div>
+
+      <div class="ai-logs-actions">
+        <button type="submit" class="button">Сохранить подписки</button>
+      </div>
+    </form>
+  </div>
 </div>
 
 {% endblock %}
