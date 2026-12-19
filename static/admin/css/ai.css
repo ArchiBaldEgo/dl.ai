@@ -366,7 +366,7 @@ form {
     padding: 8px;
     box-shadow: 0 4px 8px var(--shadow, rgba(0, 0, 0, 0.15)); 
     z-index: 9999;
-    width: 20em;
+    width: 27.5em;
     min-width: 25em;
     height: fit-content;
     gap: 0.5em;
@@ -386,6 +386,7 @@ form {
     background: var(--bg-accordion, #666666);
     border-radius: 8px;
     height: fit-content;
+    width: 22.5%;
 }
 
 .model-select-filter-input:checked + .model-select-filter-label {
@@ -417,7 +418,7 @@ form {
 
 .model-select-popup-models {
     overflow-y: auto;
-    width: 80%;
+    width: 77.5%;
     height: fit-content;
     border-radius: 8px;
     background: var(--bg-accordion, #666666);
@@ -428,6 +429,10 @@ form {
 }
 
 .model-select-popup-models-item {
+    flex-grow: 0;
+    flex-shrink: 0;
+    flex-basis: 67.5%;
+    width: 67.5%;
     display: block;
     cursor: pointer;
     border-radius: 8px;
@@ -439,7 +444,7 @@ form {
                font-weight 0.2s ease-in-out 0s;
 }
 
-.model-select-popup-models-item:hover {
+.model-select-popup-models-item:hover:not(.non-selectable) {
     background: var(--border, #cccccc);
 }
 

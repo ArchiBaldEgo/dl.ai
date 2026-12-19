@@ -143,6 +143,7 @@ def view(request: HttpRequest) -> TemplateResponse:
   return TemplateResponse(request, "admin/ai/emails.html", context)
 
 
+
 # --- Functions ---
 
 def send_test_email(*, to: str, subject: str, body: str) -> None:

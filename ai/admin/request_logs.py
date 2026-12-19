@@ -1551,7 +1551,17 @@ def admin_request_logs_view(request):
             qs = qs.filter(user_filter)
     # Период «от и до» (МСК) — диапазон по sent_at (индекс-хостильно).
     qs = _apply_date_range(qs, date_from, date_to)
-
+    # Группа / школа: поиск по части названия, несколько значений через запятую.
+    org_raw = (request.GET.get("org") or "").strip()
+    org_terms = [t.strip() for t in org_raw.split(",") if t.strip()]
+    if org_terms:
+        org_q = Q()
+        for term in org_terms:
+            org_q |= Q(education_group_name__icontains=term) | Q(education_school_name__icontains=term)
+        org_accounts = ExternalDLAccount.objects.filter(org_q).values_list(
+            "external_user_id", flat=True
+        )
+        qs = qs.filter(external_user_id__in=list(org_accounts))
     # response_text в таблицу не вшивается (ленивая подгрузка detail-json по
     # раскрытию строки, см. request_logs_table.html) — с страницы его не читаем,
     # так что не таскаем из БД: он был самой тяжёлой частью AJAX-обновления
@@ -1633,6 +1643,7 @@ def admin_request_logs_view(request):
                 "mode": mode,
                 "model": model,
                 "user": user_q,
+                "org": org_raw,
                 "date_from": date_from,
                 "date_to": date_to,
             },
