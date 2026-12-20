@@ -27,6 +27,7 @@ jobs:
       REPO: ${{ github.repository }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
       RUN_URL: ${{ github.event.workflow_run.html_url }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
       RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
 
     steps:
@@ -246,6 +247,7 @@ jobs:
           fi
 
       - name: Approve and merge exactly the checked commit
+        id: merge
         if: steps.pr.outputs.found == 'true' && steps.pr.outputs.eligible == 'true' && env.RUN_CONCLUSION == 'success' && steps.sensitive.outputs.sensitive == '' && steps.verdict.outputs.allowed == 'true'
         env:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
@@ -253,6 +255,7 @@ jobs:
           PR_BODY: ${{ steps.pr.outputs.body }}
         run: |
           set -euo pipefail
+          echo "merged=false" >> "$GITHUB_OUTPUT"
           post_comment() {
             local body="$1"
             local full_body
@@ -266,19 +269,27 @@ jobs:
               gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -f body="$full_body" >/dev/null
             fi
           }
+          fail_merge() {
+            local reason="$1"
+            printf 'merge_reason=%s\n' "$reason" >> "$GITHUB_OUTPUT"
+          }
 
           # PR мог обновиться между проверкой и гейтом — мержим только проверенный SHA.
           current_sha=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.head.sha')
           if [ "$current_sha" != "$HEAD_SHA" ]; then
             post_comment "⏭ В PR появился новый коммит ($current_sha). Дождёмся новой проверки — мерж не выполняется."
+            fail_merge "В PR появился новый коммит ($current_sha) — мерж не выполняется."
             exit 0
           fi
 
-          gh api -X POST "repos/$REPO/pulls/$PR_NUMBER/reviews" \
+          if ! gh api -X POST "repos/$REPO/pulls/$PR_NUMBER/reviews" \
             -f event=APPROVE \
             -f commit_id="$HEAD_SHA" \
             -f body="✅ Проверки прошли; PR соответствует таску «$PR_TITLE». Автоматическое одобрение." \
-            >/dev/null
+            >/dev/null; then
+            fail_merge "Не удалось поставить Approve через GitHub API."
+            exit 0
+          fi
 
           merge_args=(
             -f sha="$HEAD_SHA"
@@ -293,7 +304,103 @@ jobs:
           if ! gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/merge" \
             "${merge_args[@]}" >/dev/null; then
             post_comment "❌ Проверки прошли и PR одобрен, но смержить не удалось: возможно, появился новый коммит или конфликт. Нужна новая проверка или ручной мерж."
+            fail_merge "Смержить не удалось: возможен новый коммит или конфликт."
             exit 0
           fi
 
+          echo "merged=true" >> "$GITHUB_OUTPUT"
           post_comment "✅ Проверки прошли, PR объединён в \`main\`. Запускается деплой."
+
+      - name: Email PR result
+        # Уведомление о результате PR checks на адреса из GITHUB_PR_NOTIFY_EMAILS
+        # (.env на сервере). Запускается всегда, когда PR найден, чтобы письмо
+        # ушло и при успехе, и при падении тестов/гейта.
+        if: always() && steps.pr.outputs.found == 'true'
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_TITLE: ${{ steps.pr.outputs.title }}
+          PR_AUTHOR: ${{ steps.pr.outputs.author }}
+          PR_SKIP_REASON: ${{ steps.pr.outputs.skip_reason }}
+          VERDICT_ALLOWED: ${{ steps.verdict.outputs.allowed }}
+          VERDICT_REASON: ${{ steps.verdict.outputs.reason }}
+          SENSITIVE_FILE: ${{ steps.sensitive.outputs.sensitive }}
+          MERGED: ${{ steps.merge.outputs.merged }}
+          MERGE_REASON: ${{ steps.merge.outputs.merge_reason }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APP_BASE_URL:-}" ] || [ -z "${APP_TOKEN:-}" ]; then
+            echo "AI_APP_BASE_URL / AI_GITHUB_PR_TOKEN не настроены — письмо не отправляем."
+            exit 0
+          fi
+
+          # Исход один из четырёх: успех (тесты прошли И PR смержен)
+          # или одна из трёх ошибок: тесты не пройдены / неправильный PR /
+          # авто-мерж не выполнен.
+          if [ "$RUN_CONCLUSION" != "success" ]; then
+            outcome="tests_failed"
+            reason="Тесты PR не пройдены."
+          elif [ -n "$PR_SKIP_REASON" ]; then
+            outcome="wrong_pr"
+            reason="$PR_SKIP_REASON"
+          elif [ -n "$SENSITIVE_FILE" ]; then
+            outcome="automerge_failed"
+            reason="PR меняет файлы деплоя/CI (\`$SENSITIVE_FILE\`) — нужен ручной мерж."
+          elif [ "$VERDICT_ALLOWED" != "true" ]; then
+            outcome="wrong_pr"
+            reason="${VERDICT_REASON:-PR не соответствует активному таску автора.}"
+          elif [ "$MERGED" != "true" ]; then
+            outcome="automerge_failed"
+            reason="${MERGE_REASON:-Авто-мерж не выполнен.}"
+          else
+            outcome="success"
+            reason="Проверки прошли, PR объединён в main."
+          fi
+
+          # При падении тестов прикладываем хвост лога из артефакта PR checks.
+          excerpt=""
+          if [ "$RUN_CONCLUSION" != "success" ]; then
+            logs_dir=$(mktemp -d)
+            if gh run download "$RUN_ID" -n pr-checks-logs -D "$logs_dir" >/dev/null 2>&1; then
+              log_file="$logs_dir/tests.log"
+              [ -f "$log_file" ] || log_file="$logs_dir/check.log"
+              if [ -f "$log_file" ]; then
+                excerpt=$(tail -c 4000 "$log_file" || true)
+              fi
+            fi
+            rm -rf "$logs_dir"
+          fi
+
+          payload=$(jq -n \
+            --arg pr_number "$PR_NUMBER" \
+            --arg title "$PR_TITLE" \
+            --arg author "$PR_AUTHOR" \
+            --arg conclusion "$RUN_CONCLUSION" \
+            --arg outcome "$outcome" \
+            --arg reason "$reason" \
+            --arg run_url "$RUN_URL" \
+            --arg error_excerpt "$excerpt" \
+            '{pr_number: $pr_number, title: $title, author: $author,
+              conclusion: $conclusion, outcome: $outcome, reason: $reason,
+              run_url: $run_url, error_excerpt: $error_excerpt}')
+
+          http_code=""
+          for attempt in 1 2 3; do
+            http_code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
+              -X POST "${APP_BASE_URL%/}/ai/api/github/notify/" \
+              -H "Authorization: Bearer $APP_TOKEN" \
+              -H "Content-Type: application/json" \
+              --data "$payload") || http_code="000"
+            echo "Уведомление по e-mail: попытка $attempt/3 — HTTP $http_code"
+            if [ "$http_code" = "200" ]; then
+              break
+            fi
+            case "$http_code" in
+              429|5??|000) sleep $((attempt * 5)) ;;
+              *) break ;;
+            esac
+          done
+          # Письмо — уведомление, а не гейт: его сбой не должен валить workflow.
+          if [ "$http_code" != "200" ]; then
+            echo "Не удалось отправить уведомление (HTTP $http_code)."
+          fi
+          exit 0

@@ -164,6 +164,7 @@ class ExternalAuthMiddleware:
             # Машинный вызов из GitHub Actions: авторизация внутри view
             # (Bearer AI_GITHUB_PR_TOKEN), DLSID тут не существует.
             "/ai/api/github/pr-verdict",
+            "/ai/api/github/notify",
         ]
         entries = [*default_paths, *[p.strip() for p in raw_paths.split(",") if p.strip()]]
         normalized = []
