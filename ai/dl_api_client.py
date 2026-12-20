@@ -867,7 +867,53 @@ def get_solution_result_from_dl(
     _raise_for_status(response)
     return _decode_response_json(response)
 
+def fetch_task_failed_solutions(
+    session_id: str,
+    node_id: int,
+    course_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Ошибочные решения студентов по конкретной задаче DL.
 
+    ПРЕДПОЛАГАЕМЫЙ контракт (метода в DL REST API v1.4.2 ещё нет —
+    запрос на добавление оформлен в docs/dl_api_failed_solutions_request.md):
+
+        POST /restapi/get-task-failed-solutions
+        {sessionId, nodeId, courseId?}
+        →
+        {"solutions": [{"queueId": N, "userId": N, "userName": "...",
+                        "code": "...", "comment": "...", "isFinished": true}, ...]}
+
+    Пока эндпоинт не реализован на стороне DL, функция безопасно возвращает
+    пустой список при 404/403/400/сетевой ошибке — вызывающий код (сбор
+    ошибок) просто ничего не сохранит.
+    """
+    payload: dict[str, Any] = {
+        "sessionId": session_id,
+        "nodeId": int(node_id),
+    }
+    if course_id is not None:
+        payload["courseId"] = int(course_id)
+
+    try:
+        response = _dl_request(
+            "POST",
+            "/restapi/get-task-failed-solutions",
+            json=payload,
+        )
+        _raise_for_status(response)
+        data = _decode_response_json(response)
+    except Exception as exc:  # noqa: BLE001 — метод API пока не гарантирован
+        logger.info(
+            "get-task-failed-solutions недоступен (nodeId=%s): %s", node_id, exc,
+        )
+        return []
+
+    solutions = data.get("solutions") if isinstance(data, dict) else None
+    if not isinstance(solutions, list):
+        return []
+    return [item for item in solutions if isinstance(item, dict)]
+
+    
 def get_failed_tests_from_dl(
     session_id: str,
     queue_id: int,

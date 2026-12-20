@@ -1465,12 +1465,34 @@ def get_solution_result_view(request):
     if data.get("isFinished"):
         try:
             from .services.solution_cache import record_result
-            record_result(queue_id, data.get("comment") or "")
+            solution, dl_verdict, solved = record_result(
+                queue_id, data.get("comment") or "",
+            )
+            # Автосбор ошибочной программы (ТЗ): если решение не прошло —
+            # забираем данные проваленных тестов из DL и сохраняем кейс.
+            if solution is not None and not solved:
+                try:
+                    import json as _json
+                    from .services.dl_test_data import fetch_failed_test_data
+                    from .services.find_error_collector import collect_from_task_solution
+                    tests = []
+                    try:
+                        tests = fetch_failed_test_data(
+                            session_id, queue_id, data.get("comment") or "",
+                        )
+                    except Exception:
+                        logger.exception("Не удалось получить данные теста DL (queue %s)", queue_id)
+                        tests = []
+                    collect_from_task_solution(
+                        solution,
+                        course_id=getattr(solution, "course_id", None),
+                        dl_test_data=_json.dumps(tests, ensure_ascii=False) if tests else "",
+                    )
+                except Exception:
+                    logger.exception("Не удалось сохранить FindErrorCase (solve_dl, queue %s)", queue_id)
         except Exception:
             logger.exception("Failed to record solution result for queue %s", queue_id)
-
     return JsonResponse(data)
-
 
 @require_http_methods(["POST"])
 def get_dl_test_data_view(request):
