@@ -21,7 +21,7 @@
 copy_expert. Формат `pg_dump -Fc` (binary) не поддерживается — нужен plain SQL.
 
 Только локальная разработка: включение через DEBUG или DB_TRANSFER_ENABLED=1.
-Вход — только суперюзер.
+Вход — для пользователей с доступом к админке DL.AI.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from django.conf import settings
 from django.http import HttpResponseForbidden
 from django.shortcuts import render
 
-from .permissions import is_superuser_user
+from .permissions import can_access_admin
 from .site import ai_admin_site
 
 #: Допустимое имя базы: без кавычек и пробелов, чтобы имя можно было
@@ -83,11 +83,11 @@ def db_transfer_enabled() -> bool:
 
 
 def can_access_db_transfer(request) -> bool:
-    """Страница видна суперюзеру и только когда перенос разрешён."""
+    """Страница доступна пользователям админки, когда включён перенос."""
     user = getattr(request, "user", None)
     if not user or not getattr(user, "is_authenticated", False):
         return False
-    return db_transfer_enabled() and is_superuser_user(user)
+    return db_transfer_enabled() and can_access_admin(user)
 
 
 def import_dir() -> Path:

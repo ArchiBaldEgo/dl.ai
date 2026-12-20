@@ -62,7 +62,8 @@ from .admin.permissions import (
 )
 from .middleware import _dev_bypass_enabled
 from .services.auth import ai_disabled_reason, can_use_ai, get_user_identity_for_log
-from .services.github_pr_tasks import match_pr_to_task
+from .services.github_pr_tasks import author_label_for_login, match_pr_to_task
+from .email import send_email_message_dl
 from .services.guest_access import is_guest_request
 from .services.docs import (
     CLIENT_HELP_SLUGS,
@@ -197,6 +198,41 @@ def health_view(request):
 
 
 _GITHUB_PR_TOKEN_ENV = "AI_GITHUB_PR_TOKEN"
+_GITHUB_NOTIFY_EMAILS_ENV = "GITHUB_PR_NOTIFY_EMAILS"
+_EMAIL_EXCERPT_LIMIT = 4000
+
+
+def _github_actions_auth_error(request):
+    """Общая Bearer-авторизация машинных эндпоинтов GitHub Actions.
+
+    Возвращает готовый JsonResponse с ошибкой (503 без токена, 401 при
+    неверном токене) или ``None``, если запрос авторизован.
+    """
+    token = os.getenv(_GITHUB_PR_TOKEN_ENV, "").strip()
+    if not token:
+        return JsonResponse(
+            {"ok": False, "error": f"{_GITHUB_PR_TOKEN_ENV} не настроен"},
+            status=503,
+        )
+    supplied = request.headers.get("Authorization", "")
+    if not hmac.compare_digest(supplied, f"Bearer {token}"):
+        return JsonResponse({"ok": False, "error": "unauthorized"}, status=401)
+    return None
+
+
+def _parse_github_json(request):
+    """Разобрать JSON-тело запроса; вернуть (dict, None) или (None, response)."""
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (UnicodeDecodeError, ValueError):
+        return None, JsonResponse(
+            {"ok": False, "error": "invalid json"}, status=400,
+        )
+    if not isinstance(payload, dict):
+        return None, JsonResponse(
+            {"ok": False, "error": "invalid json"}, status=400,
+        )
+    return payload, None
 
 
 @csrf_exempt
@@ -209,22 +245,12 @@ def github_pr_verdict_view(request):
     Bearer-токену ``AI_GITHUB_PR_TOKEN``; без токена эндпоинт выключен (503),
     чтобы случайная выкладка не открыла проверку тасков всем желающим.
     """
-    token = os.getenv(_GITHUB_PR_TOKEN_ENV, "").strip()
-    if not token:
-        return JsonResponse(
-            {"ok": False, "error": f"{_GITHUB_PR_TOKEN_ENV} не настроен"},
-            status=503,
-        )
-    supplied = request.headers.get("Authorization", "")
-    if not hmac.compare_digest(supplied, f"Bearer {token}"):
-        return JsonResponse({"ok": False, "error": "unauthorized"}, status=401)
-
-    try:
-        payload = json.loads(request.body.decode("utf-8") or "{}")
-    except (UnicodeDecodeError, ValueError):
-        return JsonResponse({"ok": False, "error": "invalid json"}, status=400)
-    if not isinstance(payload, dict):
-        return JsonResponse({"ok": False, "error": "invalid json"}, status=400)
+    auth_error = _github_actions_auth_error(request)
+    if auth_error is not None:
+        return auth_error
+    payload, error = _parse_github_json(request)
+    if error is not None:
+        return error
 
     verdict = match_pr_to_task(
         author_login=str(payload.get("author") or ""),
@@ -237,6 +263,92 @@ def github_pr_verdict_view(request):
         "task_id": verdict.task_id,
         "assignee": verdict.assignee,
     })
+
+
+def _single_line(value, limit: int) -> str:
+    """Схлопнуть переводы строк/пробелы (защита заголовка письма от инъекции)."""
+    return " ".join(str(value or "").split())[:limit]
+
+
+# Исход PR: один успех (тесты прошли + автомерж выполнен) и три ошибки.
+# Workflow «PR gate» присылает поле ``outcome``; для старых вызовов без него
+# фолбэк — по ``conclusion``.
+_PR_OUTCOME_LABELS = {
+    "success": ("✅", "Проверки пройдены, PR смержен"),
+    "wrong_pr": ("❌", "Неправильный PR"),
+    "tests_failed": ("❌", "Тесты не пройдены"),
+    "automerge_failed": ("❌", "Авто-мерж не выполнен"),
+}
+
+
+@csrf_exempt
+@require_POST
+def github_pr_notify_view(request):
+    """Почтовое уведомление о результате PR checks из GitHub Actions.
+
+    Вызывается workflow'ом ``PR gate`` (из main, с секретами). Адресаты
+    берутся ТОЛЬКО из ``GITHUB_PR_NOTIFY_EMAILS`` в окружении сервера, а не
+    из тела запроса: заголовок PR пишет любой автор PR, и он не должен уметь
+    выбирать получателей. Без настроенных адресатов эндпоинт отвечает 200
+    ``skipped`` — уведомления опциональны и не ломают гейт.
+    """
+    auth_error = _github_actions_auth_error(request)
+    if auth_error is not None:
+        return auth_error
+    payload, error = _parse_github_json(request)
+    if error is not None:
+        return error
+
+    recipients = []
+    for raw in os.getenv(_GITHUB_NOTIFY_EMAILS_ENV, "").split(","):
+        addr = raw.strip()
+        if "@" in addr and not addr.startswith("@") and not addr.endswith("@"):
+            if addr not in recipients:
+                recipients.append(addr)
+    if not recipients:
+        logger.warning(
+            "github_pr_notify: %s пуст — уведомление не отправлено",
+            _GITHUB_NOTIFY_EMAILS_ENV,
+        )
+        return JsonResponse({
+            "ok": True,
+            "sent": False,
+            "reason": f"{_GITHUB_NOTIFY_EMAILS_ENV} не настроен",
+        })
+
+    title = _single_line(payload.get("title"), 200)
+    author_login = _single_line(payload.get("author"), 100)
+    author = _single_line(author_label_for_login(author_login), 255)
+    conclusion = _single_line(payload.get("conclusion"), 40) or "unknown"
+    reason = str(payload.get("reason") or "").strip()[:1000]
+    run_url = _single_line(payload.get("run_url"), 500)
+    excerpt = str(payload.get("error_excerpt") or "").strip()
+    if len(excerpt) > _EMAIL_EXCERPT_LIMIT:
+        excerpt = excerpt[-_EMAIL_EXCERPT_LIMIT:]
+
+    outcome = _single_line(payload.get("outcome"), 40)
+    if outcome not in _PR_OUTCOME_LABELS:
+        outcome = "success" if conclusion == "success" else "tests_failed"
+    icon, outcome_label = _PR_OUTCOME_LABELS[outcome]
+    subject = f"[dl.ai] {icon} {outcome_label}: {title}".strip()
+    lines = []
+    if title:
+        lines.append(title)
+    if author:
+        lines.append(f"Автор: {author}")
+    lines.append(f"Исход: {outcome_label} ({outcome})")
+    lines.append(f"Проверки: {conclusion}")
+    if reason:
+        lines.append(f"Причина: {reason}")
+    if run_url:
+        lines.append(f"Лог: {run_url}")
+    if excerpt:
+        lines.append("")
+        lines.append("Последние строки лога:")
+        lines.append(excerpt)
+
+    send_email_message_dl(recipients, subject, "\n".join(lines))
+    return JsonResponse({"ok": True, "sent": True})
 
 
 _groq_probe_lock = threading.Lock()
@@ -1465,12 +1577,34 @@ def get_solution_result_view(request):
     if data.get("isFinished"):
         try:
             from .services.solution_cache import record_result
-            record_result(queue_id, data.get("comment") or "")
+            solution, dl_verdict, solved = record_result(
+                queue_id, data.get("comment") or "",
+            )
+            # Автосбор ошибочной программы (ТЗ): если решение не прошло —
+            # забираем данные проваленных тестов из DL и сохраняем кейс.
+            if solution is not None and not solved:
+                try:
+                    import json as _json
+                    from .services.dl_test_data import fetch_failed_test_data
+                    from .services.find_error_collector import collect_from_task_solution
+                    tests = []
+                    try:
+                        tests = fetch_failed_test_data(
+                            session_id, queue_id, data.get("comment") or "",
+                        )
+                    except Exception:
+                        logger.exception("Не удалось получить данные теста DL (queue %s)", queue_id)
+                        tests = []
+                    collect_from_task_solution(
+                        solution,
+                        course_id=getattr(solution, "course_id", None),
+                        dl_test_data=_json.dumps(tests, ensure_ascii=False) if tests else "",
+                    )
+                except Exception:
+                    logger.exception("Не удалось сохранить FindErrorCase (solve_dl, queue %s)", queue_id)
         except Exception:
             logger.exception("Failed to record solution result for queue %s", queue_id)
-
     return JsonResponse(data)
-
 
 @require_http_methods(["POST"])
 def get_dl_test_data_view(request):
