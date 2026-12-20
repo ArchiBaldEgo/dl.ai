@@ -337,7 +337,8 @@ def github_pr_notify_view(request):
     if author:
         lines.append(f"Автор: {author}")
     lines.append(f"Исход: {outcome_label} ({outcome})")
-    lines.append(f"Проверки: {conclusion}")
+    conclusion_label = "пройдены" if conclusion == "success" else "не пройдены"
+    lines.append(f"Проверки: {conclusion_label}")
     if reason:
         lines.append(f"Причина: {reason}")
     if run_url:

@@ -31159,6 +31159,8 @@ class GitHubPrNotifyTests(TestCase):
         self.assertIn("✅", subject)
         self.assertIn("Сделать кнопку", subject)
         self.assertIn("gh-pr-dev", body)
+        self.assertIn("Проверки: пройдены", body)
+        self.assertNotIn("Проверки: success", body)
         self.assertIn("Проверки прошли.", body)
         self.assertIn("actions/runs/1", body)
 
@@ -31176,6 +31178,8 @@ class GitHubPrNotifyTests(TestCase):
         recipients, subject, body = send_mock.call_args.args
         self.assertEqual(recipients, ["dolinsky@gsu.by", "ci@gsu.by"])
         self.assertIn("❌", subject)
+        self.assertIn("Проверки: не пройдены", body)
+        self.assertNotIn("Проверки: failure", body)
         # Перевод строки в заголовке PR не ломает заголовок письма.
         self.assertNotIn("\n", subject)
         self.assertIn("AssertionError: boom", body)
