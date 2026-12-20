@@ -62,7 +62,7 @@ from .admin.permissions import (
 )
 from .middleware import _dev_bypass_enabled
 from .services.auth import ai_disabled_reason, can_use_ai, get_user_identity_for_log
-from .services.github_pr_tasks import match_pr_to_task
+from .services.github_pr_tasks import author_label_for_login, match_pr_to_task
 from .email import send_email_message_dl
 from .services.guest_access import is_guest_request
 from .services.docs import (
@@ -316,9 +316,9 @@ def github_pr_notify_view(request):
             "reason": f"{_GITHUB_NOTIFY_EMAILS_ENV} не настроен",
         })
 
-    number = _single_line(payload.get("pr_number"), 20)
     title = _single_line(payload.get("title"), 200)
-    author = _single_line(payload.get("author"), 100)
+    author_login = _single_line(payload.get("author"), 100)
+    author = _single_line(author_label_for_login(author_login), 255)
     conclusion = _single_line(payload.get("conclusion"), 40) or "unknown"
     reason = str(payload.get("reason") or "").strip()[:1000]
     run_url = _single_line(payload.get("run_url"), 500)
@@ -330,13 +330,10 @@ def github_pr_notify_view(request):
     if outcome not in _PR_OUTCOME_LABELS:
         outcome = "success" if conclusion == "success" else "tests_failed"
     icon, outcome_label = _PR_OUTCOME_LABELS[outcome]
-    pr_label = f"PR #{number}" if number else "PR"
-    subject = f"[dl.ai {pr_label}] {icon} {outcome_label}: {title}".strip()
+    subject = f"[dl.ai] {icon} {outcome_label}: {title}".strip()
     lines = []
-    if number:
-        lines.append(f"PR: #{number} — {title}")
-    else:
-        lines.append(f"PR: {title}")
+    if title:
+        lines.append(title)
     if author:
         lines.append(f"Автор: {author}")
     lines.append(f"Исход: {outcome_label} ({outcome})")

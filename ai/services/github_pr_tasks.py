@@ -92,3 +92,18 @@ def match_pr_to_task(*, author_login: str, title: str) -> PrTaskVerdict:
         task_id=task.pk,
         assignee=display_name_for_user(task.taken_by),
     )
+
+
+def author_label_for_login(author_login: str) -> str:
+    """ФИО (группа) автора PR по GitHub-нику из справочника «Авторы коммитов».
+
+    Если ник не найден или неоднозначен — отдаём сам ник: письмо всё равно
+    должно уйти, а угадывать человека по неполному справочнику нельзя.
+    """
+    login = _clean_login(author_login)
+    if not login:
+        return ""
+    aliases = list(AuthorAlias.objects.filter(nick__iexact=login)[:2])
+    if len(aliases) == 1:
+        return aliases[0].display_label
+    return login

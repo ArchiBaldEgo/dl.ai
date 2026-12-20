@@ -31155,7 +31155,7 @@ class GitHubPrNotifyTests(TestCase):
         send_mock.assert_called_once()
         recipients, subject, body = send_mock.call_args.args
         self.assertEqual(recipients, ["dolinsky@gsu.by", "ci@gsu.by"])
-        self.assertIn("PR #12", subject)
+        self.assertNotIn("PR #", subject)
         self.assertIn("✅", subject)
         self.assertIn("Сделать кнопку", subject)
         self.assertIn("gh-pr-dev", body)
@@ -31179,6 +31179,26 @@ class GitHubPrNotifyTests(TestCase):
         # Перевод строки в заголовке PR не ломает заголовок письма.
         self.assertNotIn("\n", subject)
         self.assertIn("AssertionError: boom", body)
+
+    def test_author_is_resolved_to_full_name_and_group(self):
+        AuthorAlias.objects.create(
+            nick="gh-pr-dev", full_name="Иванов Иван", group="1011",
+        )
+        response, send_mock = self._call(payload={
+            "pr_number": "12",
+            "title": "Сделать кнопку",
+            "author": "gh-pr-dev",
+            "conclusion": "success",
+            "outcome": "success",
+        })
+        self.assertEqual(response.status_code, 200)
+        _, subject, body = send_mock.call_args.args
+        self.assertIn("Автор: Иванов Иван (1011)", body)
+        self.assertNotIn("Автор: gh-pr-dev", body)
+        # В письме нет «PR #12» — только заголовок PR.
+        self.assertNotIn("PR #", subject)
+        self.assertNotIn("PR #", body)
+        self.assertIn("Сделать кнопку", body)
 
     def test_outcomes_map_to_one_success_and_three_errors(self):
         cases = {
