@@ -31060,6 +31060,161 @@ class GitHubPrVerdictTests(TestCase):
         self.assertIn("несколько", data["reason"])
 
 
+class GitHubPrNotifyTests(TestCase):
+    """Почтовое уведомление о результате PR checks из GitHub Actions."""
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.token = "github-pr-test-token"
+        self.recipients = "dolinsky@gsu.by, ci@gsu.by"
+
+    @staticmethod
+    def _json(response):
+        return json.loads(response.content)
+
+    def _call(self, payload=None, token="__default__", recipients="__default__",
+              env_token="__default__"):
+        from ai.views import github_pr_notify_view
+
+        if payload is None:
+            payload = {
+                "pr_number": "12",
+                "title": "Сделать кнопку",
+                "author": "gh-pr-dev",
+                "conclusion": "success",
+                "reason": "Проверки прошли.",
+                "run_url": "https://github.com/owner/repo/actions/runs/1",
+            }
+        headers = {}
+        if token == "__default__":
+            if env_token == "__default__":
+                env_token = self.token
+            headers["HTTP_AUTHORIZATION"] = f"Bearer {self.token}"
+        elif token is not None:
+            headers["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+        if recipients == "__default__":
+            recipients = self.recipients
+        request = self.factory.post(
+            "/ai/api/github/notify/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            **headers,
+        )
+        env = {"AI_GITHUB_PR_TOKEN": env_token,
+               "GITHUB_PR_NOTIFY_EMAILS": recipients}
+        with patch.dict(os.environ, env), \
+                patch("ai.views.send_email_message_dl") as send_mock:
+            response = github_pr_notify_view(request)
+        return response, send_mock
+
+    def test_disabled_when_token_not_configured(self):
+        response, send_mock = self._call(token=None, env_token="")
+        self.assertEqual(response.status_code, 503)
+        send_mock.assert_not_called()
+
+    def test_rejects_missing_or_wrong_token(self):
+        for token in (None, "wrong"):
+            with self.subTest(token=token):
+                response, send_mock = self._call(token=token)
+                self.assertEqual(response.status_code, 401)
+                send_mock.assert_not_called()
+
+    def test_invalid_json_is_rejected(self):
+        from ai.views import github_pr_notify_view
+
+        request = self.factory.post(
+            "/ai/api/github/notify/",
+            data="not json",
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {self.token}",
+        )
+        with patch.dict(os.environ, {"AI_GITHUB_PR_TOKEN": self.token,
+                                     "GITHUB_PR_NOTIFY_EMAILS": self.recipients}):
+            response = github_pr_notify_view(request)
+        self.assertEqual(response.status_code, 400)
+
+    def test_skipped_when_no_recipients_configured(self):
+        response, send_mock = self._call(recipients="")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self._json(response)["sent"])
+        send_mock.assert_not_called()
+
+    def test_sends_success_email_to_env_recipients(self):
+        response, send_mock = self._call(payload={
+            "pr_number": "12",
+            "title": "Сделать кнопку",
+            "author": "gh-pr-dev",
+            "conclusion": "success",
+            "reason": "Проверки прошли.",
+            "run_url": "https://github.com/owner/repo/actions/runs/1",
+            # Тело запроса не должно влиять на получателей.
+            "to": "evil@example.com",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(self._json(response)["sent"])
+        send_mock.assert_called_once()
+        recipients, subject, body = send_mock.call_args.args
+        self.assertEqual(recipients, ["dolinsky@gsu.by", "ci@gsu.by"])
+        self.assertIn("PR #12", subject)
+        self.assertIn("✅", subject)
+        self.assertIn("Сделать кнопку", subject)
+        self.assertIn("gh-pr-dev", body)
+        self.assertIn("Проверки прошли.", body)
+        self.assertIn("actions/runs/1", body)
+
+    def test_failure_email_has_cross_and_log_excerpt(self):
+        response, send_mock = self._call(payload={
+            "pr_number": "13",
+            "title": "Сломать\nвсё",
+            "author": "gh-pr-dev",
+            "conclusion": "failure",
+            "reason": "Проверки не прошли.",
+            "run_url": "https://github.com/owner/repo/actions/runs/2",
+            "error_excerpt": "AssertionError: boom",
+        })
+        self.assertEqual(response.status_code, 200)
+        recipients, subject, body = send_mock.call_args.args
+        self.assertEqual(recipients, ["dolinsky@gsu.by", "ci@gsu.by"])
+        self.assertIn("❌", subject)
+        # Перевод строки в заголовке PR не ломает заголовок письма.
+        self.assertNotIn("\n", subject)
+        self.assertIn("AssertionError: boom", body)
+
+    def test_outcomes_map_to_one_success_and_three_errors(self):
+        cases = {
+            "success": ("✅", "PR смержен"),
+            "wrong_pr": ("❌", "Неправильный PR"),
+            "tests_failed": ("❌", "Тесты не пройдены"),
+            "automerge_failed": ("❌", "Авто-мерж не выполнен"),
+        }
+        for outcome, (icon, label) in cases.items():
+            with self.subTest(outcome=outcome):
+                _, send_mock = self._call(payload={
+                    "pr_number": "12",
+                    "title": "Сделать кнопку",
+                    "conclusion": "failure" if outcome == "tests_failed" else "success",
+                    "outcome": outcome,
+                    "reason": "причина",
+                })
+                _, subject, body = send_mock.call_args.args
+                self.assertIn(icon, subject)
+                self.assertIn(label, subject)
+                self.assertIn(f"({outcome})", body)
+
+    def test_error_excerpt_is_truncated(self):
+        long_excerpt = "x" * 5000
+        response, send_mock = self._call(payload={
+            "pr_number": "14",
+            "title": "Тест",
+            "conclusion": "failure",
+            "error_excerpt": long_excerpt,
+        })
+        self.assertEqual(response.status_code, 200)
+        _, _, body = send_mock.call_args.args
+        self.assertNotIn("x" * 4001, body)
+        self.assertIn("x" * 4000, body)
+
+
 class LinkAuthorAliasesCommandTests(TestCase):
     """Заполнение AuthorAlias.user по ФИО (однозначные совпадения)."""
 

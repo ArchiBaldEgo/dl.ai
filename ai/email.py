@@ -30,11 +30,10 @@ def send_email_message(auth_email: str, auth_email_password: str,
     # иначе SMTP падает на NoneType/пустой строке и письмо не уходит вообще.
     # Кортежи/списки в адресах (случайная запятая после вызова get_email_of_user)
     # разворачиваем — иначе ", ".join падает на «expected str instance».
-    recipients = [
-      # TEST_EMAIL
-      # delete or comment when debug will be ready
-      get_email_of_user("Беспалов Егор")
-    ]
+    # Получатели — только из явного списка вызова; отладочный хардкод
+    # «Беспалов Егор» убран, иначе каждое письмо (включая уведомления CI)
+    # уходило к постороннему адресату.
+    recipients: list[str] = []
     # FOR TESTS UNCOMMENT
     TESTMSG = f"""\n# <--- EMAIL --->
     ({auth_email}->{", ".join(to_emails)})
