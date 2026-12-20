@@ -1,5 +1,12 @@
 {% extends "admin/base_site.html" %}
 {% block content %}
+<style>
+  .dir-table { width: 100%; border-collapse: collapse; }
+  .dir-table th, .dir-table td { text-align: left; padding: 6px 8px; vertical-align: middle; }
+  .dir-label-input { width: 100%; min-width: 500px; box-sizing: border-box; }
+  .dir-table td.dir-label-cell { min-width: 600px; width: 60%; }
+  .dir-table td form { margin: 0; }
+</style>
 {% if messages %}
   {% for m in messages %}<p>{{ m }}</p>{% endfor %}
 {% endif %}
@@ -7,23 +14,22 @@
 
 <form method="post" action="{% url 'admin_direction_save' %}">
   {% csrf_token %}
-  <input type="text" name="label" placeholder="Новое направление" required>
-  <input type="text" name="code" placeholder="Код (латиница, необязательно)">
+<input type="text" name="label" class="dir-label-input" placeholder="Новое направление" required>  <input type="text" name="code" placeholder="Код (латиница, необязательно)">
   <button type="submit" class="button default">Добавить</button>
 </form>
 
 <h2>Активные</h2>
-<table>
+<table class="dir-table">
   <thead><tr><th>Код</th><th>Название</th><th>Активно</th><th></th><th></th></tr></thead>
   <tbody>
   {% for d in active_directions %}
     <tr>
       <td>{{ d.code }}</td>
-      <td>
+      <td class="dir-label-cell">
         <form method="post" action="{% url 'admin_direction_save' %}" style="display:inline">
           {% csrf_token %}
           <input type="hidden" name="id" value="{{ d.id }}">
-          <input type="text" name="label" value="{{ d.label }}">
+          <input type="text" name="label" class="dir-label-input" value="{{ d.label }}">
           <button type="submit" class="button">Сохранить</button>
         </form>
       </td>
@@ -42,7 +48,7 @@
   </tbody>
 </table>
 <h2>Скрытые</h2>
-<table>
+<table class="dir-table">
   <thead><tr><th>Код</th><th>Название</th><th>Активно</th><th></th><th></th></tr></thead>
   <tbody>
   {% for d in hidden_directions %}
@@ -52,7 +58,7 @@
         <form method="post" action="{% url 'admin_direction_save' %}" style="display:inline">
           {% csrf_token %}
           <input type="hidden" name="id" value="{{ d.id }}">
-          <input type="text" name="label" value="{{ d.label }}">
+          <input type="text" name="label" class="dir-label-input" value="{{ d.label }}">
           <button type="submit" class="button">Сохранить</button>
         </form>
       </td>
