@@ -30,6 +30,7 @@ services:
   # ==================== WEB (Daphne) ====================
   web:
     container_name: "dl_ai_web${PROJ_PREFIX:-}"
+    image: dlai-web:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -57,10 +58,10 @@ services:
       AI_CHECK_AI_WORKER: "1"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health >/dev/null"]
-      interval: 30s
-      timeout: 10s
-      retries: 10
-      start_period: 180s
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
     depends_on:
       - db
       - redis
@@ -72,11 +73,7 @@ services:
   # ==================== SCHEDULER ====================
   scheduler:
     container_name: "dl_ai_web_scheduler${PROJ_PREFIX:-}"
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: scheduler
-      args: *build_args
+    image: dlai-web:latest
     command: python manage.py scheduler
     restart: unless-stopped
     mem_limit: 512m
@@ -98,11 +95,7 @@ services:
   # ==================== PROMPT LAB WORKER ====================
   prompt-lab-worker:
     container_name: "dl_ai_prompt_lab_worker${PROJ_PREFIX:-}"
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: web
-      args: *build_args
+    image: dlai-web:latest
     command: python manage.py run_prompt_lab_worker
     restart: unless-stopped
     mem_limit: 1024m
@@ -132,11 +125,7 @@ services:
   # ==================== ARM WORKER ====================
   arm-worker:
     container_name: "dl_ai_arm_worker${PROJ_PREFIX:-}"
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: web
-      args: *build_args
+    image: dlai-web:latest
     command: python manage.py run_arm_worker
     restart: unless-stopped
     mem_limit: 1024m
@@ -163,11 +152,7 @@ services:
   # ==================== CHECK-AI WORKER ====================
   check-ai-worker:
     container_name: "dl_ai_check_ai_worker${PROJ_PREFIX:-}"
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: web
-      args: *build_args
+    image: dlai-web:latest
     command: python manage.py run_check_ai_worker
     restart: unless-stopped
     mem_limit: 768m
@@ -191,6 +176,7 @@ services:
   # ==================== BOT POOLS ====================
   deepseek-pool:
     container_name: "dl_ai_deepseek_pool${PROJ_PREFIX:-}"
+    image: dlai-pools:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -221,11 +207,7 @@ services:
 
   kimi-pool:
     container_name: "dl_ai_kimi_pool${PROJ_PREFIX:-}"
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: pools
-      args: *build_args
+    image: dlai-pools:latest
     command: ["node", "/app/WebPools/api/index.js", "--site=kimi"]
     restart: unless-stopped
     mem_limit: 2560m

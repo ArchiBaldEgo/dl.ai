@@ -26,9 +26,10 @@
 #   0  — успех;
 #   1  — ошибка окружения (грязная копия, git fetch/merge и т.п.);
 #   2  — preflight: текущая версия не проходит health, деплой не начинался;
-#  10  — ошибка `docker compose up -d --build`;
+#  10  — ошибка сборки/запуска/рестарта контейнеров;
 #  11  — ошибка `manage.py migrate`;
 #  12  — ошибка `manage.py collectstatic`;
+#  13  — недостаточно места на диске для сборки — деплой не начинался;
 #  20  — контейнер web не стал healthy → откат;
 #  21  — контейнер healthy, но хостовый чекер не проходит → БЕЗ отката;
 #  30  — откат выполнен, health OK;
@@ -69,6 +70,11 @@ LOG_FILE="${DLAI_DEPLOY_LOG:-$PROJECT_DIR/backups/deploy.log}"
 mkdir -p "$(dirname "$LOG_FILE")"
 
 log() {
+    # Ротация лога, чтобы он не рос бесконечно при ежеминутном таймере.
+    if [ -f "$LOG_FILE" ] && \
+       [ "$(stat -c %s "$LOG_FILE" 2>/dev/null || echo 0)" -gt "${DLAI_DEPLOY_LOG_MAX_BYTES:-5242880}" ]; then
+        mv -f "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null || true
+    fi
     printf '[%s] %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$*" | tee -a "$LOG_FILE"
 }
 
@@ -128,23 +134,87 @@ else
 fi
 
 log "git fetch origin main"
-git fetch --prune origin main >>"$LOG_FILE" 2>&1 || fail "git fetch не удался"
+git fetch --prune --quiet origin main >>"$LOG_FILE" 2>&1 || fail "git fetch не удался"
+
+CANDIDATE_REV=$(git rev-parse origin/main)
+
+# Режим деплоя по составу изменений (OLD_REV..origin/main):
+#   full    — менялись образ/зависимости: собрать образы web и pools, up всех;
+#   pools   — менялся только JS пулов: собрать pools и перезапустить пулы;
+#   restart — только Python/шаблоны/статика (код смонтирован volume'ом):
+#             образ не пересобираем, только рестарт Python-сервисов.
+IMAGE_FILES_RE='(^|/)(requirements\.txt|Dockerfile|docker-compose\.ya?ml|\.dockerignore)$'
+POOL_FILES_RE='^(WebPools/|WebKimi/|package(-lock)?\.json$)'
+DEPLOY_MODE="restart"
+changed_files=""
+if [ "$OLD_REV" = "$CANDIDATE_REV" ]; then
+    DEPLOY_MODE="full"
+    log "Код не изменился — пересобираем и проверяем контейнеры."
+else
+    changed_files=$(git diff --name-only "$OLD_REV" "$CANDIDATE_REV" || true)
+    if printf '%s\n' "$changed_files" | grep -qE "$IMAGE_FILES_RE"; then
+        DEPLOY_MODE="full"
+    elif printf '%s\n' "$changed_files" | grep -qE "$POOL_FILES_RE"; then
+        # Если вместе с пулами менялся и Python-код — полная сборка/рестарт всех.
+        if printf '%s\n' "$changed_files" | grep -vE "$POOL_FILES_RE" | grep -q .; then
+            DEPLOY_MODE="full"
+        else
+            DEPLOY_MODE="pools"
+        fi
+    else
+        DEPLOY_MODE="restart"
+    fi
+fi
+
+# Сборка требует места на диске: не начинаем, если его заведомо мало
+# (инцидент 2026-12-20: сборка + старый build cache заняли весь диск,
+# откат не смог записать файлы).
+MIN_FREE_MB="${DLAI_DEPLOY_MIN_FREE_MB:-2048}"
+if [ "$DEPLOY_MODE" != "restart" ]; then
+    free_mb=$(df -Pk "$PROJECT_DIR" | awk 'NR==2 {print int($4 / 1024)}')
+    if [ -z "$free_mb" ] || [ "$free_mb" -lt "$MIN_FREE_MB" ]; then
+        log "ОШИБКА: недостаточно места на диске для сборки ($DEPLOY_MODE):" \
+            "свободно ${free_mb:-?} МБ, нужно ${MIN_FREE_MB} МБ. Деплой не начинаю."
+        dlai_notify "⚠️ dl.ai: деплой остановлен — мало места на диске (${free_mb:-?} МБ < ${MIN_FREE_MB} МБ). Новый код не применялся."
+        exit 13
+    fi
+fi
 
 if ! git merge --ff-only origin/main >>"$LOG_FILE" 2>&1; then
     fail "не удалось обновиться до origin/main (не fast-forward)"
 fi
 
 NEW_REV=$(git rev-parse HEAD)
-log "Новый коммит: $NEW_REV"
-if [ "$OLD_REV" = "$NEW_REV" ]; then
-    log "Код не изменился — пересобираем и проверяем контейнеры."
-fi
+log "Новый коммит: $NEW_REV (режим $DEPLOY_MODE, файлов: $(printf '%s\n' "${changed_files:-}" | grep -c . || true))"
 
 # build_and_start — сборка/запуск + миграции + статика.
 # Разные коды возврата нужны, чтобы в логе/алерте было видно, что именно упало.
+PYTHON_SERVICES=(web scheduler prompt-lab-worker arm-worker check-ai-worker)
+POOL_SERVICES=(deepseek-pool kimi-pool)
 build_and_start() {
-    log "docker compose up -d --build"
-    "${COMPOSE[@]}" up -d --build >>"$LOG_FILE" 2>&1 || return 10
+    local mode="${1:-full}"
+    case "$mode" in
+        full)
+            log "docker compose build web deepseek-pool"
+            "${COMPOSE[@]}" build web deepseek-pool >>"$LOG_FILE" 2>&1 || return 10
+            log "docker compose up -d --no-build"
+            "${COMPOSE[@]}" up -d --no-build >>"$LOG_FILE" 2>&1 || return 10
+            ;;
+        pools)
+            log "docker compose build deepseek-pool (только пулы)"
+            "${COMPOSE[@]}" build deepseek-pool >>"$LOG_FILE" 2>&1 || return 10
+            log "docker compose up -d --no-build deepseek-pool kimi-pool"
+            "${COMPOSE[@]}" up -d --no-build "${POOL_SERVICES[@]}" >>"$LOG_FILE" 2>&1 || return 10
+            ;;
+        restart)
+            log "docker compose restart Python-сервисов (образ не пересобирается)"
+            "${COMPOSE[@]}" restart "${PYTHON_SERVICES[@]}" >>"$LOG_FILE" 2>&1 || return 10
+            ;;
+        *)
+            log "ОШИБКА: неизвестный режим деплоя '$mode'"
+            return 10
+            ;;
+    esac
 
     # nginx резолвит web через Docker DNS (resolver в nginx/default.conf), но
     # после пересоздания web полезно сразу перечитать конфиг/кэш имён, иначе
@@ -225,7 +295,7 @@ else
 fi
 
 build_rc=0
-build_and_start || build_rc=$?
+build_and_start "$DEPLOY_MODE" || build_rc=$?
 
 health_rc=0
 if [ "$build_rc" -eq 0 ]; then
@@ -233,7 +303,11 @@ if [ "$build_rc" -eq 0 ]; then
 fi
 
 if [ "$build_rc" -eq 0 ] && [ "$health_rc" -eq 0 ]; then
-    log "Деплой успешен: $NEW_REV; health OK (контейнер healthy + хостовый curl)"
+    log "Деплой успешен: $NEW_REV (режим $DEPLOY_MODE); health OK (контейнер healthy + хостовый curl)"
+    # Не копим мусор: висячие образы и build cache сверх лимита (по умолчанию 3 ГБ).
+    docker image prune -f >>"$LOG_FILE" 2>&1 || true
+    docker builder prune -f --keep-storage="${DLAI_DEPLOY_BUILD_CACHE_KEEP:-3gb}" \
+        >>"$LOG_FILE" 2>&1 || true
     exit 0
 fi
 
@@ -261,7 +335,7 @@ if ! git reset --hard "$OLD_REV" >>"$LOG_FILE" 2>&1; then
 fi
 
 rbuild_rc=0
-build_and_start || rbuild_rc=$?
+build_and_start "$DEPLOY_MODE" || rbuild_rc=$?
 
 if [ "$rbuild_rc" -eq 0 ]; then
     warn_migrations_ahead "$OLD_REV"

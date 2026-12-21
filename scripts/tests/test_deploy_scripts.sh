@@ -65,6 +65,49 @@ else
     bad "nginx/default.conf: нет resolver/upstream resolve — после пересоздания web будет 502"
 fi
 
+# --- 1b. Оптимизации деплоя ------------------------------------------------
+if grep -q 'up -d --build' "$ROOT/scripts/deploy.sh"; then
+    bad "deploy.sh пересобирает все сервисы через up -d --build (должны быть режимы full/pools/restart)"
+else
+    ok "deploy.sh не пересобирает все сервисы без необходимости"
+fi
+
+if grep -q 'DEPLOY_MODE="restart"' "$ROOT/scripts/deploy.sh" && \
+   grep -q 'docker compose restart Python-сервисов' "$ROOT/scripts/deploy.sh" && \
+   grep -q 'docker compose build web deepseek-pool' "$ROOT/scripts/deploy.sh"; then
+    ok "deploy.sh выбирает режим по изменённым файлам (full/pools/restart)"
+else
+    bad "deploy.sh: не найдена логика режимов деплоя"
+fi
+
+if grep -q 'DLAI_DEPLOY_MIN_FREE_MB' "$ROOT/scripts/deploy.sh" && \
+   grep -q 'недостаточно места на диске для сборки' "$ROOT/scripts/deploy.sh"; then
+    ok "deploy.sh проверяет свободное место перед сборкой"
+else
+    bad "deploy.sh: нет preflight-проверки свободного места на диске"
+fi
+
+if [ "$(grep -c '^    build:' "$ROOT/docker-compose.yml")" -eq 2 ] && \
+   grep -q 'image: dlai-web:latest' "$ROOT/docker-compose.yml" && \
+   grep -q 'image: dlai-pools:latest' "$ROOT/docker-compose.yml"; then
+    ok "compose: Python-сервисы и пулы используют общие образы (2 сборки)"
+else
+    bad "docker-compose.yml: сервисы всё ещё собирают отдельные образы"
+fi
+
+if grep -q 'interval: 10s' "$ROOT/docker-compose.yml"; then
+    ok "compose: healthcheck web опрашивается каждые 10s"
+else
+    bad "docker-compose.yml: healthcheck web слишком медленный"
+fi
+
+if grep -q 'git fetch --prune --quiet origin main' "$ROOT/scripts/deploy_if_changed.sh" && \
+   grep -q 'DLAI_DEPLOY_LOG_MAX_BYTES' "$ROOT/scripts/deploy_if_changed.sh"; then
+    ok "deploy_if_changed.sh: тихий fetch и ротация deploy.log"
+else
+    bad "deploy_if_changed.sh: fetch шумит в лог или нет ротации"
+fi
+
 # --- 2. Функциональная проверка против фейкового прокси ---------------------
 python3 "$ROOT/scripts/tests/_http_fixture.py" target >"$TMP/target.port" 2>"$TMP/target.err" &
 PIDS+=($!)

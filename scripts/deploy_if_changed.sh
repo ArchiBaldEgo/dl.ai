@@ -39,6 +39,10 @@ FAIL_BACKOFF_SECONDS="${DLAI_DEPLOY_FAIL_BACKOFF:-1800}"
 mkdir -p "$(dirname "$LOG_FILE")"
 
 log() {
+    if [ -f "$LOG_FILE" ] && \
+       [ "$(stat -c %s "$LOG_FILE" 2>/dev/null || echo 0)" -gt "${DLAI_DEPLOY_LOG_MAX_BYTES:-5242880}" ]; then
+        mv -f "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null || true
+    fi
     printf '[%s] %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$*" >> "$LOG_FILE"
 }
 
@@ -49,6 +53,7 @@ describe_status() {
         10) echo "ошибка сборки/запуска контейнеров" ;;
         11) echo "ошибка migrate" ;;
         12) echo "ошибка collectstatic" ;;
+        13) echo "недостаточно места на диске для сборки — деплой не начинался" ;;
         20) echo "контейнер web не стал healthy" ;;
         21) echo "контейнер healthy, но хостовый health-чекер сломан — отката не было" ;;
         30) echo "откат выполнен, health OK; новый релиз не применён" ;;
@@ -73,7 +78,7 @@ if [ -n "$(git status --porcelain)" ]; then
     exit 0
 fi
 
-if ! git fetch --prune origin main >>"$LOG_FILE" 2>&1; then
+if ! git fetch --prune --quiet origin main >>"$LOG_FILE" 2>&1; then
     log "авто-деплой: git fetch не удался"
     exit 1
 fi
