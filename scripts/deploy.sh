@@ -306,7 +306,7 @@ if [ "$build_rc" -eq 0 ] && [ "$health_rc" -eq 0 ]; then
     log "Деплой успешен: $NEW_REV (режим $DEPLOY_MODE); health OK (контейнер healthy + хостовый curl)"
     # Не копим мусор: висячие образы и build cache сверх лимита (по умолчанию 3 ГБ).
     docker image prune -f >>"$LOG_FILE" 2>&1 || true
-    docker builder prune -f --keep-storage="${DLAI_DEPLOY_BUILD_CACHE_KEEP:-3gb}" \
+    docker builder prune -f --max-used-space="${DLAI_DEPLOY_BUILD_CACHE_KEEP:-3gb}" \
         >>"$LOG_FILE" 2>&1 || true
     exit 0
 fi
