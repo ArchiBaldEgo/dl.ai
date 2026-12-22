@@ -23,6 +23,7 @@ from .permissions import (
     can_access_admin,
     can_access_arm,
     can_access_check_ai,
+    can_access_db_backups,
     can_access_dl_api_requests,
     can_access_logs,
     can_access_model_status,
@@ -606,6 +607,10 @@ class AIAdminSite(admin.AdminSite):
             # «Перенос БД» — кнопка установки/обновления локальной базы из дампа
             # (ai/admin/db_transfer.py). Доступна пользователям админки, когда включён перенос.
             ("Система", "Перенос БД", "AiDbTransfer", "/ai/admin/db-transfer/", show_db_transfer, "⇄", "Установить локальную базу из дампа .sql", None, ()),
+            # «Бэкапы БД» — скачивание резервных копий с сервера и отчёт
+            # о скачиваниях (ai/admin/db_backups.py). Ключ page.db_backups
+            # выдан встроенной группе «Разработчик» (миграция 0116).
+            ("Система", "Бэкапы БД", "AiDbBackups", "/ai/admin/db-backups/", can_access_db_backups(request), "⛁", "Скачивание резервных копий базы данных", "page.db_backups", ()),
             # «Группы доступа» — суперюзеру, либо держателю ключа page.groups
             # (он управляет правами групп, включая собственную).
             ("Система", "Группы доступа", "AiAccessGroups", "/ai/admin/ai-groups/", show_groups, "⛭", "Группы доступа: права страниц, действия, состав", "page.groups", ()),

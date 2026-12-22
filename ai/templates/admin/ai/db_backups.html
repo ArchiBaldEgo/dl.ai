@@ -1,0 +1,89 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block title %}Бэкапы БД{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Главная</a>
+  &rsaquo; Бэкапы БД
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  {% include "admin/ai/_ai_back_nav.html" %}
+
+  <h2>Доступные версии</h2>
+  {% if backups %}
+  <table id="ai-db-backups-table" style="width: 100%; border-collapse: collapse; margin-bottom: 24px;">
+    <thead>
+      <tr>
+        <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd;">Версия (МСК)</th>
+        <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd;">Файл</th>
+        <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd; width: 110px;">Размер</th>
+        <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd; width: 140px;">Скачать</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for backup in backups %}
+      <tr>
+        <td style="padding: 8px; border-bottom: 1px solid #eee;">{{ backup.version_time }}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #eee;"><code>{{ backup.name }}</code></td>
+        <td style="padding: 8px; border-bottom: 1px solid #eee;">{{ backup.size }}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #eee;">
+          <form method="post" action="{% url 'ai_db_backup_download' backup.name %}" style="margin: 0;">
+            {% csrf_token %}
+            <button type="submit" class="button" style="padding: 2px 10px;">&#8681; Скачать</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Файлы бэкапов не найдены.</p>
+  {% endif %}
+
+  <h2>Отчёт о скачиваниях</h2>
+  <p class="help">Всего скачиваний: {{ total_count }}</p>
+  <table id="ai-db-backups-report" style="width: 100%; border-collapse: collapse;">
+    <thead>
+      <tr>
+        <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd; width: 180px;">Когда (МСК)</th>
+        <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd;">Кто</th>
+        <th style="text-align: left; padding: 8px; border-bottom: 2px solid #ddd;">Версия</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td style="padding: 8px; border-bottom: 1px solid #eee;">{{ row.when }}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #eee;">
+          {{ row.who }}
+          {% if row.dl_id %}<span class="help">(DL id: {{ row.dl_id }})</span>{% endif %}
+          {% if row.username and row.username != row.who %}<span class="help">[{{ row.username }}]</span>{% endif %}
+        </td>
+        <td style="padding: 8px; border-bottom: 1px solid #eee;"><code>{{ row.filename }}</code></td>
+      </tr>
+      {% empty %}
+      <tr>
+        <td colspan="3" style="padding: 8px;">Скачиваний пока не было.</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  {% if page_obj.has_other_pages %}
+  <div class="pagination" style="margin-top: 20px;">
+    {% if page_obj.has_previous %}
+      <a href="?page={{ page_obj.previous_page_number }}" style="margin-right: 8px;">&laquo; Назад</a>
+    {% endif %}
+    <span>Страница {{ page_obj.number }} из {{ page_obj.paginator.num_pages }}</span>
+    {% if page_obj.has_next %}
+      <a href="?page={{ page_obj.next_page_number }}" style="margin-left: 8px;">Вперёд &raquo;</a>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

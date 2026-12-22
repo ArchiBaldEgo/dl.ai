@@ -20,6 +20,7 @@ from ai.admin.permissions import (
     can_access_access_groups,
     can_access_arm,
     can_access_check_ai,
+    can_access_db_backups,
     can_access_dl_api_requests,
     can_access_logs,
     can_access_model_status,
@@ -563,7 +564,7 @@ class PermissionsDbTests(TestCase):
             "page.model_status", "page.tasks", "page.test_console",
             "page.tokens", "page.dl_api_requests", "page.user_models",
             "page.prompt_lab", "page.updates", "page.check_ai",
-            "page.groups",
+            "page.groups", "page.db_backups",
         ):
             perm, _ = AIAdminGroupPermission.objects.get_or_create(
                 key=key, defaults={"label": key, "section": "page"},
@@ -594,6 +595,7 @@ class PermissionsDbTests(TestCase):
             (can_access_check_ai, False),
             (can_access_test_data, False),
             (can_access_access_groups, False),
+            (can_access_db_backups, False),
         ]
         for check, expected in staff_expectations:
             with self.subTest(staff_check=check.__name__):
@@ -606,6 +608,7 @@ class PermissionsDbTests(TestCase):
             can_access_dl_api_requests, can_access_user_models,
             can_access_prompt_lab, can_access_updates, can_access_check_ai,
             can_access_test_data, can_access_access_groups, can_access_logs,
+            can_access_db_backups,
         ]
         for check in holder_checks:
             with self.subTest(holder_check=check.__name__):
