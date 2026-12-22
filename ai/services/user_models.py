@@ -336,7 +336,6 @@ def _option(model, access: str) -> dict:
         "provider": model.provider,
         "supports_vision": bool(model.supports_vision),
         "supports_think": bool(model.supports_think),
-        "is_active": bool(model.is_active),
         "access": access,
     }
 

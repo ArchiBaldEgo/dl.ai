@@ -915,12 +915,11 @@ def _user_model_options_for_status():
 _BILLING_LABELS = {"free": "Бесплатная", "paid": "Платная"}
 
 
-def _availability_rows_by_key(keys, window_date=None):
-    ordered_keys = list(dict.fromkeys(keys))
-    if not ordered_keys:
-        return {}
+def get_model_status_rows():
+    ordered = get_all_model_options() + _user_model_options_for_status()
+    ordered_keys = [item["key"] for item in ordered]
+    current_window = get_health_window_date()
 
-    current_window = window_date or get_health_window_date()
     current_rows = {
         row.model_key: row
         for row in AIModelAvailability.objects.filter(
@@ -951,22 +950,10 @@ def _availability_rows_by_key(keys, window_date=None):
             for row in AIModelAvailability.objects.filter(cond):
                 latest_rows[row.model_key] = row
 
-    return {
-        key: current_rows.get(key) or latest_rows.get(key)
-        for key in ordered_keys
-    }
-
-
-def get_model_status_rows():
-    ordered = get_all_model_options() + _user_model_options_for_status()
-    ordered_keys = [item["key"] for item in ordered]
-    current_window = get_health_window_date()
-    availability_rows = _availability_rows_by_key(ordered_keys, current_window)
-
     result = []
     for item in ordered:
         key = item["key"]
-        row = availability_rows.get(key)
+        row = current_rows.get(key) or latest_rows.get(key)
         is_active = bool(row and row.is_available)
         last_http_code = row.last_http_code if row else None
         billing = item["billing"] if "billing" in item else registry.billing(key)
@@ -1057,20 +1044,10 @@ def get_available_model_options():
                 )
             }
 
-    candidate_keys = [key for key in ordered_keys if key in available_rows]
-    availability_rows = _availability_rows_by_key(candidate_keys, window_date)
-
     result = [
-        {
-            "key": key,
-            "title": titles[key],
-            "capabilities": registry.capabilities(key),
-            "is_active": bool(
-                availability_rows.get(key)
-                and availability_rows[key].is_available
-            ),
-        }
-        for key in candidate_keys
+        {"key": key, "title": titles[key], "capabilities": registry.capabilities(key)}
+        for key in ordered_keys
+        if key in available_rows
     ]
     # Статистика прогонов /arm/solve/ (среднее время, % решённых) — для
     # порядка и цифр селектора моделей. Читается ГЛОБАЛЬНЫЙ агрегат
