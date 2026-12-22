@@ -16,11 +16,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 # Режим запуска (прод/локально) определяется НАЛИЧИЕМ ПРОКСИ в окружении —
-# единое правило из ai/env_mode.py (есть прокси в .env → prod: DEBUG=0, куки
+# единое правило из ai/core/env_mode.py (есть прокси в .env → prod: DEBUG=0, куки
 # домена, проверка пулов; прокси пуст → локально: dev-удобства). Явные значения
 # в .env сильнее деривации: setdefault применяется до чтения конфигов ниже
 # (DEBUG, AI_* флаги), так что перекрыть деривацией заданное место не сможет.
-from ai.env_mode import apply_local_mode_defaults, is_local_mode  # noqa: E402
+from ai.core.env_mode import apply_local_mode_defaults, is_local_mode  # noqa: E402
 apply_local_mode_defaults()
 
 
@@ -102,14 +102,14 @@ MIDDLEWARE = [
     # шлёт Accept-Encoding, поэтому тела ответов в тестах не меняются.
     'django.middleware.gzip.GZipMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
-    'ai.middleware.CsrfSessionFallbackMiddleware',
+    'ai.auth.middleware.CsrfSessionFallbackMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
-    'ai.throttling.RateLimitMiddleware',
+    'ai.core.throttling.RateLimitMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'ai.middleware.ExternalAuthMiddleware',
+    'ai.auth.middleware.ExternalAuthMiddleware',
 ]
 
 ROOT_URLCONF = 'DjangoTest.urls'
@@ -206,7 +206,7 @@ CSRF_COOKIE_HTTPONLY = _env_bool("CSRF_COOKIE_HTTPONLY", default=True)
 CSRF_COOKIE_SAMESITE = os.getenv("CSRF_COOKIE_SAMESITE", "Lax")
 SESSION_COOKIE_SAMESITE = os.getenv("SESSION_COOKIE_SAMESITE", "Lax")
 CSRF_USE_SESSIONS = _env_bool("CSRF_USE_SESSIONS", default=False)
-CSRF_FAILURE_VIEW = "ai.http_utils.csrf_failure_view"
+CSRF_FAILURE_VIEW = "ai.core.http_utils.csrf_failure_view"
 
 # If you terminate TLS at a reverse proxy (nginx, etc.), enable this.
 if _env_bool("USE_X_FORWARDED_PROTO", default=not DEBUG):
@@ -276,7 +276,7 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 AUTHENTICATION_BACKENDS = [
-    'ai.auth_backends.AdminExternalAuthBackend',
+    'ai.auth.backends.AdminExternalAuthBackend',
     'django.contrib.auth.backends.ModelBackend',
 ]
 
@@ -327,8 +327,6 @@ AI_WEB_KIMI_AUTORECOVERY = _env_bool("AI_WEB_KIMI_AUTORECOVERY", default=True)
 # When True, the SambaNova / Groq model entries are imported and registered.
 AI_ENABLE_SAMBANOVA = _env_bool("AI_ENABLE_SAMBANOVA", default=False)
 AI_ENABLE_GROQ = _env_bool("AI_ENABLE_GROQ", default=False)
-# FreePay — OpenAI-совместимый агрегатор (FREEPAY_API_KEY / FREEPAY_BASE_URL).
-AI_ENABLE_FREEPAY = _env_bool("AI_ENABLE_FREEPAY", default=False)
 
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 3000

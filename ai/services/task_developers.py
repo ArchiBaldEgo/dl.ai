@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 
-from ..constants import BUILTIN_GROUP_DEVELOPER
+from ai.core.constants import BUILTIN_GROUP_DEVELOPER
 from ..models import AIDevTask, AIDevTaskDeveloperGrant, AIAccessGroup
 
 logger = logging.getLogger(__name__)

@@ -44,7 +44,7 @@ import httpx
 from django.db.models import Q
 from django.utils import timezone
 
-from ..constants import MOSCOW_TZ  # noqa: F401  (единый источник TZ проекта)
+from ai.core.constants import MOSCOW_TZ  # noqa: F401  (единый источник TZ проекта)
 
 logger = logging.getLogger(__name__)
 
@@ -302,6 +302,24 @@ def user_models_for(user) -> list:
     )
 
 
+#: Префикс ключа личной модели в селекторе/журнале/health-check.
+USER_MODEL_KEY_PREFIX = "User_"
+
+
+def user_model_key(model) -> str:
+    """Ключ личной модели вида ``User_<pk>`` (единственный владелец формата)."""
+    return f"{USER_MODEL_KEY_PREFIX}{model.pk}"
+
+
+def user_model_capabilities(model) -> dict:
+    """Capability-словарь личной модели (для «Состояния моделей» и health)."""
+    return {
+        "text": True,
+        "vision": bool(model.supports_vision),
+        "reasoning": bool(model.supports_think),
+    }
+
+
 def _option(model, access: str) -> dict:
     """Опция модели для селектора (JSON для фронта).
 
@@ -311,7 +329,7 @@ def _option(model, access: str) -> dict:
     from .user_directory import display_name_for_user
 
     return {
-        "key": f"User_{model.pk}",
+        "key": user_model_key(model),
         "title": model.title,
         "owner": display_name_for_user(model.user),
         "model_id": model.model_id,
@@ -328,6 +346,22 @@ def _owner_suffix_title(model) -> str:
 
     owner = display_name_for_user(model.user)
     return f"{model.title} — {owner}" if owner else model.title
+
+
+def user_model_health_title(model) -> str:
+    """Название личной модели в «Состоянии моделей» (с владельцем)."""
+    return _owner_suffix_title(model)
+
+
+def active_user_models_for_health():
+    """Активные личные модели для health-check и статуса (включая владельца)."""
+    from ..models import AIUserModel
+
+    return list(
+        AIUserModel.objects.filter(is_active=True)
+        .select_related("user", "user__external_dl_account")
+        .order_by("pk")
+    )
 
 
 #: Статусы публикации в строках таблиц (JS/шаблоны читают именно их).
@@ -383,9 +417,9 @@ def user_model_labels_for_names(model_names) -> dict:
     keys = {}
     for raw in model_names or []:
         text = str(raw or "").strip()
-        if not text.startswith("User_"):
+        if not text.startswith(USER_MODEL_KEY_PREFIX):
             continue
-        raw_id = text[5:]
+        raw_id = text[len(USER_MODEL_KEY_PREFIX):]
         if raw_id.isdigit():
             keys[int(raw_id)] = text
     if not keys:
@@ -421,7 +455,7 @@ def user_model_filter_choices() -> list:
     from ..models import AIUserModel
 
     return [
-        {"key": f"User_{model.pk}", "title": _user_model_label(model)}
+        {"key": user_model_key(model), "title": _user_model_label(model)}
         for model in AIUserModel.objects.select_related(
             "user", "user__external_dl_account",
         ).order_by("title")
@@ -529,9 +563,9 @@ def find_user_model(user, model_key: str):
     if not user or not getattr(user, "is_authenticated", False):
         return None
     text = str(model_key or "").strip()
-    if not text.startswith("User_"):
+    if not text.startswith(USER_MODEL_KEY_PREFIX):
         return None
-    raw_id = text[5:]
+    raw_id = text[len(USER_MODEL_KEY_PREFIX):]
     if not raw_id.isdigit():
         return None
     return (

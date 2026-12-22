@@ -241,7 +241,7 @@ def read_rar(upload, *, max_files, max_total_bytes, max_file_bytes, is_program):
                     if len(content) != size:
                         raise InvalidCheckArchive("Размер файла не совпадает с заголовком RAR.")
                 yield path, content
-    except (ArchiveError, UnicodeError) as exc:
+    except (ArchiveError, UnicodeError, OSError) as exc:
         raise InvalidCheckArchive("Не удалось прочитать RAR. Проверьте, что архив целый и без пароля.") from exc
 
 
@@ -324,6 +324,9 @@ def _read_solid_rar(upload, *, max_files, max_total_bytes, max_file_bytes, is_pr
 def _entry_path(path):
     if not isinstance(path, str):
         raise InvalidCheckArchive("Не удалось прочитать имя файла в архиве.")
+    # Суррогаты в имени (битые кодировки архива) должны долететь как
+    # UnicodeError до read_7z/read_rar: там он маппится в форматное
+    # сообщение «Не удалось прочитать RAR/7z…».
     path.encode("utf-8")
     path = path.replace("\\", "/")
     parts = path.split("/")

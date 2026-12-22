@@ -62,7 +62,7 @@ WORKDIR /app
 EXPOSE 8000
 ENTRYPOINT ["/usr/bin/tini", "--"]
 # Bootstrap на старте: явный AI_BOOTSTRAP_ON_START=1 ИЛИ локальный режим
-# («нет прокси → локально», ai/env_mode.py). С прокси (prod) миграции и
+# («нет прокси → локально», ai/core/env_mode.py). С прокси (prod) миграции и
 # collectstatic выполняются по DEPLOY.md.
 CMD ["bash", "-c", "if [ \"${AI_BOOTSTRAP_ON_START:-0}\" = \"1\" ] || { [ -z \"${HTTP_PROXY:-}\" ] && [ -z \"${HTTPS_PROXY:-}\" ]; }; then tries=0; until python manage.py migrate --noinput; do tries=$((tries+1)); [ \"$tries\" -ge 30 ] && { echo 'migrate failed (db not ready?)'; exit 1; }; echo \"db not ready, retry migrate in 2s ($tries/30)\"; sleep 2; done; python manage.py collectstatic --noinput; fi; python manage.py sync_update_log || true; exec daphne -b 0.0.0.0 -p 8000 DjangoTest.asgi:application"]
 

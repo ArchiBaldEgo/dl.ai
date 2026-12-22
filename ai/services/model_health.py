@@ -1,6 +1,7 @@
 """Проверка доступности AI-моделей и планировщик health-check.
 
-Ежедневно в 04:00 МСК запускает проверку всех моделей из MODEL_CATALOG_KEYS:
+Ежедневно в 04:00 МСК запускает проверку всех моделей из MODEL_CATALOG_KEYS
+и активных личных моделей пользователей (AIUserModel, ключ ``User_<pk>``):
 отправляет healthcheck-промпт ("1+1=?"), проверяет ответ на "2",
 сохраняет результат в AIModelAvailability.
 
@@ -25,8 +26,8 @@ from django.utils import timezone
 
 from django.conf import settings
 
-from .constants import MOSCOW_TZ
-from .models import AIModelAvailability, AIModelHealthRun
+from ai.core.constants import MOSCOW_TZ
+from ai.models import AIModelAvailability, AIModelHealthRun
 
 # Промпт для healthcheck: простой вопрос, ответ — одна цифра "2".
 HEALTHCHECK_PROMPT = "Ответь только одной цифрой без пояснений: 1+1=?"
@@ -45,17 +46,18 @@ _manual_refresh_started = False
 _refresh_progress_lock = threading.Lock()
 _refresh_progress = {}
 
-from .model_clients import registry
-from .model_clients.web_deepseek import restart_bot_pool
-from .model_clients.web_kimi import restart_kimi_bot_pool
+from ai.model_clients import registry
+from ai.model_clients.registry import IMPLEMENTED_CAPABILITIES
+from ai.model_clients.web_deepseek import restart_bot_pool
+from ai.model_clients.web_kimi import restart_kimi_bot_pool
 
 # Web DeepSeek models served by the WebPools/ pool (site deepseek) — candidates for auto-recovery.
 WEB_DEEPSEEK_KEYS = ("Web_DeepSeek", "Web_DeepSeek_Thinking")
 # Web Kimi models served by the WebPools/ pool (site kimi) — candidates for auto-recovery.
 WEB_KIMI_KEYS = ("Web_Kimi",)
 # Модель → её BotPoolClient (клиент умеет спросить /health пула о готовых ботах).
-from .model_clients.web_deepseek import _client as _web_deepseek_pool_client  # noqa: E501
-from .model_clients.web_kimi import _client as _kimi_pool_client
+from ai.model_clients.web_deepseek import _client as _web_deepseek_pool_client  # noqa: E501
+from ai.model_clients.web_kimi import _client as _kimi_pool_client
 
 _WEB_POOL_CLIENTS = {
     **{key: _web_deepseek_pool_client for key in WEB_DEEPSEEK_KEYS},
@@ -65,7 +67,7 @@ _AUTORECOVERY_BACKOFF_SECONDS = 8
 
 # Health checks only exercise the models defined in the registry below.
 # Берём список моделей из registry — единый источник истины.
-from .model_clients.registry import registry as _model_registry
+from ai.model_clients.registry import registry as _model_registry
 MODEL_CATALOG_KEYS = list(_model_registry.keys())
 
 # Concrete error signatures the model clients actually return on a failed call.
@@ -219,6 +221,64 @@ def get_runtime_model_handlers():
                 "handler": handler,
             }
     return handlers
+
+
+def _make_user_model_health_handler(model):
+    """Async-обработчик health-check для личной модели (через call_user_model).
+
+    Ошибку вызова нормализуем в текст с маркером «Ошибка API:»: контракт
+    ``call_user_model`` — кортеж с флагом ``is_error``, а классификатор
+    ``_is_healthy_response`` смотрит только текст ответа. Без маркера
+    сообщение об ошибке, случайно содержащее цифру «2», могло бы сойти за
+    здоровый ответ healthcheck-промпта.
+    """
+    async def handler(message, client_id=""):
+        from ai.services.user_models import call_user_model
+
+        result = await call_user_model(model, message, client_id)
+        content = result[0] if result else ""
+        is_error = bool(result[2]) if result and len(result) > 2 else False
+        if is_error:
+            return (f"Ошибка API: {content}", 0, True, False, 0)
+        return result
+
+    return handler
+
+
+def _user_model_health_targets():
+    """Цели health-check для активных личных моделей пользователей."""
+    from ai.services.user_models import (
+        active_user_models_for_health,
+        user_model_health_title,
+        user_model_key,
+    )
+
+    targets = []
+    for model in active_user_models_for_health():
+        title = user_model_health_title(model)
+        targets.append({
+            "key": user_model_key(model),
+            "title": title,
+            "handler_info": {
+                "title": title,
+                "handler": _make_user_model_health_handler(model),
+            },
+        })
+    return targets
+
+
+def _health_check_targets(handlers):
+    """Полный список целей sweep'а: статичный каталог + активные личные модели."""
+    targets = [
+        {
+            "key": key,
+            "title": registry.title(key),
+            "handler_info": handlers.get(key),
+        }
+        for key in MODEL_CATALOG_KEYS
+    ]
+    targets.extend(_user_model_health_targets())
+    return targets
 
 
 def _save_availability(window_date, key, title, is_available, response_time_ms, last_message, last_http_code=None):
@@ -517,14 +577,14 @@ def _maybe_autorecover_kimi(handlers, window_date):
             logger.warning("Failed to annotate Kimi auto-recovery outcome for %s", key, exc_info=True)
 
 
-def _refresh_progress_start():
+def _refresh_progress_start(total):
     """Инициализирует состояние прогресса sweep'а (вызывается только победителем guard'а)."""
     now_ts = time.time()
     with _refresh_progress_lock:
         _refresh_progress.update({
             "run_id": uuid.uuid4().hex,
             "status": "running",
-            "total": len(MODEL_CATALOG_KEYS),
+            "total": total,
             "completed": 0,
             "current": "",
             "created_at_ts": now_ts,
@@ -642,12 +702,14 @@ def run_model_health_check(force=False, on_model_checked=None):
 
     try:
         handlers = get_runtime_model_handlers()
+        targets = _health_check_targets(handlers)
 
-        _refresh_progress_start()
+        _refresh_progress_start(len(targets))
         completed = 0
-        for key in MODEL_CATALOG_KEYS:
-            title = registry.title(key)
-            handler_info = handlers.get(key)
+        for target in targets:
+            key = target["key"]
+            title = target["title"]
+            handler_info = target["handler_info"]
             detail = _check_one_model(key, title, handler_info, window_date)
             completed += 1
             _refresh_progress_tick(completed, title)
@@ -828,12 +890,33 @@ def get_all_model_options():
     ]
 
 
+def _user_model_options_for_status():
+    """Опции активных личных моделей для «Состояния моделей»."""
+    from ai.services.user_models import (
+        active_user_models_for_health,
+        user_model_capabilities,
+        user_model_health_title,
+        user_model_key,
+    )
+
+    return [
+        {
+            "key": user_model_key(model),
+            "title": user_model_health_title(model),
+            "capabilities": user_model_capabilities(model),
+            "implemented": IMPLEMENTED_CAPABILITIES,
+            "billing": "",
+        }
+        for model in active_user_models_for_health()
+    ]
+
+
 #: Подписи тарифа для «Состояния моделей».
 _BILLING_LABELS = {"free": "Бесплатная", "paid": "Платная"}
 
 
 def get_model_status_rows():
-    ordered = get_all_model_options()
+    ordered = get_all_model_options() + _user_model_options_for_status()
     ordered_keys = [item["key"] for item in ordered]
     current_window = get_health_window_date()
 
@@ -873,14 +956,20 @@ def get_model_status_rows():
         row = current_rows.get(key) or latest_rows.get(key)
         is_active = bool(row and row.is_available)
         last_http_code = row.last_http_code if row else None
-        billing = registry.billing(key)
+        billing = item["billing"] if "billing" in item else registry.billing(key)
+        capabilities = item.get("capabilities")
+        if capabilities is None:
+            capabilities = registry.capabilities(key)
+        implemented = item.get("implemented")
+        if implemented is None:
+            implemented = registry.implemented(key)
 
         result.append(
             {
                 "key": key,
                 "title": item["title"],
-                "capabilities": item.get("capabilities") or registry.capabilities(key),
-                "implemented": registry.implemented(key),
+                "capabilities": capabilities,
+                "implemented": implemented,
                 "is_active": is_active,
                 "status_label": "Активна" if is_active else "Неактивна",
                 "window_date": row.window_date if row else None,
@@ -912,7 +1001,7 @@ def get_available_model_options():
     AIModelAvailability (ai/signals.py).
     """
     from django.core.cache import cache
-    from .constants import AI_CACHE_KEY_PREFIX
+    from ai.core.constants import AI_CACHE_KEY_PREFIX
 
     cache_key = f"{AI_CACHE_KEY_PREFIX}:available_models"
     cached = cache.get(cache_key)
@@ -966,7 +1055,7 @@ def get_available_model_options():
     # Обогащаем ДО cache.set: Redis-копии из кеша мутировать
     # нельзя (cache.get возвращает десериализованную копию).
     if result:
-        from .services.model_stats import get_model_stats_map
+        from ai.services.model_stats import get_model_stats_map
 
         stats = get_model_stats_map([opt["key"] for opt in result])
         for opt in result:

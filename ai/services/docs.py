@@ -190,7 +190,7 @@ def _chapter_title(chapter: DocChapter, lang: str = "ru") -> str:
 
 
 def _doc_cache_key(slug: str, lang: str, fingerprint: tuple[int, int]) -> str:
-    from ..constants import AI_CACHE_KEY_PREFIX
+    from ai.core.constants import AI_CACHE_KEY_PREFIX
 
     return f"{AI_CACHE_KEY_PREFIX}:doc-md:{slug}:{lang}:{fingerprint[0]}:{fingerprint[1]}"
 

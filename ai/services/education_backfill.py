@@ -52,7 +52,7 @@ def backfill_education_names(account_ids, limit=MAX_PER_RUN):
 
     Пустые значения DL НЕ затирают уже сохранённые названия.
     """
-    from ..dl_api_client import fetch_user_education
+    from ai.integrations.dl_api_client import fetch_user_education
     from ..models import ExternalDLAccount
 
     accounts = accounts_missing_names(account_ids)[:limit]

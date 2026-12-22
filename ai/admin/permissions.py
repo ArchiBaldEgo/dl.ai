@@ -10,7 +10,7 @@
 «Разработчик промптов» миграцией и из проверок удалена.
 """
 
-from ..constants import (
+from ai.core.constants import (
     AI_CACHE_KEY_PREFIX,
     BUILTIN_GROUP_DEVELOPER,
     BUILTIN_GROUP_PROMPT_DEV,

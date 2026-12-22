@@ -7,7 +7,7 @@
 
 Команда пересчитывает причину для строк, где она пуста:
 * строки с НЕПУСТЫМ dl_comment — по каноническому классификатору
-  ai/dl_api_client.py::dl_failure_reason_from_comment (ошибка компиляции
+  ai/integrations/dl_api_client.py::dl_failure_reason_from_comment (ошибка компиляции
   vs неправильный ответ — по тексту комментария);
 * «служебные» комментарии раннера про невыкушенный код («Модель не успела
   вывести код…», «Извлечённый текст не похож на программу…») — это
@@ -27,7 +27,7 @@
 
 from django.core.management.base import BaseCommand
 
-from ai.dl_api_client import dl_failure_reason_from_comment
+from ai.integrations.dl_api_client import dl_failure_reason_from_comment
 from ai.models import AIModelTestResult, AIModelTestRun
 
 # Причины, которые НЕ восстанавливаются из текста (значения из моделей).

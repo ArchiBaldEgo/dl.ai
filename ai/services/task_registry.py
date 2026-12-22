@@ -9,8 +9,8 @@ TaskAdmin.refresh_from_dl через apply_dl_task_info (DRY).
 import logging
 import re
 
-from ..constants import DL_DEFAULT_COURSE_ID
-from ..dl_api_client import DLApiError, fetch_task_info
+from ai.core.constants import DL_DEFAULT_COURSE_ID
+from ai.integrations.dl_api_client import DLApiError, fetch_task_info
 from ..models import Task
 
 logger = logging.getLogger(__name__)
@@ -330,7 +330,7 @@ def dl_tree_path_map(course_id):
     if not course_id:
         return {}
     from django.core.cache import cache
-    from ..constants import AI_CACHE_KEY_PREFIX
+    from ai.core.constants import AI_CACHE_KEY_PREFIX
 
     try:
         data = cache.get(f"{AI_CACHE_KEY_PREFIX}:dl_tree:{course_id}")

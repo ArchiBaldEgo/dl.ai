@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 from django.utils import timezone as dj_timezone
 
-from ..constants import MOSCOW_TZ
+from ai.core.constants import MOSCOW_TZ
 
 
 def parse_date(value) -> datetime | None:

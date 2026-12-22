@@ -22,7 +22,7 @@ def _t(table: dict, language: str) -> str:
 
 
 def _ui_suffix(language: str) -> str:
-    """Suffix 'ru'/'en'/'fr' без импорта ai.i18n (плоский модуль, без циклов)."""
+    """Suffix 'ru'/'en'/'fr' без импорта ai.core.i18n (плоский модуль, без циклов)."""
     low = (language or "").lower()
     if low.startswith("en"):
         return "en"
@@ -100,14 +100,15 @@ def extract_choice_content(obj: dict) -> str:
 
 def extract_api_error_text(response_text: str) -> str:
     """Return a short Russian error based on common HTTP/API failure patterns."""
-    low = response_text.lower()
+    text = str(response_text or "")
+    low = text.lower()
     if "rate limit" in low or "превышен лимит" in low:
         return "Превышен лимит запросов. Попробуйте позже."
-    if response_text.startswith("5") or response_text.startswith("http 5"):
+    if low.startswith("5") or low.startswith("http 5"):
         return "Ошибка сервера API. Попробуйте позже."
-    if response_text == "402":
-        return f"Ошибка API (код {response_text}): закончились кредиты у провайдера модели. Пополните баланс, чтобы продолжить."
-    return f"Ошибка API (код {response_text})."
+    if low.strip() == "402":
+        return f"Ошибка API (код {text}): закончились кредиты у провайдера модели. Пополните баланс, чтобы продолжить."
+    return f"Ошибка API (код {text})."
 
 
 # --- HTTP status → friendly Russian message (per-provider) ---
@@ -151,8 +152,6 @@ def map_http_error(status: int, provider: str) -> Optional[str]:
             return "OpenRouter API ключ недействителен. Проверьте OPENROUTER_API_KEY."
         if provider == "groq":
             return "Groq API ключ недействителен. Проверьте GROQ_TOKEN."
-        if provider == "freepay":
-            return "FreePay API ключ недействителен. Проверьте FREEPAY_API_KEY."
 
     if status == 413:
         # Общее сообщение для OpenRouter/Groq; web-пулы не используют 413
@@ -167,8 +166,6 @@ def map_http_error(status: int, provider: str) -> Optional[str]:
             return "Превышен лимит запросов OpenRouter (free tier). Попробуйте позже."
         if provider == "groq":
             return "Превышен лимит запросов Groq. Попробуйте позже."
-        if provider == "freepay":
-            return "Превышен лимит запросов FreePay. Попробуйте позже."
         if provider == "ollama":
             return ("Ollama Cloud перегружен: слишком много одновременных запросов "
                     "на тарифе. Попробуйте ещё раз через пару минут.")
@@ -181,8 +178,6 @@ def map_http_error(status: int, provider: str) -> Optional[str]:
         return f"Ошибка OpenRouter API (код {status})."
     if provider == "groq":
         return f"Ошибка Groq API (код {status})."
-    if provider == "freepay":
-        return f"Ошибка FreePay API (код {status})."
     if provider == "web_deepseek":
         return f"Ошибка сервиса Web DeepSeek (код {status})."
     if provider == "web_kimi":

@@ -21,7 +21,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.backends import BaseBackend
 
 
-ADMIN_EXTERNAL_AUTH_BACKEND = "ai.auth_backends.AdminExternalAuthBackend"
+ADMIN_EXTERNAL_AUTH_BACKEND = "ai.auth.backends.AdminExternalAuthBackend"
 
 
 def normalize_external_user_id(value):
@@ -86,7 +86,7 @@ def get_admin_user_by_external_id(external_user_id):
     if not external_user_id:
         return None
 
-    from .models import ExternalDLAccount
+    from ai.models import ExternalDLAccount
 
     account = (
         ExternalDLAccount.objects.select_related("user")

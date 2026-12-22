@@ -36,7 +36,7 @@ from django.urls import resolve
 from django.urls.exceptions import Resolver404
 from django.views.decorators.http import require_GET, require_POST
 
-from ..constants import BUILTIN_GROUP_DEVELOPER
+from ai.core.constants import BUILTIN_GROUP_DEVELOPER
 from ..models import AIAccessGroup, AIAdminGroupPermission
 from ..services.task_developers import clear_auto_grant
 from .permissions import BASELINE_ACCESS_KEYS, can_edit_access_groups

@@ -19,7 +19,7 @@ TTL управляется настройкой ``AI_PERF_CACHE_TTL`` (по ум
 from django.conf import settings
 from django.core.cache import cache
 
-from ..constants import AI_CACHE_KEY_PREFIX
+from ai.core.constants import AI_CACHE_KEY_PREFIX
 
 DEFAULT_PERF_CACHE_TTL = 120
 

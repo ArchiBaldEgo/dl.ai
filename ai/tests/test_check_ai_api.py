@@ -13,11 +13,11 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .admin.batch_check import _is_program, _result_tree, _suspicious_files
-from .models import AICheckBatch, AICheckBatchFile, AIRequestLog
-from .services.check_ai_queue import process_next_file
-from .services.similar_check import Match
-from .services.solution_cache import CACHE_SERVE_LOG_MESSAGE
+from ai.admin.batch_check import _is_program, _result_tree, _suspicious_files
+from ai.models import AICheckBatch, AICheckBatchFile, AIRequestLog
+from ai.services.check_ai_queue import process_next_file
+from ai.services.similar_check import Match
+from ai.services.solution_cache import CACHE_SERVE_LOG_MESSAGE
 
 
 def _rar(files):
@@ -355,7 +355,7 @@ class CheckAiSimilarApiTests(TestCase):
 
     def test_confirmed_match_skips_pangram(self):
         self._log()
-        with patch("ai.check_ai_api.run_single_check") as run:
+        with patch("ai.api.check_ai.run_single_check") as run:
             response = self.client.post(reverse("dl_check_ai_single"), {
                 "solution_id": "777", "text": self.SOURCE, "task_node_id": 42,
                 "user_id": "123", "submitted_at": int(self.now.timestamp()),
@@ -375,8 +375,8 @@ class CheckAiSimilarApiTests(TestCase):
             log_id=1, percent=55.0, kind="copy", sent_at=self.now, delta_seconds=-60,
             author="Петров Пётр", username="petrov", model="Web_DeepSeek", mode="solve",
             task_node_id=42, same_task=True, same_user=True)
-        with patch("ai.check_ai_api.find_matches", return_value=[match]), \
-                patch("ai.check_ai_api.run_single_check",
+        with patch("ai.api.check_ai.find_matches", return_value=[match]), \
+                patch("ai.api.check_ai.run_single_check",
                       return_value=(Mock(pk=5), {"ai_percent": 10.0, "human_percent": 90.0}, None, 200)) as run:
             response = self.client.post(reverse("dl_check_ai_single"), {
                 "solution_id": "777", "text": self.SOURCE, "task_node_id": 42,

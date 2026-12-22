@@ -1,0 +1,35 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//home/archi/.local/share/claude/versions/**)",
+      "Bash(npm -g config get prefix)",
+      "Bash(claude --version)",
+      "Bash(env)",
+      "Read(//home/archi/**)",
+      "Bash(command -v python3)",
+      "Bash(pip3 install *)",
+      "Bash(DJANGO_SETTINGS_MODULE=DjangoTest.test_settings python3 *)",
+      "Bash(mkdir -p /tmp/dlai-jsdom)",
+      "Read(//tmp/dlai-jsdom/**)",
+      "Bash(node -e \"require\\('jsdom'\\);console.log\\('HAVE'\\)\")",
+      "Bash(npm install *)",
+      "Bash(node /tmp/dlai-jsdom/repro.js)",
+      "Bash(mkdir *)",
+      "Bash(sleep *)",
+      "Bash(curl -s \"http://127.0.0.1:8000/ai/chat/?uid=local\")",
+      "Bash(rm -f /tmp/cookies.txt)",
+      "Bash(curl -s -c /tmp/cookies.txt -o /dev/null \"http://127.0.0.1:8000/ai/admin/login/\")",
+      "Bash(git *)",
+      "Bash(docker exec *)",
+      "Bash(awk '/for task_ctx in|_process_batch_pair/{print NR\": \"$0}')",
+      "Bash(awk 'NR>=880 && NR<=1000')",
+      "Bash(awk '/def _mid_prose_lines/,/^def [a-z_]+\\\\\\(/{print NR\": \"$0}' ai/services/code_carver.py)"
+    ]
+  },
+  "enabledMcpjsonServers": [
+    "playwright"
+  ],
+  "disabledMcpjsonServers": [
+    "playwright"
+  ]
+}

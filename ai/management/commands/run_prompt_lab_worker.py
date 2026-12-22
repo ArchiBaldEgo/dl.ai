@@ -80,7 +80,7 @@ class Command(BaseCommand):
                 PromptLabRun.objects.filter(run_id=run_id).update(
                     heartbeat_at=timezone.now(),
                 )
-                from ai.prompt_lab_runner import _run_sequential
+                from ai.runners.prompt_lab_runner import _run_sequential
 
                 _run_sequential(
                     run_pk=payload["run_pk"],

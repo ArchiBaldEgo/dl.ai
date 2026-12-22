@@ -4,7 +4,7 @@
 имён через get_localized_name. Не используют DRF — простые функции.
 """
 
-from .i18n import get_localized_name
+from ai.core.i18n import get_localized_name
 from .models import Prompt
 
 

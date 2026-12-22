@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.forms import Form, ModelForm, EmailField, TextInput, CharField, Textarea, EmailInput
 from urllib.parse import urlencode
 from ai.services.user_directory import display_name_for_user
-from ai.email import send_email_message_dl
+from ai.integrations.email import send_email_message_dl
 from ai.models import UserToEmailDictionary, EmailSubscriptions, EmailSubscriptionTypes
 from ai.admin.site import ai_admin_site
 

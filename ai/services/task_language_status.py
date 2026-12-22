@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from django.db import transaction
 from django.utils import timezone
 
-from ..dl_api_client import (
+from ai.integrations.dl_api_client import (
     DLApiError,
     DLApiUnavailable,
     DLForbiddenError,

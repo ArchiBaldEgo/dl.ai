@@ -38,15 +38,15 @@ from functools import wraps
 from django.views.decorators.http import require_http_methods, require_POST
 from django.views.decorators.csrf import csrf_exempt
 from django.conf import settings
-from .throttling import rate_limited
-from .model_health import get_available_model_options, trigger_model_health_refresh_async
+from ai.core.throttling import rate_limited
+from ai.services.model_health import get_available_model_options, trigger_model_health_refresh_async
 from .model_clients import registry
 from .model_clients.registry import DEFAULT_MODEL_KEY
 from .models import (
     AIUserModel, AIAppSettings, ExternalDLAccount, ProgrammingLanguage,
     Prompt, SharedPrompt, Topic,
 )
-from .auth_backends import (
+from ai.auth.backends import (
     ADMIN_EXTERNAL_AUTH_BACKEND,
     create_admin_user_with_password,
     get_admin_user_by_external_id,
@@ -60,10 +60,10 @@ from .admin.permissions import (
     is_prompt_developer_user,
     is_superuser_user,
 )
-from .middleware import _dev_bypass_enabled
+from ai.auth.middleware import _dev_bypass_enabled
 from .services.auth import ai_disabled_reason, can_use_ai, get_user_identity_for_log
 from .services.github_pr_tasks import author_label_for_login, match_pr_to_task
-from .email import send_email_message_dl
+from ai.integrations.email import send_email_message_dl
 from .services.guest_access import is_guest_request
 from .services.docs import (
     CLIENT_HELP_SLUGS,
@@ -98,7 +98,7 @@ from .services.onboarding import (
     user_basics_seen,
     wizard_boot_payload,
 )
-from .dl_api_client import (
+from ai.integrations.dl_api_client import (
     DLApiUnavailable,
     DLForbiddenError,
     DLServerError,
@@ -108,8 +108,8 @@ from .dl_api_client import (
     fetch_task_info,
     fetch_task_solution,
 )
-from .http_utils import resolve_dl_session_id, safe_relative_url
-from .i18n import (
+from ai.core.http_utils import resolve_dl_session_id, safe_relative_url
+from ai.core.i18n import (
     client_strings,
     get_language_instruction,
     get_localized_name,
@@ -330,7 +330,9 @@ def github_pr_notify_view(request):
     if outcome not in _PR_OUTCOME_LABELS:
         outcome = "success" if conclusion == "success" else "tests_failed"
     icon, outcome_label = _PR_OUTCOME_LABELS[outcome]
-    subject = f"[dl.ai] {icon} {outcome_label}: {title}".strip()
+    subject = f"[dl.ai] {icon} {outcome_label}"
+    if title:
+        subject = f"{subject}: {title}"
     lines = []
     if title:
         lines.append(title)
@@ -739,7 +741,9 @@ def set_password_view(request):
         new_password = request.POST.get("new_password") or ""
         new_password_confirm = request.POST.get("new_password_confirm") or ""
 
-        if is_admin_registration and target_user and target_user.has_usable_password():
+        if is_admin_registration and target_user and getattr(target_user, "is_active", True) is False:
+            error_message = "Учётная запись заблокирована."
+        elif is_admin_registration and target_user and target_user.has_usable_password():
             # Вход по уже установленному паролю: группы НЕ перевыдаём —
             # состав правит суперюзер на «Группах доступа» (иначе отзыв
             # членства откатывался бы каждым логином).
@@ -747,13 +751,8 @@ def set_password_view(request):
             csrf.rotate_token(request)
             request.session["admin_fresh_auth"] = True
             return redirect(next_url)
-
-        if not is_admin_registration:
+        elif not is_admin_registration:
             error_message = "Установка пароля вне админки больше не поддерживается."
-        elif is_admin_registration and target_user and getattr(target_user, "is_active", True) is False:
-            error_message = "Учётная запись заблокирована."
-        elif is_admin_registration and target_user and target_user.has_usable_password():
-            error_message = "Пользователь уже имеет пароль. Используйте обычный вход."
         elif new_password != new_password_confirm:
             error_message = "Пароли не совпадают."
         elif len(new_password) < 8:
@@ -788,7 +787,9 @@ def set_password_view(request):
         response["Pragma"] = "no-cache"
         return response
 
-    if is_admin_registration and target_user and target_user.has_usable_password():
+    if is_admin_registration and target_user and getattr(target_user, "is_active", True) is False:
+        error_message = "Учётная запись заблокирована."
+    elif is_admin_registration and target_user and target_user.has_usable_password():
         # Вход по уже установленному паролю: группы НЕ перевыдаём —
         # отзыв членства суперюзером не должен откатываться логином.
         login(request, target_user, backend=ADMIN_EXTERNAL_AUTH_BACKEND)
@@ -941,6 +942,8 @@ def my_model_delete_view(request):
     try:
         payload = json.loads(request.body or b"{}")
     except json.JSONDecodeError:
+        return JsonResponse({"ok": False, "message": "Некорректный запрос"}, status=400)
+    if not isinstance(payload, dict):
         return JsonResponse({"ok": False, "message": "Некорректный запрос"}, status=400)
     ok, message = delete_user_model(request.user, payload.get("id"))
     if not ok:
@@ -1303,7 +1306,7 @@ def _translate_task_statement(node_id: int, text: str, target_lang: str) -> str:
     """
     import hashlib
     from django.core.cache import cache
-    from .constants import AI_CACHE_KEY_PREFIX
+    from ai.core.constants import AI_CACHE_KEY_PREFIX
     from .services.auto_translate import translate_text
 
     source_hash = hashlib.md5(text.encode("utf-8")).hexdigest()[:8]
@@ -1335,6 +1338,8 @@ def get_task_solution_view(request):
         body = json.loads(request.body or "{}")
     except json.JSONDecodeError:
         return JsonResponse({"error": "Некорректный JSON в теле запроса"}, status=400)
+    if not isinstance(body, dict):
+        return JsonResponse({"error": "Некорректный JSON"}, status=400)
 
     try:
         task_id = int(body.get("taskId"))
@@ -1345,7 +1350,8 @@ def get_task_solution_view(request):
     if not file_extension:
         return JsonResponse({"error": "fileExtension обязателен"}, status=400)
 
-    session_id = body.get("sessionId", "").strip()
+    raw_session_id = body.get("sessionId")
+    session_id = raw_session_id.strip() if isinstance(raw_session_id, str) else ""
     if not session_id:
         session_id = request.session.get("external_session_id", "").strip()
     if not session_id:
@@ -1392,6 +1398,8 @@ def send_solution_view(request):
         body = json.loads(request.body or "{}")
     except json.JSONDecodeError:
         return JsonResponse({"error": "Некорректный JSON"}, status=400)
+    if not isinstance(body, dict):
+        return JsonResponse({"error": "Некорректный JSON"}, status=400)
 
     try:
         node_id = int(body.get("nodeId"))
@@ -1433,7 +1441,8 @@ def send_solution_view(request):
                 status=400,
             )
 
-    session_id = body.get("sessionId", "").strip()
+    raw_session_id = body.get("sessionId")
+    session_id = raw_session_id.strip() if isinstance(raw_session_id, str) else ""
     if not session_id:
         session_id = request.session.get("external_session_id", "").strip()
     if not session_id:
@@ -1480,12 +1489,12 @@ def send_solution_view(request):
             from .services.solution_cache import last_solve_model
             _key, model_label = last_solve_model(node_id)
         model_label = model_label or "dlai"
-        from .dl_api_client import build_dl_file_name
+        from ai.integrations.dl_api_client import build_dl_file_name
         file_name = build_dl_file_name(f"{model_label}_{file_task_id}", file_extension) or ""
     delta = str(body.get("delta") or "").strip()[:255]
 
     try:
-        from .dl_api_client import send_solution_to_dl
+        from ai.integrations.dl_api_client import send_solution_to_dl
         data = send_solution_to_dl(
             session_id, node_id, code, file_extension,
             course_id=course_id, file_name=file_name, delta=delta,
@@ -1552,13 +1561,16 @@ def get_solution_result_view(request):
         body = json.loads(request.body or "{}")
     except json.JSONDecodeError:
         return JsonResponse({"error": "Некорректный JSON"}, status=400)
+    if not isinstance(body, dict):
+        return JsonResponse({"error": "Некорректный JSON"}, status=400)
 
     try:
         queue_id = int(body.get("queueId"))
     except (ValueError, TypeError):
         return JsonResponse({"error": "queueId обязателен и должен быть числом"}, status=400)
 
-    session_id = body.get("sessionId", "").strip()
+    raw_session_id = body.get("sessionId")
+    session_id = raw_session_id.strip() if isinstance(raw_session_id, str) else ""
     if not session_id:
         session_id = request.session.get("external_session_id", "").strip()
     if not session_id:
@@ -1567,9 +1579,9 @@ def get_solution_result_view(request):
         return JsonResponse({"error": "sessionId обязателен"}, status=400)
 
     try:
-        from .dl_api_client import get_solution_result_from_dl
+        from ai.integrations.dl_api_client import get_solution_result_from_dl
         data = get_solution_result_from_dl(session_id, queue_id)
-    except (DLUnauthorizedError, DLTaskNotFoundError, DLApiUnavailable, DLServerError) as exc:
+    except (DLUnauthorizedError, DLForbiddenError, DLTaskNotFoundError, DLApiUnavailable, DLServerError) as exc:
         return dl_error_response(exc)
 
     # Финальный вердикт DL закрывает кэш решённых задач: passed → код
@@ -1641,13 +1653,14 @@ def get_dl_test_data_view(request):
             {"error": "queueId обязателен и должен быть числом"}, status=400,
         )
 
-    from .dl_api_client import DL_VERDICT_SOLVED, dl_verdict_from_comment
+    from ai.integrations.dl_api_client import DL_VERDICT_SOLVED, dl_verdict_from_comment
 
     comment = str(body.get("comment") or "").strip()
     if comment and dl_verdict_from_comment(comment) == DL_VERDICT_SOLVED:
         return JsonResponse({"ok": True, "solved": True, "tests": []})
 
-    session_id = str(body.get("sessionId") or "").strip()
+    raw_session_id = body.get("sessionId")
+    session_id = raw_session_id.strip() if isinstance(raw_session_id, str) else ""
     if not session_id:
         session_id = request.session.get("external_session_id", "").strip()
     if not session_id:
@@ -1696,7 +1709,13 @@ def transcribe_audio(request):
             tmp.write(chunk)
         tmp_path = tmp.name
 
+    wav_path = None
     try:
+        # Импортируем до конвертации: иначе исключение pydub/ffmpeg до импорта
+        # оставляет sr неопределённым и обработчики except sr.* падают с
+        # UnboundLocalError.
+        import speech_recognition as sr
+
         # Конвертируется webm в wav (ffmpeg берём из pip-пакета imageio-ffmpeg, не из apt)
         from pydub import AudioSegment
         import imageio_ffmpeg
@@ -1708,7 +1727,6 @@ def transcribe_audio(request):
             audio.export(wav_tmp.name, format='wav')
             wav_path = wav_tmp.name
 
-        import speech_recognition as sr
         recognizer = sr.Recognizer()
 
         with sr.AudioFile(wav_path) as source:
@@ -1722,10 +1740,6 @@ def transcribe_audio(request):
 
         text = recognizer.recognize_google(audio_data, language=lang_map.get(language, 'en-US'))
 
-        # Чистим временные файлы
-        os.unlink(tmp_path)
-        os.unlink(wav_path)
-
         return JsonResponse({'success': True, 'text': text})
 
     except sr.UnknownValueError:
@@ -1733,9 +1747,14 @@ def transcribe_audio(request):
     except sr.RequestError as e:
         return JsonResponse({'success': False, 'error': f'Ошибка сервиса распознавания: {e}'})
     except Exception as e:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
         return JsonResponse({'success': False, 'error': str(e)})
+    finally:
+        for path in (tmp_path, wav_path):
+            if path and os.path.exists(path):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
 
 
 @require_http_methods(["POST"])

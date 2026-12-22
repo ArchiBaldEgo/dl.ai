@@ -102,6 +102,8 @@ def reserve(timeout: int = 5, queue: str = DEFAULT_QUEUE) -> tuple[str, dict] | 
     try:
         payload = json.loads(raw)
     except (TypeError, ValueError):
+        payload = None
+    if not isinstance(payload, dict):
         logger.error("Очередь %s: битое задание: %s", queue, raw[:200])
         try:
             client.lrem(processing_key, 1, raw)
@@ -140,6 +142,8 @@ def queued_ids(queue: str = DEFAULT_QUEUE) -> set[str] | None:
             try:
                 payload = json.loads(raw)
             except (TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict):
                 continue
             run_id = str(payload.get("run_id") or "").strip()
             if run_id:

@@ -13,7 +13,7 @@ from django.http import HttpResponseForbidden, HttpResponseNotAllowed, JsonRespo
 from django.shortcuts import get_object_or_404
 from django.template.response import TemplateResponse
 
-from ..i18n import get_localized_name
+from ai.core.i18n import get_localized_name
 from ..models import ArmPromptBinding, ProgrammingLanguage, Prompt, Topic
 from ..serializers import arm_prompt_binding
 from .permissions import can_access_prompt_defaults

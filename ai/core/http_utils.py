@@ -6,8 +6,8 @@ from django.http import HttpResponseForbidden, JsonResponse
 from django.utils.html import escape
 from django.views.csrf import csrf_failure
 
-from .constants import CHECK_AI_ADMIN_PATH
-from .external_auth import get_external_session_cookie_name
+from ai.core.constants import CHECK_AI_ADMIN_PATH
+from ai.auth.external import get_external_session_cookie_name
 
 #: Текст для приложения: стоковая английская страница Django («CSRF verification
 #: failed. Request aborted.») ничего не говорит нашему пользователю.

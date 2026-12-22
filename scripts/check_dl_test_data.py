@@ -49,7 +49,7 @@ TIMEOUT = 30
 
 
 def resolve_base(explicit: str | None) -> str:
-    """Базовый адрес DL — как в приложении (ai/dl_api_client.py).
+    """Базовый адрес DL — как в приложении (ai/integrations/dl_api_client.py).
 
     Приложение выводит его из ``EXTERNAL_AUTH_API_URL`` (локальная отладка
     может смотреть на другой хост), поэтому и здесь сначала env, потом

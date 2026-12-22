@@ -1,7 +1,7 @@
 """Страница «Пакетный поиск ошибок» и её JSON/CSV-эндпоинты.
 
 Вью только проверяют права и сериализуют; запуск/прогресс/метрики живут в
-``ai/prompt_lab_runner.py``. Страница рендерит форму (промпт, модели, кейсы)
+``ai/runners/prompt_lab_runner.py``. Страница рендерит форму (промпт, модели, кейсы)
 и читает статус поллингом. URL — ``/ai/admin/arm/find-error/`` (рядом с
 «Пакетным решением»); старый ``/ai/admin/prompts/lab/`` оставлен алиасом.
 """
@@ -15,10 +15,10 @@ import json
 from django.http import HttpResponse, HttpResponseForbidden, HttpResponseNotAllowed, JsonResponse
 from django.template.response import TemplateResponse
 
-from ..i18n import get_localized_name
-from ..model_health import get_arm_solve_model_options
+from ai.core.i18n import get_localized_name
+from ai.services.model_health import get_arm_solve_model_options
 from ..models import FindErrorCase, FindErrorCaseGroup, Prompt, PromptLabResult, PromptLabRun
-from ..prompt_lab_runner import (
+from ai.runners.prompt_lab_runner import (
     PromptLabError,
     cancel_prompt_lab_run,
     get_prompt_lab_snapshot,
@@ -57,7 +57,7 @@ def _prompt_options():
 
 def _session_id(request, payload=None):
     """DLSID: явный в payload → сессия → DLSID-протокол (единая точка)."""
-    from ..http_utils import resolve_dl_session_id
+    from ai.core.http_utils import resolve_dl_session_id
 
     payload = payload or {}
     return (
@@ -131,9 +131,10 @@ def admin_prompt_lab_view(request):
 
 def _json_body(request):
     try:
-        return json.loads(request.body or b"{}")
+        payload = json.loads(request.body or b"{}")
     except (TypeError, ValueError):
         return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def admin_prompt_lab_load_tree_view(request):

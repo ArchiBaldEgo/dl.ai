@@ -26,7 +26,7 @@ import requests
 
 from django.http import JsonResponse
 
-from .external_auth import get_external_auth_api_url
+from ai.auth.external import get_external_auth_api_url
 
 logger = logging.getLogger(__name__)
 
@@ -983,7 +983,7 @@ def get_test_data_from_dl(
     # DL отдаёт CRLF ("1\r\n2\r\n"). Нормализуем на границе клиента, чтобы
     # ВСЕ потребители (ARM, ручная проверка) получали уже готовый к показу
     # текст; импорт ленивый — services/__init__ тянет модель/реестр.
-    from .services.dl_test_data import normalize_test_data_text
+    from ai.services.dl_test_data import normalize_test_data_text
 
     return {
         "input": normalize_test_data_text(data.get("input")),

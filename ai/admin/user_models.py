@@ -37,7 +37,7 @@ from django.http import HttpResponseForbidden, JsonResponse
 from django.template.response import TemplateResponse
 from django.views.decorators.http import require_GET, require_POST
 
-from ..i18n import user_models_strings, user_models_strings_all
+from ai.core.i18n import user_models_strings, user_models_strings_all
 from ..models import AIUserModel
 from ..services.user_directory import search_users_for_sharing
 from ..services.user_models import (

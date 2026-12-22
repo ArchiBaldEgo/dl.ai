@@ -16,13 +16,6 @@ SC_TOKEN = os.getenv("SC_TOKEN")
 GROQ_TOKEN = os.getenv("GROQ_TOKEN")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
 
-# FreePay — OpenAI-совместимый агрегатор (https://api.freepay.space/v1).
-# strip() — вставленный из буфера ключ с пробелами/CR ломает Bearer-заголовок.
-FREEPAY_API_KEY = (os.getenv("FREEPAY_API_KEY") or "").strip() or None
-FREEPAY_BASE_URL = (
-    (os.getenv("FREEPAY_BASE_URL") or "https://api.freepay.space/v1").strip().rstrip("/")
-)
-
 BOT_POOL_URL = os.getenv("BOT_POOL_URL", "http://localhost:3000").rstrip("/")
 
 # Web Kimi bot-пул (WebPools/, сайт kimi, loopback :3001). Отдельный от DeepSeek —
@@ -39,7 +32,7 @@ OLLAMA_API_KEY = (os.getenv("OLLAMA_API_KEY") or os.getenv("OLLAMA_TOKEN") or ""
 # PROXY — историческое имя проекта; стандартные HTTP(S)_PROXY тоже понимаем
 # (иначе клиент с trust_env=False при непустом только стандартном прокси
 # уходил бы напрямую и не достучался до интернета). Единый источник для
-# всех внешних вызовов — см. ai/env_mode.py (прокси = маркер прода).
+# всех внешних вызовов — см. ai/core/env_mode.py (прокси = маркер прода).
 PROXY = (
     os.getenv("PROXY")
     or os.getenv("HTTPS_PROXY")

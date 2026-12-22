@@ -23,6 +23,7 @@ import time
 
 from django.conf import settings
 from django.contrib.auth import get_user_model, login
+from django.db import transaction
 from django.middleware import csrf
 from django.utils import timezone
 
@@ -183,13 +184,14 @@ def create_guest(request) -> tuple[GuestAccessAccount, str]:
     User = get_user_model()
     user = User(username=_unique_username(), first_name="Гость")
     user.set_unusable_password()
-    user.save()
-    profile = GuestAccessAccount.objects.create(
-        user=user,
-        token_hash=_hash_token(token),
-        last_seen_at=timezone.now(),
-        last_ip=_client_ip(request),
-    )
+    with transaction.atomic():
+        user.save()
+        profile = GuestAccessAccount.objects.create(
+            user=user,
+            token_hash=_hash_token(token),
+            last_seen_at=timezone.now(),
+            last_ip=_client_ip(request),
+        )
     # Baseline «Пользователи» — как у обычного нового пользователя dl.gsu.by.
     try:
         from ..admin.permissions import add_user_to_builtin_ai_group
@@ -269,8 +271,11 @@ def touch_last_seen(profile: GuestAccessAccount, request) -> None:
         logger.warning("Failed to update guest last_seen", exc_info=True)
         return
     if session is not None:
-        session[GUEST_LAST_SEEN_SESSION_KEY] = now
-        session.modified = True
+        try:
+            session[GUEST_LAST_SEEN_SESSION_KEY] = now
+            session.modified = True
+        except Exception:
+            logger.debug("Failed to store guest last_seen in session", exc_info=True)
 
 
 def _cookie_max_age() -> int:

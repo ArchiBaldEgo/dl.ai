@@ -19,7 +19,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
-from ..check_ai_results import BATCH_CHECK_TIMEOUT_SECONDS, SUSPICIOUS_AI_PERCENT
+from ai.core.check_ai_results import BATCH_CHECK_TIMEOUT_SECONDS, SUSPICIOUS_AI_PERCENT
 from ..models import AICheckBatch, AICheckBatchFile
 from ..services.pangram_client import PangramError, get_balance
 from ..services.check_ai_archive import (

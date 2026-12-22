@@ -23,7 +23,7 @@ from django.db import transaction
 from django.db.models import F, Value
 from django.db.models.functions import Greatest
 
-from ai.constants import MOSCOW_TZ
+from ai.core.constants import MOSCOW_TZ
 from ai.models import AIModelStats, AIModelTestRun, AIRequestLog, TaskSolution
 
 # run_id в сообщении лога (та же форма, что ai/admin/logs.py::_BATCH_RUN_ID_RE).

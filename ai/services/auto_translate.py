@@ -54,9 +54,10 @@ def _strip_extra(text: str) -> str:
     """Strip surrounding quotes and reject API error messages."""
     s = text.strip()
     if len(s) >= 2:
-        for q in ('"', "'", "«", "»", "“", "”"):
-            if s.startswith(q) and s.endswith(q):
+        for left, right in (('"', '"'), ("'", "'"), ("«", "»"), ("“", "”"), ("„", "“")):
+            if s.startswith(left) and s.endswith(right):
                 s = s[1:-1].strip()
+                break
     low = s.lower()
     for pat in _ERROR_PATTERNS:
         if pat in low:

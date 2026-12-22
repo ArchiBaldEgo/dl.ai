@@ -5,7 +5,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from ..i18n import ws_text
+from ai.core.i18n import ws_text
 from ..model_clients import registry, supports_images, supports_think
 from ..model_clients.exceptions import humanize_model_error
 

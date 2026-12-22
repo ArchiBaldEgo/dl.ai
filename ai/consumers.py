@@ -13,8 +13,8 @@ from asgiref.sync import sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 from django.utils import timezone
 
-from .constants import MOSCOW_TZ
-from .i18n import ws_text
+from ai.core.constants import MOSCOW_TZ
+from ai.core.i18n import ws_text
 from .model_clients import registry
 from .model_clients.exceptions import humanize_model_error
 from .services.file_upload import (
@@ -39,7 +39,7 @@ from .services import (
     resolve_external_account,
     ws_ai_disabled_reason,
 )
-from .throttling import rate_limiter
+from ai.core.throttling import rate_limiter
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +197,15 @@ class MyConsumer(AsyncWebsocketConsumer):
             return external_account.external_user_id
         return str(getattr(user, "pk", "") or getattr(user, "username", "") or "")
 
+    @staticmethod
+    def _optional_int(value):
+        if value in (None, ""):
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
     def _get_identity_for_log(self) -> dict:
         # Единственная реализация — services/auth.get_user_identity_for_log (DRY);
         # здесь только адаптация к полям consumer'а.
@@ -212,7 +221,8 @@ class MyConsumer(AsyncWebsocketConsumer):
         try:
             raw = (self.scope.get("cookies") or {}).get("ai_state") or ""
             data = json.loads(raw) if raw else {}
-            return data.get("lang") if isinstance(data, dict) else ""
+            lang = data.get("lang") if isinstance(data, dict) else ""
+            return lang if isinstance(lang, str) else ""
         except (ValueError, TypeError):
             return ""
 
@@ -223,6 +233,10 @@ class MyConsumer(AsyncWebsocketConsumer):
         try:
             data = json.loads(text_data)
         except json.JSONDecodeError:
+            await self.send(text_data=_with_status(
+                ws_text(self._cookie_ui_language(), "invalid_json"), "error"))
+            return
+        if not isinstance(data, dict):
             await self.send(text_data=_with_status(
                 ws_text(self._cookie_ui_language(), "invalid_json"), "error"))
             return
@@ -351,8 +365,8 @@ class MyConsumer(AsyncWebsocketConsumer):
             data["file"] = attachment
             data.pop("pdf", None)
 
-        prog_lng_id = data.get("progLng") if message_type in ("2", "3") else None
-        topic_id = data.get("topic") if message_type in ("2", "3") else None
+        prog_lng_id = self._optional_int(data.get("progLng")) if message_type in ("2", "3") else None
+        topic_id = self._optional_int(data.get("topic")) if message_type in ("2", "3") else None
         prompt_id = data.get("preprompt")
 
         # Auto-register a DL Task row when a solve request carries a nodeId
@@ -494,7 +508,7 @@ class MyConsumer(AsyncWebsocketConsumer):
         # Автосбор ошибочной программы режима «В чём ошибка» ТЗ
         if not result.is_error and log_mode == "find_error":
             try:
-                from .grading import parse_error_codes
+                from ai.services.grading import parse_error_codes
                 from .services.find_error_collector import collect_from_find_error
                 parsed = parse_error_codes(result.response_text or "")
                 await sync_to_async(collect_from_find_error)(
@@ -568,7 +582,7 @@ class MyConsumer(AsyncWebsocketConsumer):
             log, f"{response}\n{ws_text(language, 'cached_log_note')}", 0, model_title, end_time
         )
         end_str = timezone.localtime(end_time, MOSCOW_TZ).strftime("%H:%M:%S")
-        duration = self.formatter.format_duration((end_time - start_time).total_seconds())
+        duration = self.formatter.format_duration((end_time - start_time).total_seconds(), language)
         await self.send(
             text_data=self.formatter.format_success(
                 end_str,

@@ -17,7 +17,7 @@ import logging
 
 from django.utils import timezone
 
-from ..constants import WIZARD_VERSION
+from ai.core.constants import WIZARD_VERSION
 from ..models import AIWizardSeen
 
 logger = logging.getLogger(__name__)

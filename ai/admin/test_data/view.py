@@ -26,7 +26,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from ...i18n import get_localized_name
+from ai.core.i18n import get_localized_name
 from ...model_clients import registry
 from ...models import AIRequestLog, ProgrammingLanguage, Prompt, Task, Topic
 from ...services.auth import get_user_identity_for_log

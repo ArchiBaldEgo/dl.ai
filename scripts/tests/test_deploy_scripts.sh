@@ -8,7 +8,7 @@
 # контейнеры.
 #
 # Проверяем:
-#   1) в deploy.sh/health_check.sh нет голых curl к health — только lib;
+#   1) в deploy.sh/scripts/health_check.sh нет голых curl к health — только lib;
 #   2) lib/health.sh действительно ходит с --noproxy и опирается на
 #      container_health (health контейнера — основной критерий);
 #   3) host_health_probe проходит напрямую, даже когда HTTP_PROXY задан и
@@ -37,11 +37,11 @@ bad() { printf 'FAIL %s\n' "$*"; fail=1; }
 
 # --- 1. Статические проверки ------------------------------------------------
 if grep -nE 'curl[^#]*(\$HEALTH_URL|127\.0\.0\.1:8000/health|localhost:8000/health)' \
-        "$ROOT/scripts/deploy.sh" "$ROOT/health_check.sh" 2>/dev/null \
+        "$ROOT/scripts/deploy.sh" "$ROOT/scripts/health_check.sh" 2>/dev/null \
         | grep -v -- '--noproxy'; then
     bad "в скриптах остался голый curl к health (должен быть scripts/lib/health.sh)"
 else
-    ok "health-запросы в deploy.sh/health_check.sh идут не напрямую"
+    ok "health-запросы в deploy.sh/scripts/health_check.sh идут не напрямую"
 fi
 
 if grep -q -- "--noproxy '\*'" "$ROOT/scripts/lib/health.sh"; then

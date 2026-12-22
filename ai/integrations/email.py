@@ -1,4 +1,4 @@
-# ai/email.py
+# ai/integrations/email.py
 """
 Layer взаимодействия с почтой
 """
@@ -34,18 +34,6 @@ def send_email_message(auth_email: str, auth_email_password: str,
     # «Беспалов Егор» убран, иначе каждое письмо (включая уведомления CI)
     # уходило к постороннему адресату.
     recipients: list[str] = []
-    # FOR TESTS UNCOMMENT
-    TESTMSG = f"""\n# <--- EMAIL --->
-    ({auth_email}->{", ".join(to_emails)})
-    \t{msg_subject}
-    {msg_body}
-    
-    # <--- EMAIL --->
-    """
-    logger.info(TESTMSG)
-    logger.info("[email]  ---> Email send")
-    logger.info(f"\t recipients=\"{", ".join(recipients)}\"")
-    
     for addr in to_emails:
         if isinstance(addr, (list, tuple)):
             recipients.extend(a for a in addr if isinstance(a, str) and a)
@@ -55,6 +43,17 @@ def send_email_message(auth_email: str, auth_email_password: str,
     # тоже не отправляем: Exchange отвергает их целиком, и письмо не доходит
     # ни одному получателю.
     valid = [a for a in recipients if "@" in a and not a.startswith("@") and not a.endswith("@")]
+    # FOR TESTS UNCOMMENT
+    TESTMSG = f"""\n# <--- EMAIL --->
+    ({auth_email}->{", ".join(valid)})
+    \t{msg_subject}
+    {msg_body}
+    
+    # <--- EMAIL --->
+    """
+    logger.info(TESTMSG)
+    logger.info("[email]  ---> Email send")
+    logger.info(f"\t recipients=\"{", ".join(valid)}\"")
     if len(valid) != len(recipients):
         logger.warning(f"---[email] отброшены некорректные адреса: {[a for a in recipients if a not in valid]}")
     recipients = valid
@@ -131,10 +130,12 @@ def is_user_subscribed(user_or_email: str, subscription_type: str) -> bool:
         )
 
     if not user_name:
-        return True
+        return False
 
     sub = EmailSubscriptions.objects.filter(
         user=user_name, subscription_type=subscription_type
     ).first()
 
-    return sub.is_subscribed if sub is not None else True
+    # Подписка хранится самим фактом строки (чекбоксы админки создают/удаляют
+    # строку); поля is_subscribed у модели нет.
+    return sub is not None

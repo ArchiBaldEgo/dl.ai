@@ -48,7 +48,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from django.shortcuts import redirect
 
-from ..constants import BUILTIN_GROUP_DEVELOPER, MOSCOW_TZ
+from ai.core.constants import BUILTIN_GROUP_DEVELOPER, MOSCOW_TZ
 from ..models import AIDevTask, AIAccessGroup, ExternalDLAccount, DevTaskDirection
 from ..services.education_backfill import schedule_education_backfill
 from ..services.education_directory import education_title_maps, group_display
@@ -569,6 +569,8 @@ def admin_task_reorder_view(request):
         payload = json.loads(request.body or b"{}")
     except json.JSONDecodeError:
         return _forbid("Некорректный запрос", status=400)
+    if not isinstance(payload, dict):
+        return _forbid("Некорректный запрос", status=400)
     ids = payload.get("ids")
     if not isinstance(ids, list) or not all(
         isinstance(value, int) for value in ids
@@ -698,6 +700,8 @@ def admin_task_assign_view(request, task_id):
     try:
         payload = json.loads(request.body or b"{}")
     except json.JSONDecodeError:
+        return _forbid("Некорректный запрос", status=400)
+    if not isinstance(payload, dict):
         return _forbid("Некорректный запрос", status=400)
     user_id = payload.get("user_id")
     if not isinstance(user_id, int) or isinstance(user_id, bool):

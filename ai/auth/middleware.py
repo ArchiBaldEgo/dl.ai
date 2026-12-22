@@ -19,8 +19,8 @@ from django.core.cache import cache
 from django.db import close_old_connections
 from django.http import JsonResponse, HttpResponseRedirect
 from django.middleware import csrf
-from .external_account import get_or_create_user_from_external
-from .external_auth import (
+from ai.auth.account import get_or_create_user_from_external
+from ai.auth.external import (
     ExternalAuthMisconfigured,
     ExternalAuthUnauthorized,
     ExternalAuthUnavailable,
@@ -124,7 +124,7 @@ class ExternalAuthMiddleware:
         self.get_response = get_response
         self.api_url = get_external_auth_api_url()
         self.session_cookie_name = get_external_session_cookie_name()
-        self.redirect_url = os.getenv("EXTERNAL_AUTH_REDIRECT_URL", "https://dl.gsu.by")
+        self.redirect_url = (os.getenv("EXTERNAL_AUTH_REDIRECT_URL") or "").strip() or "https://dl.gsu.by"
         skip_paths = os.getenv("EXTERNAL_AUTH_SKIP_PATHS", "")
         self.skip_paths = self._build_skip_paths(skip_paths)
         self.cache_session_key = "external_session_id"
@@ -426,7 +426,7 @@ class ExternalAuthMiddleware:
         """
         from django.contrib.auth import logout as auth_logout
 
-        from .services import guest_access
+        from ai.services import guest_access
 
         # Пути вне /ai/ и админка гостей не обслуживают — не читаем даже
         # настройку (это SELECT/кэш) и не трогаем сессию.
@@ -479,7 +479,7 @@ class ExternalAuthMiddleware:
         # Cookie ai_guest_token оставляем — если DLSID снова пропадёт,
         # пользователь вернётся к своей же гостевой учётке.
         if hasattr(request, "session"):
-            from .services.guest_access import (
+            from ai.services.guest_access import (
                 GUEST_IGNORED_DLSID_SESSION_KEY,
                 GUEST_LAST_SEEN_SESSION_KEY,
                 GUEST_SESSION_KEY,
@@ -594,7 +594,7 @@ class ExternalAuthMiddleware:
         # 401, а мы вошли гостем). Не дёргаем внешний API на каждом запросе —
         # сразу гостевой веткой. Новый DLSID (реальный вход на DL) не совпадёт
         # с хэшем и пойдёт обычным путём.
-        from .services import guest_access
+        from ai.services import guest_access
         if (
             self._is_guest_candidate_path(request_path)
             and guest_access.dlsid_is_ignored(request, session_id)
@@ -688,9 +688,14 @@ class ExternalAuthMiddleware:
             # dl.gsu.by недоступен — падаем на stale-кэш (graceful degradation):
             # пользуемся последним подтверждённым user_info, не закрывая доступ.
             logger.error(f"Request to external API failed: {exc}")
-            cached_user_info, _cached_at = self._read_cached_user_info(
-                request, session_id
-            )
+            # Tombstone (фоновый 401) означает, что DLSID уже отвергнут —
+            # stale-кэш в этом случае не воскрешает сессию (иначе отозванный
+            # DLSID продолжает пускать при недоступном dl.gsu.by).
+            cached_user_info = None
+            if not self._is_marked_invalid(session_id):
+                cached_user_info, _cached_at = self._read_cached_user_info(
+                    request, session_id
+                )
             if cached_user_info:
                 user_info = cached_user_info
             elif _dev_bypass_enabled():

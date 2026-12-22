@@ -60,7 +60,7 @@ async def ask_openai_compatible(
 ) -> Tuple[str, Optional[int], bool, bool, int]:
     """Универсальный вызов OpenAI-совместимого ``/chat/completions``.
 
-    Один код для OpenRouter, FreePay и других OpenAI-совместимых агрегаторов:
+    Один код для OpenRouter и других OpenAI-совместимых агрегаторов:
     история диалога, разбор ответа/usage, обрезка по ``finish_reason`` и
     человеческие ошибки. Возвращает ``(текст, токенов_ответа, is_error,
     длина_обрезана, токенов_промпта)`` — тот же контракт, что у остальных
@@ -129,7 +129,7 @@ async def ask_openai_compatible(
         completion_tokens = usage.get("completion_tokens", 0)
         prompt_tokens = usage.get("prompt_tokens", 0) or 0
         # content → reasoning_content → reasoning: часть моделей (в т.ч.
-        # reasoning-модели FreePay) кладёт ответ только в reasoning-поле.
+        # reasoning-модели) кладёт ответ только в reasoning-поле.
         # Для OpenRouter поведение прежнее (только content) — флаг ниже.
         if allow_reasoning_fallback:
             assistant_content = extract_choice_content(obj)

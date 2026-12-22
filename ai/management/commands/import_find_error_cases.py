@@ -26,7 +26,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from ai.dl_api_client import DLApiError, fetch_task_info
+from ai.integrations.dl_api_client import DLApiError, fetch_task_info
 from ai.models import (
     FindErrorCase,
     FindErrorCaseGroup,

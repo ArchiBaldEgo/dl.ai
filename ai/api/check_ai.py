@@ -21,11 +21,11 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST, require_safe
 
-from .admin.batch_check import MAX_BATCH_MIB, BatchCheckForm, batch_items_from_archive, save_batch
-from .admin.check_ai import CheckAiForm, run_single_check
-from .models import AICheckBatch, AICheckBatchFile
-from .services.check_ai_archive import ArchiveReaderUnavailable, InvalidCheckArchive
-from .services.similar_check import (
+from ai.admin.batch_check import MAX_BATCH_MIB, BatchCheckForm, batch_items_from_archive, save_batch
+from ai.admin.check_ai import CheckAiForm, run_single_check
+from ai.models import AICheckBatch, AICheckBatchFile
+from ai.services.check_ai_archive import ArchiveReaderUnavailable, InvalidCheckArchive
+from ai.services.similar_check import (
     SIMILAR_CONFIRM_PERCENT,
     SIMILAR_WINDOW_MINUTES,
     find_matches,

@@ -43,8 +43,8 @@ from .permissions import (
     is_superuser_user,
     user_has_key,
 )
-from ..auth_backends import get_external_user_id_from_request
-from ..constants import CHECK_AI_ADMIN_PATH, CHECK_AI_TITLE
+from ai.auth.backends import get_external_user_id_from_request
+from ai.core.constants import CHECK_AI_ADMIN_PATH, CHECK_AI_TITLE
 
 logger = logging.getLogger(__name__)
 
@@ -328,7 +328,7 @@ class AIAdminSite(admin.AdminSite):
           authenticating on the main site.
         """
         from django.utils.http import urlencode
-        from ..http_utils import safe_relative_url
+        from ai.core.http_utils import safe_relative_url
 
         next_url = safe_relative_url(request.GET.get("next"), "/ai/admin/")
         if get_external_user_id_from_request(request):

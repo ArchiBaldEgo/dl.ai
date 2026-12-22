@@ -8,7 +8,7 @@ from django.db import close_old_connections, connection
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from ..check_ai_results import BATCH_CHECK_TIMEOUT_SECONDS
+from ai.core.check_ai_results import BATCH_CHECK_TIMEOUT_SECONDS
 from ..models import AICheckBatchFile
 from .pangram_client import PangramError, check_text
 from .similar_check import SIMILAR_CONFIRM_PERCENT, batch_user_id, find_matches, similar_fields

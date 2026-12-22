@@ -9,7 +9,7 @@ from typing import Any
 
 from django.core.cache import cache
 
-from ..constants import AI_CACHE_KEY_PREFIX
+from ai.core.constants import AI_CACHE_KEY_PREFIX
 
 DEFAULT_MAX_MESSAGES = 20
 DEFAULT_TTL_SECONDS = 24 * 60 * 60  # 24 hours

@@ -22,7 +22,7 @@ AI_DISABLE_HEALTH_SCHEDULER = "1"
 # Автовосстановление пулов в сьюте должно быть детерминированно ВКЛЮЧЕНО
 # (дефолт прежних settings): AutorecoveryTests проверяют и путь «вкл», и
 # конкретные off-кейсы через @override_settings. Без пина деривация локального
-# режима (нет прокси → setdefault "0", ai/env_mode.py) ломало бы путь «вкл».
+# режима (нет прокси → setdefault "0", ai/core/env_mode.py) ломало бы путь «вкл».
 AI_WEB_DEEPSEEK_AUTORECOVERY = True
 AI_WEB_KIMI_AUTORECOVERY = True
 

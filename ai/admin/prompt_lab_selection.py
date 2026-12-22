@@ -33,13 +33,14 @@ def _deny():
 
 def _json_body(request):
     try:
-        return json.loads(request.body or b"{}")
+        payload = json.loads(request.body or b"{}")
     except (TypeError, ValueError):
         return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def _session_id(request, payload):
-    from ..http_utils import resolve_dl_session_id
+    from ai.core.http_utils import resolve_dl_session_id
 
     return (
         str(payload.get("session_id") or "").strip()
@@ -55,7 +56,11 @@ def _error(exc, status=400):
 def _list(value):
     if isinstance(value, str):
         return [item.strip() for item in value.split(",") if item.strip()]
-    return value or []
+    if value is None or value == "":
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
 
 
 def admin_lab_tasks_dl_view(request):

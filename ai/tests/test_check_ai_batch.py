@@ -11,15 +11,15 @@ from django.template.loader import render_to_string
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 
-from .admin.batch_check import (
+from ai.admin.batch_check import (
     _result_tree, _submit_archive, _submit_batch, admin_check_ai_batch_detail_view, admin_check_ai_protocol_view,
     admin_check_ai_source_view,
 )
-from .admin.check_ai import admin_check_ai_view
-from .models import AICheckBatch, AICheckBatchFile, AIRequestLog
-from .services.check_ai_queue import process_next_file
-from .services.pangram_client import PangramError
-from .templatetags.check_ai import check_ai_score_class
+from ai.admin.check_ai import admin_check_ai_view
+from ai.models import AICheckBatch, AICheckBatchFile, AIRequestLog
+from ai.services.check_ai_queue import process_next_file
+from ai.services.pangram_client import PangramError
+from ai.templatetags.check_ai import check_ai_score_class
 
 
 def zip_archive(files):

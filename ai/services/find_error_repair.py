@@ -151,7 +151,7 @@ def build_repair_message(
 
 def extract_fixed_code(response_text: str, file_extension: str = ".mpc") -> str:
     """Извлечь код из ответа фиксера тем же карвером, что и ARM."""
-    from ..arm_runner import _extract_code_from_response
+    from ai.runners.arm_runner import _extract_code_from_response
 
     return (_extract_code_from_response(response_text or "", file_extension) or "").strip()
 

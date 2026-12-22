@@ -16,7 +16,9 @@ import time
 
 from django.http import HttpResponseForbidden, JsonResponse
 
-from .. import arm_runner, model_health, test_console_runner
+from ai.runners import arm_runner
+from ai.services import model_health
+from ai.runners import console_runner as test_console_runner
 from .permissions import can_access_admin
 
 # Сколько секунд после завершения прогон виден в меню (окно уведомления).

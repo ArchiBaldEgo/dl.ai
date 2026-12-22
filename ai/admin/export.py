@@ -20,7 +20,7 @@ from io import BytesIO
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
-from ..arm_runner import _build_failure_reasons, _per_bucket
+from ai.runners.arm_runner import _build_failure_reasons, _per_bucket
 from ..model_clients.registry import short_model_titles
 
 # Границы автоширины (в символах Excel): короткие колонки не схлопываются,

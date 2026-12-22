@@ -9,7 +9,7 @@
 from django.core.cache import cache
 from django.core.management.base import BaseCommand
 
-from ai.constants import AI_CACHE_KEY_PREFIX
+from ai.core.constants import AI_CACHE_KEY_PREFIX
 from ai.models import AIModelStats
 
 

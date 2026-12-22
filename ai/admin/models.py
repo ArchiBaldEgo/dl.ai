@@ -53,11 +53,11 @@ from .permissions import (
     is_superuser_user,
     user_has_key,
 )
-from ..dl_api_client import (
+from ai.integrations.dl_api_client import (
     DLApiError,
     fetch_task_info,
 )
-from ..http_utils import resolve_dl_session_id
+from ai.core.http_utils import resolve_dl_session_id
 from ..services.catalog import (
     prompt_filter_languages,
     prompt_filter_topic_label,

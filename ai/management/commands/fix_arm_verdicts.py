@@ -19,7 +19,7 @@ solved (~70 строк). Задача команды: пересчитать в�
 
 from django.core.management.base import BaseCommand
 
-from ai.dl_api_client import dl_verdict_from_comment
+from ai.integrations.dl_api_client import dl_verdict_from_comment
 from ai.models import AIModelTestResult
 
 

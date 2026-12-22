@@ -8,7 +8,7 @@
 """
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError
-from .models import ExternalDLAccount
+from ai.models import ExternalDLAccount
 import logging
 
 logger = logging.getLogger(__name__)
@@ -149,7 +149,11 @@ def get_or_create_user_from_external(user_info: dict) -> tuple[User, bool]:
 
     Возвращает (user, created), где created=True если пользователь создан.
     """
-    external_user_id = str(user_info.get('userId'))
+    raw_user_id = user_info.get('userId')
+    external_user_id = "" if raw_user_id is None else str(raw_user_id).strip()
+    if not external_user_id or external_user_id.lower() in ("none", "null"):
+        logger.error(f"Invalid user_info: userId={raw_user_id!r}")
+        raise ValueError("userId is required")
     external_login = _extract_external_login(user_info)
     external_first_name, external_last_name = _extract_first_last_name(user_info)
     student_info = _extract_student_info(user_info)
@@ -157,7 +161,7 @@ def get_or_create_user_from_external(user_info: dict) -> tuple[User, bool]:
     # Enrich from /restapi/get-id-user-info when names are missing.
     if external_user_id and not (external_first_name and external_last_name):
         try:
-            from .dl_api_client import fetch_user_names
+            from ai.integrations.dl_api_client import fetch_user_names
             names = fetch_user_names(external_user_id)
             if not external_first_name and names.get("first_name"):
                 external_first_name = names["first_name"]
@@ -170,11 +174,11 @@ def get_or_create_user_from_external(user_info: dict) -> tuple[User, bool]:
     # версии 1.4.2 API (EducationInfo.schoolName/groupName). Если блок
     # education в ответе пуст (старый DL или кеш), дозабираем через
     # get-id-user-info — sessionId там не нужен.
-    if external_user_id and external_user_id != "None" and not (
+    if not (
         student_info.get("education_school_name") or student_info.get("education_group_name")
     ):
         try:
-            from .dl_api_client import fetch_user_education
+            from ai.integrations.dl_api_client import fetch_user_education
             education = fetch_user_education(external_user_id)
             for dl_key, model_field in (
                 ("form", "education_form"),
@@ -194,10 +198,6 @@ def get_or_create_user_from_external(user_info: dict) -> tuple[User, bool]:
             logger.warning(
                 "fetch_user_education failed for userId=%s: %s", external_user_id, exc
             )
-    
-    if not external_user_id or external_user_id == "None":
-        logger.error(f"Invalid user_info: userId={external_user_id}")
-        raise ValueError("userId is required")
     
     user = None
     created = False
@@ -256,7 +256,7 @@ def get_or_create_user_from_external(user_info: dict) -> tuple[User, bool]:
         
         # Link external account by external userId.
         try:
-            ext_account, _ = ExternalDLAccount.objects.get_or_create(
+            ext_account, ext_created = ExternalDLAccount.objects.get_or_create(
                 external_user_id=external_user_id,
                 defaults={
                     'user': user,
@@ -269,6 +269,15 @@ def get_or_create_user_from_external(user_info: dict) -> tuple[User, bool]:
         except IntegrityError as e:
             logger.error(f"Failed to create external account for user {user.username}: {e}")
             raise
+        if not ext_created:
+            # Гонка: параллельный запрос успел привязать этот external id к
+            # другому User. Только что созданный дубль удаляем и работаем с
+            # владельцем существующей привязки.
+            orphan = user
+            user = ext_account.user
+            created = False
+            if orphan.pk != user.pk:
+                orphan.delete()
     
     if user:
         user_updates = {}
@@ -286,7 +295,7 @@ def get_or_create_user_from_external(user_info: dict) -> tuple[User, bool]:
     # отзыв/выдача роли суперюзером откатывалась бы каждым логином.
     # У действующих юзеров состав правит суперюзер на «Группах доступа».
     try:
-        from .admin.permissions import add_user_to_builtin_ai_group
+        from ai.admin.permissions import add_user_to_builtin_ai_group
         if created:
             add_user_to_builtin_ai_group(user)
     except Exception as e:

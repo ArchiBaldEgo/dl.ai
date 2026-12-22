@@ -31,7 +31,7 @@ from django.utils import timezone
 
 # Хелперы распознавания прозы/кода живут в services/code_carver.py
 # (services — их домен по CLAUDE.md); ре-экспорт для совместимости.
-from .services.code_carver import (  # noqa: E402
+from ai.services.code_carver import (  # noqa: E402
     FENCED_BLOCK_RE,
     UNCLOSED_FENCE_RE,
     _PROSE_WORD_RE,
@@ -51,15 +51,15 @@ from .services.code_carver import (  # noqa: E402
 )
 from django.utils.html import strip_tags
 
-from .model_clients.exceptions import humanize_model_error
-from .model_clients import is_output_truncated, get_no_think_handler
-from .services.task_registry import dl_path_folder, dl_task_url
-from .services.dl_test_data import fetch_failed_test_data, parse_dl_test_data
-from .services.prompt_debug import is_fixed as _is_prompt_debug_fixed
-from .services.prompt_debug import payload_state as _prompt_debug_payload_state
-from .i18n import get_ui_language_suffix
-from .model_health import get_runtime_model_handlers, is_arm_solve_model
-from .models import AIModelTestResult, AIModelTestRun, AIRequestLog, ArmPromptBinding, ExternalDLAccount, Task
+from ai.model_clients.exceptions import humanize_model_error
+from ai.model_clients import is_output_truncated, get_no_think_handler
+from ai.services.task_registry import dl_path_folder, dl_task_url
+from ai.services.dl_test_data import fetch_failed_test_data, parse_dl_test_data
+from ai.services.prompt_debug import is_fixed as _is_prompt_debug_fixed
+from ai.services.prompt_debug import payload_state as _prompt_debug_payload_state
+from ai.core.i18n import get_ui_language_suffix
+from ai.services.model_health import get_runtime_model_handlers, is_arm_solve_model
+from ai.models import AIModelTestResult, AIModelTestRun, AIRequestLog, ArmPromptBinding, ExternalDLAccount, Task
 
 
 User = get_user_model()
@@ -169,9 +169,9 @@ def _response_cut_flag(response):
 # ---------------------------------------------------------------------------
 
 # Grading helpers (normalization + difflib ratio) live in the shared grading
-# module and are re-exported here so legacy ``from ai.arm_runner import ...`` stays
-# valid (ai/tests.py imports grade_solution / normalize_solution).
-from .grading import (
+# module and are re-exported here so legacy ``from ai.runners.arm_runner import ...`` stays
+# valid (ai/tests/ imports grade_solution / normalize_solution).
+from ai.services.grading import (
     SOLVE_RATIO_THRESHOLD,
     grade_solution,
     normalize_solution,
@@ -179,7 +179,7 @@ from .grading import (
 
 # Вердикты DL живут в dl_api_client (dl_verdict_from_comment) — единственный
 # источник (DRY); здесь только алиасы под исторические локальные имена.
-from .dl_api_client import (  # noqa: E402
+from ai.integrations.dl_api_client import (  # noqa: E402
     DL_REASON_COMPILE_ERROR as _REASON_COMPILE_ERROR,
     DL_REASON_UNDEFINED as _REASON_UNDEFINED,
     DL_REASON_WRONG_ANSWER as _REASON_WRONG_ANSWER,
@@ -418,8 +418,8 @@ def _compose_solve_message(message, task_statement, prog_lang_name, topic_name, 
     Вынесено из ``_build_solve_message``, чтобы «Отладка промтов» собирала
     сообщение с дополнениями промпта ТЕМ ЖЕ путём (DRY).
     """
-    from .i18n import get_language_instruction, get_ui_language_suffix
-    from .services.language_requirements import language_requirements
+    from ai.core.i18n import get_language_instruction, get_ui_language_suffix
+    from ai.services.language_requirements import language_requirements
 
     message = message or ""
     # Гарантия полного входа: если выбранный шаблон промпта не содержал
@@ -511,7 +511,7 @@ def _build_solve_message(task_statement, prog_lang_name, topic_name, ui_language
     ``prompt`` — уже загруженный объект ``Prompt`` (снимок прогона): если
     передан, БД не дёргается. None — прежний путь по ``prompt_id``.
     """
-    from .models import Prompt
+    from ai.models import Prompt
 
     message = None
     if prompt is not None:
@@ -640,7 +640,7 @@ def _per_bucket(results, key_fn, label_fn):
             bucket["solved"] += 1
 
     rows = []
-    for bucket in buckets.values():
+    for key, bucket in buckets.items():
         total = bucket["total"] or 1
         durations = bucket["durations"] or [0.0]
         rows.append({
@@ -1174,8 +1174,9 @@ def cancel_arm_run(run_id):
         AIModelTestRun.STATUS_RUNNING,
         AIModelTestRun.STATUS_PAUSED,
     ]
+    db_updated = 0
     if run_id:
-        AIModelTestRun.objects.filter(
+        db_updated = AIModelTestRun.objects.filter(
             run_id=run_id, status__in=_CANCELLABLE_STATUSES
         ).update(
             status=AIModelTestRun.STATUS_CANCELLED,
@@ -1189,14 +1190,7 @@ def cancel_arm_run(run_id):
     # In-memory job нет — возможно осиротевший прогон после рестарта.
     if not run_id:
         return False
-    updated = AIModelTestRun.objects.filter(
-        run_id=run_id, status__in=_CANCELLABLE_STATUSES
-    ).update(
-        status=AIModelTestRun.STATUS_CANCELLED,
-        finished_at=timezone.now(),
-        error_message="Прервано пользователем",
-    )
-    return updated > 0
+    return db_updated > 0
 
 
 def pause_arm_run(run_id):
@@ -1313,7 +1307,7 @@ def _save_batch_task_solution(*, task, model, code, dl_comment, file_extension, 
     Возвращает True, если решение реально записано ("saved"); False — если
     пропущено (уже решено) или произошёл сбой.
     """
-    from .services.solution_cache import record_batch_solution
+    from ai.services.solution_cache import record_batch_solution
     try:
         prompt_id = int(task_prompt_id) if task_prompt_id else None
     except (TypeError, ValueError):
@@ -1831,7 +1825,7 @@ def _extract_code_from_response(text, file_extension=""):
     результате — на СЫРОМ тексте: раннее упоминание «Альтернатива:» в CoT
     не должно срезать ФИНАЛЬНУЮ программу, записанную ниже.
     """
-    from .services.code_carver import has_language_marker, strip_prose_heading_lines
+    from ai.services.code_carver import has_language_marker, strip_prose_heading_lines
     code = _extract_code_pipeline(text, file_extension, apply_alt_cut=True)
     if not code and text:
         code = _extract_code_pipeline(text, file_extension, apply_alt_cut=False)
@@ -1878,7 +1872,7 @@ def _extract_code_pipeline(text, file_extension, apply_alt_cut=True):
     cleaned = _strip_think_blocks(text).strip()
     ext = (file_extension or "").strip().lower()
 
-    from .services import code_carver
+    from ai.services import code_carver
     # «Альтернатива:/Вариант 2:…» с кодом второго решения срезаются ДО всех
     # экстракторов (структурники, фенсы и карвинг работают по одному тексту).
     if apply_alt_cut:
@@ -2019,7 +2013,7 @@ def _test_solution_on_dl(session_id, node_id, code, file_extension, max_polls=30
     название (контракт DL v1.4.2). ``file_name`` (опционально) — имя
     временного файла решения (контракт DL v1.4.2, SendSolutionRequest.fileName).
     """
-    from .dl_api_client import (
+    from ai.integrations.dl_api_client import (
         send_solution_to_dl, get_solution_result_from_dl,
         DLServerError, DLUnauthorizedError, ensure_course_session,
     )
@@ -2222,7 +2216,7 @@ def _prepare_batch_run(
     писать нечего (guard «нет задач/моделей»: failed-записи сделаны здесь же,
     воркер просто завершается).
     """
-    from .services.task_registry import (
+    from ai.services.task_registry import (
         EXTENSION_TO_LANG,
         dl_tree_path_map,
         ensure_task,
@@ -2436,7 +2430,7 @@ def _prepare_batch_run(
             prompt_ids.add(tc["prompt_id"])
     prompts_by_id: dict = {}
     if prompt_ids:
-        from .models import Prompt
+        from ai.models import Prompt
 
         prompts_by_id = Prompt.objects.select_related("shared_prompt").in_bulk(
             prompt_ids
@@ -2475,7 +2469,7 @@ def _prepare_batch_run(
     # Чекбокс оператора «учитывать решённые задачи» может отключить примеры
     # полностью — тогда модели получают только промпт и условие.
     if batch_snapshot and use_solution_examples:
-        from .services.solution_cache import find_topic_example
+        from ai.services.solution_cache import find_topic_example
 
         fewshot_cache: dict = {}
         for tc in task_ctxs:
@@ -2723,7 +2717,7 @@ def _run_batch_job_worker(
 
 def _prompt_display_name(prompt_id):
     """Имя промпта (prompt_name_ru) по pk; нет записи/пусто → ""."""
-    from .models import Prompt
+    from ai.models import Prompt
 
     return (
         Prompt.objects.filter(pk=prompt_id)
@@ -2902,7 +2896,11 @@ def _mark_batch_pair_finished(run_id, model_index, item=None):
                 1 for row in results if not row.get("_live")
             )
             if entry:
-                entry["done"] += 1
+                model_key = entry.get("model_key")
+                entry["done"] = sum(
+                    1 for row in results
+                    if not row.get("_live") and row.get("model_key") == model_key
+                )
         if entry:
             entry["current_task_node_id"] = ""
             entry["current_task_name"] = ""
@@ -3335,7 +3333,7 @@ def _process_batch_pair(ctx, task_ctx, model, dl_lock, context_block=""):
         # Автосбор ошибочной программы при пакетном тестировании ARM (ТЗ).
         if verdict == _VERDICT_FAILED:
             try:
-                from .services.find_error_collector import collect_from_arm_result
+                from ai.services.find_error_collector import collect_from_arm_result
                 collect_from_arm_result(
                     result_obj,
                     task=task,
@@ -3451,7 +3449,7 @@ def _process_batch_pair(ctx, task_ctx, model, dl_lock, context_block=""):
 
 def _load_prompt_for_debug(prompt_id):
     """Промпт пары (со shared) или None — «править нечего»."""
-    from .models import Prompt
+    from ai.models import Prompt
 
     if not prompt_id:
         return None
@@ -3464,7 +3462,7 @@ def _load_prompt_for_debug(prompt_id):
 
 def _can_edit_prompt_for_debug(user, prompt):
     """ACL правки промпта без request (раннер работает в фоновом потоке)."""
-    from .admin.permissions import can_edit_prompt
+    from ai.admin.permissions import can_edit_prompt
 
     try:
         return bool(can_edit_prompt(user, prompt))
@@ -3475,7 +3473,7 @@ def _can_edit_prompt_for_debug(user, prompt):
 
 def _prompt_debug_text(prompt, task_ctx, task, pending_additions):
     """Действующий текст промпта + НЕ закоммиченные дополнения этой пары."""
-    from .services.prompt_debug import PROMPT_DEBUG_HEADER
+    from ai.services.prompt_debug import PROMPT_DEBUG_HEADER
 
     text = prompt.get_effective_text(
         "Русский", task_ctx["prog_lang_name"], task_ctx["topic_name"], task.statement, "",
@@ -3508,7 +3506,7 @@ def _propose_prompt_addition(ctx, model, task_ctx, item, prompt_text):
     Исключение провайдера ловится здесь и возвращается как ``error``: сбой
     редактора закрывает ПАРУ, а не цикл модели (см. ``_process_prompt_debug_pair``).
     """
-    from .services.prompt_debug import build_debug_message, sanitize_addition
+    from ai.services.prompt_debug import build_debug_message, sanitize_addition
 
     task = task_ctx["task"]
     message = build_debug_message(
@@ -3600,7 +3598,7 @@ def _prompt_debug_item(ctx, task_ctx, model, *, payload, result_obj, status, ver
 
 def _write_prompt_debug_skipped(ctx, task_ctx, model, dl_lock, reason, prompt):
     """Пара пропущена: нет промпта / нет прав на его правку. Модель не зовём."""
-    from .services.prompt_debug import empty_payload
+    from ai.services.prompt_debug import empty_payload
 
     payload = empty_payload(
         prompt=prompt,
@@ -3989,7 +3987,7 @@ def _commit_prompt_additions_with_retry(prompt_id, additions, user, *, attempts=
     сбоя БД нельзя («промпт не изменился» при зелёной паре). Повтор безопасен:
     ``commit_prompt_additions`` идемпотентен (дедуп по тексту).
     """
-    from .services.prompt_debug import commit_prompt_additions
+    from ai.services.prompt_debug import commit_prompt_additions
 
     for attempt in range(attempts):
         try:
@@ -4082,7 +4080,7 @@ def _process_prompt_debug_pair(ctx, task_ctx, model, dl_lock, context_block=""):
     должен ни валить цикл модели, ни оставлять пару без payload'а, иначе
     проверка показывала бы «основной проход не выполнялся».
     """
-    from .services.prompt_debug import empty_payload
+    from ai.services.prompt_debug import empty_payload
 
     payload = empty_payload(max_attempts=_prompt_debug_loop_limit(ctx.get("prompt_attempts")))
     state = {"item": None, "solved": False, "additions": [], "cancelled": False}
@@ -4094,7 +4092,7 @@ def _process_prompt_debug_pair(ctx, task_ctx, model, dl_lock, context_block=""):
                 "у задачи нет промпта (нет привязки) — править нечего", None,
             )
         if not _can_edit_prompt_for_debug(ctx.get("user"), prompt):
-            from .i18n import get_localized_name
+            from ai.core.i18n import get_localized_name
 
             return _write_prompt_debug_skipped(
                 ctx, task_ctx, model, dl_lock,
@@ -4130,7 +4128,7 @@ def _process_prompt_debug_pair(ctx, task_ctx, model, dl_lock, context_block=""):
 
 def _attach_prompt_debug_verification(ctx, model, task_ctx, item):
     """Проверочный проход: вердикт в payload + суммарный usage пары."""
-    from .services.prompt_debug import empty_payload
+    from ai.services.prompt_debug import empty_payload
 
     key = (model["key"], task_ctx["node_id"])
     payload = ctx["prompt_debug_payloads"].get(key)
@@ -4729,7 +4727,7 @@ def _finalize_batch_run(ctx, *, record_stats, rerun, rerun_pairs):
     # Отладка промтов статистику моделей не пишет: пары решались разными
     # версиями промпта (сравнение с обычным прогоном было бы нечестным).
     if record_stats and batch_results and not is_prompt_debug:
-        from .services.model_stats import record_batch_solve_stats
+        from ai.services.model_stats import record_batch_solve_stats
 
         stats_results = batch_results
         if rerun:
@@ -5056,14 +5054,14 @@ def start_batch_solve_run(node_ids, model_keys, user_id, session_id, *, ui_langu
             in {"1", "true", "yes", "on"}
         )
         if worker_enabled:
-            from .services.job_queue import worker_alive
+            from ai.services.job_queue import worker_alive
 
             requested_executor = "worker" if worker_alive("arm") else "inline"
         else:
             requested_executor = "inline"
 
     if requested_executor == "worker":
-        from .services.job_queue import enqueue
+        from ai.services.job_queue import enqueue
 
         user, _username, _external_id, _full_name = _resolve_user(user_id)
         run_message = (
@@ -5452,7 +5450,7 @@ def reap_lost_worker_runs(queue: str = "arm", older_than_seconds: int = 900) -> 
     ``status=running`` висит вечно, пока пользователь не откроет страницу
     прогона. Вызывается при старте ARM-воркера после ``requeue_processing``.
     """
-    from .services.job_queue import queued_ids
+    from ai.services.job_queue import queued_ids
 
     cutoff = timezone.now() - timedelta(seconds=max(60, int(older_than_seconds)))
     stale = (

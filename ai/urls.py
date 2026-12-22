@@ -1,7 +1,7 @@
 """URL-маршруты AI-приложения для основных страниц и API."""
 from django.urls import path
 from . import views
-from .metrics import metrics_view
+from ai.core.metrics import metrics_view
 
 urlpatterns = [
     path('ai/', views.ai_root_view, name='ai_root'),

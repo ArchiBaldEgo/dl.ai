@@ -6,7 +6,7 @@ page view рендерит шаблон с initial-снимком (по ?run_id=
 каждого прогона лежит на диске (последние 10): logs/ — список, просмотр/
 скачивание (logs/view/). Просмотр — can_access_test_console, запуск —
 действие action.test_console_run. Тесты выполняются сабпроцессом
-в изолированном test-settings окружении — см. ai/test_console_runner.py.
+в изолированном test-settings окружении — см. ai/runners/console_runner.py.
 """
 
 from django.http import (
@@ -17,7 +17,7 @@ from django.http import (
 )
 from django.template.response import TemplateResponse
 
-from ..test_console_runner import (
+from ai.runners.console_runner import (
     CLASS_TITLES_RU,
     get_latest_run_snapshot,
     get_test_run_snapshot,

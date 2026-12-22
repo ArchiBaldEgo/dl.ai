@@ -11,5 +11,5 @@ action: warn
 
 **Не хардкодь +3 часа**
 
-CLAUDE.md: используй `MOSCOW_TZ` из `ai/constants.py` + `timezone.localtime()`.
+CLAUDE.md: используй `MOSCOW_TZ` из `ai/core/constants.py` + `timezone.localtime()`.
 `timedelta(hours=3)` запрещён.

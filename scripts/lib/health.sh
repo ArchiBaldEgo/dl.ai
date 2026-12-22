@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# health.sh — общие проверки здоровья для deploy.sh / health_check.sh.
+# health.sh — общие проверки здоровья для deploy.sh / scripts/health_check.sh.
 #
 # Подключается через `source`; сам по себе не запускается.
 #

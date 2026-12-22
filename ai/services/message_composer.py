@@ -1,6 +1,6 @@
 """Композиция сообщений для режимов WebSocket-чата (chat/solve/find_error)."""
 
-from ..i18n import get_language_instruction
+from ai.core.i18n import get_language_instruction
 from .prompt_resolver import PromptResolver, get_default_shared_prompt
 
 
@@ -15,7 +15,7 @@ class ModeMessageBuilder:
     @staticmethod
     def _language_requirements(ui_language: str, prog_lng_name: str) -> str:
         """Требования курса к коду (массивы 100, для i8086 — только 8086)."""
-        from ..i18n import get_ui_language_suffix
+        from ai.core.i18n import get_ui_language_suffix
         from .language_requirements import language_requirements
 
         text = language_requirements(

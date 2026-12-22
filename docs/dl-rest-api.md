@@ -463,7 +463,7 @@ Query-параметры:
 
 ## Примечания для проекта DL.AI
 
-- Клиент REST API — `ai/dl_api_client.py` (сессия, таймауты, маппинг ошибок,
+- Клиент REST API — `ai/integrations/dl_api_client.py` (сессия, таймауты, маппинг ошибок,
   `dl_error_response` / `dl_verdict_from_comment`).
 - Поток «Тестирование»: `POST /send-solution` → поллинг
   `POST /get-solution-result` до `isFinished=true` → при необходимости

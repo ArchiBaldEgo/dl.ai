@@ -10,7 +10,7 @@ Usage:
 
 from django.core.management.base import BaseCommand, CommandError
 
-from ai.model_health import (
+from ai.services.model_health import (
     get_model_status_rows,
     is_model_health_refresh_running,
     run_model_health_check,

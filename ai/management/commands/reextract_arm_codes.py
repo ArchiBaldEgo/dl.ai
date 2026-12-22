@@ -22,7 +22,7 @@ import json
 from django.core.management.base import BaseCommand, CommandError
 
 from ai.models import AIModelTestResult, AIModelTestRun
-from ai.arm_runner import _extract_code_from_response
+from ai.runners.arm_runner import _extract_code_from_response
 from ai.services.code_carver import has_language_marker
 
 _NO_EXTRACT_MARK = "Не удалось извлечь код из ответа модели"

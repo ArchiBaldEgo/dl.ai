@@ -11,7 +11,7 @@ from django.template.response import TemplateResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
-from ..constants import CHECK_AI_TITLE, MOSCOW_TZ
+from ai.core.constants import CHECK_AI_TITLE, MOSCOW_TZ
 from ..models import AICheckBatch, AICheckBatchFile
 from ..services.check_ai_archive import is_archive
 from ..services.pangram_client import PangramError, check_text

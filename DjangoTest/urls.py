@@ -14,7 +14,7 @@ from django.urls import path, include
 
 from ai.admin.site import ai_admin_site
 from ai.admin.urls import get_ai_admin_urls
-from ai import check_ai_api
+from ai.api import check_ai as check_ai_api
 from ai.views import (
     get_languages,
     get_topics,

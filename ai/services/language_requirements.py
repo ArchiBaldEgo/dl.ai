@@ -12,7 +12,7 @@ dl.gsu.by падает или возвращает НЕРАСПОЗНАВАЕМ�
   задачи #2606916, очередь 15231484, DelTA4_NIT1).
 
 Подключается к solve-сообщениям И в пакетном прогоне
-(``ai/arm_runner.py::_build_solve_message``), И в чате
+(``ai/runners/arm_runner.py::_build_solve_message``), И в чате
 (``ai/services/message_composer.py::SolveModeBuilder``) — иначе правило
 знает только одна из двух поверхностей (DRY).
 

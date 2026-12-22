@@ -2,7 +2,7 @@
 
 Лаборатория прогоняет production-сборку сообщения (``MessageComposer``,
 ``type=3``) по базе ошибочных программ и считает детерминированные метрики по
-служебной строке ``КОДЫ:`` (``ai/grading.py``). Дополнительные ступени:
+служебной строке ``КОДЫ:`` (``ai/services/grading.py``). Дополнительные ступени:
 фиксер (правит код по списку детектора) и DL-тест исправленного кода.
 
 Модель потоков: ОДИН последовательный worker на прогон (задача → программа →
@@ -24,20 +24,20 @@ import uuid
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
-from .arm_runner import (
+from ai.runners.arm_runner import (
     _clean_model_text,
     _extract_model_response,
     _extract_prompt_tokens,
     _is_model_error,
     _test_solution_on_dl,
 )
-from .dl_api_client import (
+from ai.integrations.dl_api_client import (
     DLUnauthorizedError,
     dl_failure_reason_from_comment,
     dl_verdict_from_comment,
 )
-from .grading import aggregate_error_code_metrics, compare_error_codes, parse_error_codes
-from .models import (
+from ai.services.grading import aggregate_error_code_metrics, compare_error_codes, parse_error_codes
+from ai.models import (
     AIRequestLog,
     FindErrorCase,
     FindErrorCaseGroup,
@@ -45,12 +45,12 @@ from .models import (
     PromptLabResult,
     PromptLabRun,
 )
-from .model_clients.history import ConversationHistory
-from .model_health import get_runtime_model_handlers, is_arm_solve_model
-from .services.auth import get_user_identity_for_log
-from .services.dl_test_data import fetch_failed_test_data
-from .services.find_error_catalog import build_eval_suffix
-from .services.find_error_repair import (
+from ai.model_clients.history import ConversationHistory
+from ai.services.model_health import get_runtime_model_handlers, is_arm_solve_model
+from ai.services.auth import get_user_identity_for_log
+from ai.services.dl_test_data import fetch_failed_test_data
+from ai.services.find_error_catalog import build_eval_suffix
+from ai.services.find_error_repair import (
     _code_fence,
     build_repair_message,
     detector_error_text,
@@ -58,7 +58,7 @@ from .services.find_error_repair import (
     is_noop,
     labels_error_text,
 )
-from .services.message_composer import MessageComposer
+from ai.services.message_composer import MessageComposer
 from asgiref.sync import async_to_sync
 
 logger = logging.getLogger(__name__)
@@ -267,7 +267,7 @@ def run_scope_names(run: PromptLabRun) -> tuple[str, str]:
 
 def _raw_unknown_codes(raw_text: str) -> list[int]:
     """Числа из последней строки КОДЫ, которых нет в каталоге."""
-    from .services.find_error_catalog import valid_error_codes
+    from ai.services.find_error_catalog import valid_error_codes
 
     allowed = valid_error_codes()
     matches = list(re.finditer(r"^\s*коды\s*:\s*(.+?)\s*$", raw_text or "", re.IGNORECASE | re.MULTILINE))
@@ -286,7 +286,7 @@ def _resolve_prompt(prompt_id):
     ``prompt_id`` пустой/None — только общий промпт режима. Строка
     ``shared_<pk>`` допустима: так же работает production-резолвер.
     """
-    from .models import SharedPrompt
+    from ai.models import SharedPrompt
 
     base = SharedPrompt.objects.filter(mode="find_error").first()
     base_text = (base.prompt_text_ru if base is not None else "") or ""
@@ -370,7 +370,7 @@ def start_prompt_lab_run(
     prompt, prompt_name, prompt_text, base_text, prompt_snapshot_id = _resolve_prompt(prompt_id)
 
     if pipeline != PromptLabRun.PIPELINE_DETECT:
-        from .services.find_error_repair import load_repair_prompt
+        from ai.services.find_error_repair import load_repair_prompt
 
         # Язык прогона определяется кейсами (страница фильтрует их по языку).
         fixer_extension = (cases[0].group.file_extension or ".mpc").strip().lower()
@@ -388,7 +388,7 @@ def start_prompt_lab_run(
             in {"1", "true", "yes", "on"}
         )
         if worker_enabled:
-            from .services.job_queue import worker_alive
+            from ai.services.job_queue import worker_alive
 
             # Нет живого worker (не запущен/упал) — не оставляем run в очереди.
             requested_executor = "worker" if worker_alive() else "inline"
@@ -455,7 +455,7 @@ def start_prompt_lab_run(
         "session_id": session_id,
     }
     if run.executor == PromptLabRun.EXECUTOR_WORKER:
-        from .services.job_queue import enqueue
+        from ai.services.job_queue import enqueue
 
         if enqueue(payload):
             return run

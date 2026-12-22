@@ -5,13 +5,13 @@
 """
 
 from ai.models import EmailSubscriptionTypes, UpdateLog, AuthorAlias, canonical_author_map
-from ai.email import (
+from ai.integrations.email import (
   get_subscribed_users,
   is_user_subscribed,
   send_email_message_dl,
   get_email_of_user
 )
-from ai.debug import not_debug_only
+from ai.core.debug import not_debug_only
 
 
 import logging
@@ -114,7 +114,7 @@ def send_tasks_notifications() -> None:
         
         # Если не подписан -> не высылаем
         if not is_user_subscribed(developer, EmailSubscriptionTypes.WEEKLY_TASKS_REPORT):
-          return
+          continue
         
         email_subject = "Еженедельное напоминание о незакрытых заданиях"
         email_text = f"У вас ({_claimant_display(developer)}) есть незакрытые задачи:"
@@ -140,7 +140,7 @@ def send_tasks_notifications() -> None:
 
 @not_debug_only
 def send_task_assign_notification(task, assigned_to, assigned_by) -> None:
-  from ai.email import send_email_message_dl, get_email_of_user
+  from ai.integrations.email import send_email_message_dl, get_email_of_user
   from ai.services.user_directory import display_name_for_user
   from ai.admin.tasks import _claimant_display
   

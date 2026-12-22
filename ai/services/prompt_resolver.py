@@ -2,7 +2,7 @@
 
 from asgiref.sync import sync_to_async
 
-from ..i18n import get_localized_name
+from ai.core.i18n import get_localized_name
 
 
 def parse_shared_prompt_id(prompt_id) -> int | None:

@@ -1715,7 +1715,7 @@ var localization = {
         docsTranslationFailed: "Перевод на этот язык временно недоступен — показана русская версия.",
         // Суффикс статистики моделей (раскрытый список селектора).
         statSeconds: "с",
-        // Маркер shared-промпта — JS-зеркало _SHARED_PROMPT_PREFIX из ai/i18n.py.
+        // Маркер shared-промпта — JS-зеркало _SHARED_PROMPT_PREFIX из ai/core/i18n.py.
         sharedPrefix: "[Общий]",
         // Кнопка «Тестирование» — отправка кода модели в DL (страница «Реши задачу»).
         dlTestButton: "Тестирование",
@@ -1866,7 +1866,7 @@ var localization = {
         docsTranslationFailed: "This language is temporarily unavailable — showing the Russian version.",
         // Model stats suffix (expanded selector list).
         statSeconds: "s",
-        // Mirror of _SHARED_PROMPT_PREFIX from ai/i18n.py.
+        // Mirror of _SHARED_PROMPT_PREFIX from ai/core/i18n.py.
         sharedPrefix: "[Shared]",
         // «Testing» button — submit the model's code to DL («Реши задачу» page).
         dlTestButton: "Testing",
@@ -2015,7 +2015,7 @@ var localization = {
         docsTranslationFailed: "Cette langue est temporairement indisponible — la version russe est affichée.",
         // Suffixe statistiques des modèles (liste déroulante ouverte).
         statSeconds: "s",
-        // Miroir de _SHARED_PROMPT_PREFIX de ai/i18n.py.
+        // Miroir de _SHARED_PROMPT_PREFIX de ai/core/i18n.py.
         sharedPrefix: "[Partagé]",
         // Bouton « Test » — envoi du code du modèle vers DL (page « Реши задачу »).
         dlTestButton: "Test",

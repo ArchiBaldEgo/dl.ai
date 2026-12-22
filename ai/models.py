@@ -4,8 +4,8 @@ from django.db import models
 from django.db.models.functions import Upper
 from django.utils import timezone
 
-from .check_ai_results import is_suspicious_result
-from .i18n import get_localized_name, get_localized_text
+from ai.core.check_ai_results import is_suspicious_result
+from ai.core.i18n import get_localized_name, get_localized_text
 
 """Модели данных AI-приложения.
 
@@ -456,7 +456,7 @@ class SharedPrompt(models.Model):
     )
 
     def __str__(self):
-        from .i18n import get_shared_prompt_prefix
+        from ai.core.i18n import get_shared_prompt_prefix
         prefix = get_shared_prompt_prefix('')
         name = get_localized_name(self, '', 'prompt_name')
         return f"{prefix} {name}"
@@ -1507,7 +1507,7 @@ class AIAppSettings(models.Model):
 class AIModelHealthRun(models.Model):
     """Один прогон проверки доступности всех AI-моделей за конкретную дату.
 
-    Запускается планировщиком в ai/model_health.py (ежедневно в 04:00 МСК).
+    Запускается планировщиком в ai/services/model_health.py (ежедневно в 04:00 МСК).
     Содержит сводный статус и временные метки начала/окончания.
     """
     STATUS_RUNNING = "running"
@@ -1894,7 +1894,7 @@ class AIDevTaskDeveloperGrant(models.Model):
 class AIAdminGroupPermission(models.Model):
     """Один ключ доступа, выдающийся группам «Групп доступа» (AIAccessGroup).
 
-    Ключи сидируются миграцией (см. ai/constants.py). Разделы секций — для
+    Ключи сидируются миграцией (см. ai/core/constants.py). Разделы секций — для
     группировки чекбоксов на странице «Группы доступа»: page — вкладки
     админки, docs — главы документации, action — действия на страницах.
     """
@@ -1987,7 +1987,7 @@ class AICourseTreeCache(models.Model):
 class AIModelTestRun(models.Model):
     """A persisted ARM multi-model run.
 
-    The in-memory job dict in ``ai/arm_runner.py`` is still used for live
+    The in-memory job dict in ``ai/runners/arm_runner.py`` is still used for live
     progress, but this model is the source of truth for completed runs and
     powers the per-model / per-topic summary tables. ``run_type`` distinguishes
     the single-prompt find-error runner (``single``) from the batch-over-tasks
@@ -2592,7 +2592,7 @@ class AIWizardSeen(models.Model):
     Одна строка на (пользователь, scope): тур для страницы «chat»/«solve»/
     «find_error» или админки («admin», «admin_arm_solve», «admin_model_status»).
     Показывать заново, когда нет строки или version меньше WIZARD_VERSION
-    (ai/constants.py) — так изменённые тексты тура показываются всем ещё раз.
+    (ai/core/constants.py) — так изменённые тексты тура показываются всем ещё раз.
     Решение «показывать ли» принимает ai/services/onboarding.py.
     """
 
@@ -2646,7 +2646,8 @@ class AIUserModel(models.Model):
 
     Поля model_key НЕ попадают в глобальный реестр моделей
     (ai/model_clients/registry.py) — поэтому такие модели не участвуют в
-    health-check, ARM-прогонах и общей статистике.
+    ARM-прогонах и общей статистике. В health-check и «Состоянии моделей» они
+    участвуют отдельно (ключ ``User_<pk>``, см. ai/services/model_health.py).
     """
 
     PROVIDER_OPENAI = "openai"

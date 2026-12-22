@@ -76,7 +76,7 @@ class AiConfig(AppConfig):
         if os.getenv("AI_DISABLE_HEALTH_SCHEDULER", "").strip().lower() in {"1", "true", "yes", "on"}:
             return
 
-        from .model_health import start_model_health_scheduler
+        from ai.services.model_health import start_model_health_scheduler
         # The scheduler thread performs the first health check immediately (in
         # its own daemon thread, so it never blocks app startup) and then waits
         # for the next 04:00 MSK window. No synchronous warm-up is needed here.

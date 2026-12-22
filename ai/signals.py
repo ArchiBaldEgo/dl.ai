@@ -19,7 +19,7 @@ from django.db.models.signals import m2m_changed, post_save, post_delete
 from django.dispatch import receiver
 
 
-from ai.debug import not_debug_only 
+from ai.core.debug import not_debug_only
 from ai.models import (
     AIAccessGroup,
     AIAdminGroupPermission,
@@ -160,7 +160,7 @@ def _on_new_update_log(sender, instance, created, **kwargs):
 def _invalidate_available_models_cache(sender, **kwargs):
     """Сбрасывает кеш списка доступных моделей при изменении AIModelAvailability."""
     from django.core.cache import cache
-    from .constants import AI_CACHE_KEY_PREFIX
+    from ai.core.constants import AI_CACHE_KEY_PREFIX
     cache.delete(f"{AI_CACHE_KEY_PREFIX}:available_models")
 
 
@@ -169,7 +169,7 @@ def _invalidate_available_models_cache(sender, **kwargs):
 def _invalidate_education_title_maps_cache(sender, **kwargs):
     """Сбрасывает кеш справочника «id → название» при правке DLEducationName."""
     from django.core.cache import cache
-    from .constants import AI_CACHE_KEY_PREFIX
+    from ai.core.constants import AI_CACHE_KEY_PREFIX
     cache.delete(f"{AI_CACHE_KEY_PREFIX}:education_title_maps")
 
 
@@ -185,7 +185,7 @@ def _invalidate_all_access_keys_cache(sender, **kwargs):
     кэш (тот же набор у суперюзера лежит и на инстансе request.user).
     """
     from django.core.cache import cache
-    from .constants import AI_CACHE_KEY_PREFIX
+    from ai.core.constants import AI_CACHE_KEY_PREFIX
     cache.delete(f"{AI_CACHE_KEY_PREFIX}:all_access_keys")
     from .admin.permissions import bump_access_keys_epoch
 

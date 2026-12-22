@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 import requests
 from django.test import SimpleTestCase
 
-from .services.pangram_client import PangramError, check_text
+from ai.services.pangram_client import PangramError, check_text
 
 
 def _response(payload=None, status=200):

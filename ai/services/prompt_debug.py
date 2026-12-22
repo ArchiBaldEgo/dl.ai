@@ -8,7 +8,7 @@
 * запись дополнений в промпт (``commit_prompt_additions``) — append-only,
   под ``select_for_update`` и с ACL ``can_edit_prompt``.
 
-Раннер (``ai/arm_runner.py``) только оркестрирует: спрашивает редактора,
+Раннер (``ai/runners/arm_runner.py``) только оркестрирует: спрашивает редактора,
 вызывает коммит, складывает отчёт в ``AIModelTestResult.prompt_debug``.
 Бизнес-логики правки промпта в раннере нет (CLAUDE.md, SRP/DRY).
 """
@@ -19,7 +19,7 @@ import re
 
 from django.db import transaction
 
-from ..i18n import get_localized_name, get_localized_text
+from ai.core.i18n import get_localized_name, get_localized_text
 from ..models import Prompt
 
 #: Заголовок блока дополнений в тексте промпта (добавляется один раз).

@@ -21,7 +21,7 @@ import time
 
 from django.core.management.base import BaseCommand
 
-from ai.dl_api_client import fetch_user_education
+from ai.integrations.dl_api_client import fetch_user_education
 from ai.models import ExternalDLAccount
 
 # Ключи DL-ответа → поля модели. Пустое значение не затирает старое (если

@@ -23,7 +23,7 @@ from django.db.models import Count
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
-from ..constants import (
+from ai.core.constants import (
     BUILTIN_GROUP_DEVELOPER,
     BUILTIN_GROUP_PROMPT_DEV,
 )

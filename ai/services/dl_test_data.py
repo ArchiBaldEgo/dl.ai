@@ -78,9 +78,9 @@ def fetch_failed_test_data(session_id, queue_id, comment="") -> list[dict]:
     проверка не завершена, ошибка DL). Ошибки не поднимаются: данные теста
     — дополнение к отчёту, а не условие прогона.
     """
-    # Ленивый импорт: тесты патчат ``ai.dl_api_client.*`` — импорт в момент
+    # Ленивый импорт: тесты патчат ``ai.integrations.dl_api_client.*`` — импорт в момент
     # вызова видит подменённые функции (как и раньше в arm_runner).
-    from ..dl_api_client import (
+    from ai.integrations.dl_api_client import (
         dl_failed_test_number_from_comment,
         get_failed_tests_from_dl,
         get_test_data_from_dl,

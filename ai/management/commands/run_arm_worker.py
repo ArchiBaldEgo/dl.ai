@@ -31,7 +31,7 @@ class Command(BaseCommand):
         parser.add_argument("--once", action="store_true", help="Взять одно задание и выйти.")
 
     def _ordered_models(self, model_keys):
-        from ai.model_health import get_runtime_model_handlers, is_arm_solve_model
+        from ai.services.model_health import get_runtime_model_handlers, is_arm_solve_model
 
         handlers = get_runtime_model_handlers()
         models = []
@@ -47,7 +47,7 @@ class Command(BaseCommand):
         return models
 
     def _execute(self, payload):
-        from ai.arm_runner import (
+        from ai.runners.arm_runner import (
             _jobs,
             _jobs_lock,
             _make_batch_job,
@@ -126,7 +126,7 @@ class Command(BaseCommand):
             logger.warning("ARM worker: восстановлено заданий: %s", requeued)
         # Прогоны, потерянные при прошлом рестарте (нет ни в Redis, ни heartbeat),
         # помечаем failed сразу, не дожидаясь, пока пользователь откроет страницу.
-        from ai.arm_runner import reap_lost_worker_runs
+        from ai.runners.arm_runner import reap_lost_worker_runs
 
         reaped = reap_lost_worker_runs(QUEUE)
         if reaped:

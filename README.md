@@ -20,19 +20,82 @@ Django + Channels (ASGI, Daphne). UI and API live under `/ai/...`; доступ 
 
 ## Документация
 
+- [Вся документация одним файлом (DOCX.md)](docs/DOCX.md)
 - [Инструкция для пользователя](docs/DOCX.md#инструкция-для-пользователя)
+- [Инструкция для разработчика промптов](docs/DOCX.md#инструкция-для-разработчика-промптов)
 - [Инструкция для тестера](docs/DOCX.md#инструкция-для-тестера)
 - [Инструкция для системного администратора](docs/DOCX.md#инструкция-для-системного-администратора)
 - [Инструкция для суперадмина](docs/DOCX.md#инструкция-для-суперадмина)
 - [Инструкция для разработчика](docs/DOCX.md#инструкция-для-разработчика) / [подробная техническая документация](docs/Документация%20для%20разработчика.md)
+- DOCX-копии инструкций: [пользователя](docs/Документация%20для%20пользователя.docx), [тестера](docs/Документация%20для%20тестера.docx), [системного администратора](docs/Документация%20для%20сисадмина.docx), [суперюзера](docs/Документация%20для%20суперюзера.docx)
 - [База данных: что, где и как устроено](docs/БД.md)
 - [Разработчику препромпта «В чём ошибка»](docs/find_error_prompt.md)
+- [Промпт фиксера C-МПА (массивы)](docs/prompts/find_error_cmpa_arrays.ru.txt) / [промпт фиксера C-МПА](docs/prompts/find_error_repair_cmpa.ru.txt)
 - [ТЗ промпт-инженера: ARM](docs/tz_prompt_engineer_arm.md)
 - [Рекомендации по железу для LLM](docs/llm_hardware_recommendations.md)
 - [Путь новичка: запуск с нуля (WSL2 + Docker)](docs/getting_started.md)
 - [Bot pool (Web DeepSeek)](docs/web_deepseek_bot.md)
+- [Check AI: HTTP API для интеграции с DL](docs/CHECK_AI_API.md)
+- [DL REST API: справочник](docs/dl-rest-api.md) / [OpenAPI-спека JSON](docs/dl-rest-api.json)
+- [Десять идей оптимизации](docs/десять_идей_оптимизации.md)
 - [Запуск на сервере](DEPLOY.md)
 - [Авто-мерж PR и деплой](docs/github-automation.md)
+
+## Структура проекта
+
+```
+ai/                         Django-приложение (app label `ai`)
+  core/                     инфраструктура: constants, env_mode, debug, http_utils, i18n,
+                            metrics, throttling, check_ai_results
+  auth/                     внешняя аутентификация: middleware (ExternalAuthMiddleware,
+                            CsrfSessionFallbackMiddleware), external (DLSID → dl.gsu.by),
+                            account, backends
+  integrations/             клиенты внешних систем: dl_api_client (DL REST API + вердикты),
+                            email
+  api/                      HTTP API «Check AI» для серверной интеграции с DL
+  services/                 бизнес-логика: model_caller, message_composer, prompt_resolver,
+                            model_health, model_stats, task_registry, task_language_status,
+                            dl_course_tree, dl_test_data, solution_cache, code_carver, grading,
+                            find_error_*, check_ai_*, user_models, user_directory, user_search,
+                            guest_access, file_upload, job_queue, onboarding, docs, token_usage...
+  runners/                  фоновые раннеры: arm_runner, prompt_lab_runner, console_runner
+  model_clients/            registry, _base (BotPoolClient-протокол), config, exceptions,
+                            history, web_deepseek, web_kimi, groq, openrouter, sambanova, ollama
+  admin/                    кастомная админка /ai/admin/: site, urls, permissions, models,
+                            arm, prompt_lab, check_ai, batch_check, request_logs, tasks,
+                            model_status, test_console, updates, access_groups, user_models...
+  tests/                    тесты по доменам (test_auth, test_chat, test_arm, test_admin,
+                            test_check_ai_*, test_models_health...) + helpers.py
+  management/commands/      scheduler, run_arm_worker, run_prompt_lab_worker,
+                            run_check_ai_worker, check_models_health, sync_update_log,
+                            translate_prompts, import_find_error_cases...
+  migrations/               миграции БД
+  templates/ai/             клиентские страницы (chat, decide-task, find-error, my_models,
+                            _top_panel и др.)
+  templates/admin/ai/       кастомные страницы админки (ARM, Prompt Lab, Check AI, журнал,
+                            таски, модель-статус, тест-консоль...)
+  templatetags/             шаблонные теги
+  models.py, views.py, urls.py, consumers.py, routing.py, serializers.py, signals.py, apps.py
+                            стандартные точки входа Django
+DjangoTest/                 Django-конфиг: settings, test_settings, urls, asgi, wsgi
+WebPools/                   общий код бот-пулов DeepSeek (:3000) и Kimi (:3001):
+                            api/ (server, botManager), sites/ (deepseek.js, kimi.js),
+                            worker/ (bot.js, core, modules, utils), tests/
+WebDeepseek/, WebKimi/      runtime-профили Chrome bot-{1,2,3} и логи пулов (в git не хранятся)
+WebKimi/seed.js             ручной засев Chrome-профиля Kimi
+static/                     статика проекта (стоковые файлы Django admin не дублируются)
+scripts/                    deploy.sh, deploy_if_changed.sh, health_check.sh, lib/health.sh,
+                            backup_runner.sh, notify.sh, check_dl_test_data.py, hooks/, systemd/
+docs/                       документация (DOCX.md, БД.md, CHECK_AI_API.md,
+                            Документация для разработчика.md, dl-rest-api.md/json, prompts/...)
+db_import/                  папка обмена дампами БД
+nginx/                      конфиг reverse-proxy
+.github/workflows/          PR-проверки, gate, деплой
+Dockerfile                  multi-stage: web, scheduler, workers, pools (Node + Chromium)
+docker-compose.yml          web, scheduler, db, redis, redis-channels, nginx,
+                            deepseek-pool, kimi-pool, prompt-lab-worker, arm-worker,
+                            check-ai-worker
+```
 
 ## Разграничение доступа к промптам (Prompt ACL)
 
@@ -66,7 +129,7 @@ docker compose --env-file .env exec -T web python manage.py shell -c "from djang
 
 Один комплект Docker обслуживает и локальный запуск, и прод: отдельных
 override-файлов и локальных флагов не нужно. Режим определяется автоматически
-по единому правилу (`ai/env_mode.py`): **есть прокси в `.env` → prod; прокси
+по единому правилу (`ai/core/env_mode.py`): **есть прокси в `.env` → prod; прокси
 пуст/отсутствует → локальный запуск**.
 
 1. Установите Docker и войдите в группу:

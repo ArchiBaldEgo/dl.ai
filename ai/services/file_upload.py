@@ -27,7 +27,7 @@ from xml.etree import ElementTree
 from django.conf import settings
 from django.core.cache import cache
 
-from ..constants import AI_CACHE_KEY_PREFIX
+from ai.core.constants import AI_CACHE_KEY_PREFIX
 from ..model_clients import registry
 from .user_models import find_user_model
 
@@ -189,7 +189,7 @@ def _reject_active_content(reader):
             if key in root:
                 raise FileValidationError("file_active_content")
         names = root.get("/Names")
-        if names is not None and "/EmbeddedFiles" in names:
+        if names is not None and ("/EmbeddedFiles" in names or "/JavaScript" in names):
             raise FileValidationError("file_active_content")
         acro = root.get("/AcroForm")
         if acro is not None and "/XFA" in acro:
@@ -198,6 +198,13 @@ def _reject_active_content(reader):
         # Только страницы, которые реально уйдут в модель: активное содержимое
         # дальше лимита страниц не попадает в извлечённый текст.
         for page in reader.pages[:50]:
+            for page_key in ("/AA", "/OpenAction"):
+                try:
+                    present = page_key in page
+                except TypeError:
+                    present = page.get(page_key) is not None
+                if present:
+                    raise FileValidationError("file_active_content")
             annots = page.get("/Annots")
             if not annots:
                 continue
@@ -270,17 +277,21 @@ def _open_zip(data):
         archive = zipfile.ZipFile(BytesIO(data))
     except zipfile.BadZipFile as exc:
         raise FileValidationError("file_bad") from exc
-    infos = archive.infolist()
-    if len(infos) > _MAX_ZIP_ENTRIES:
-        raise FileValidationError("file_bad")
-    total = 0
-    for info in infos:
-        total += int(info.file_size or 0)
-        if total > _MAX_ZIP_TOTAL:
+    try:
+        infos = archive.infolist()
+        if len(infos) > _MAX_ZIP_ENTRIES:
             raise FileValidationError("file_bad")
-        compressed = int(info.compress_size or 0)
-        if compressed and int(info.file_size or 0) / compressed > _MAX_ZIP_RATIO:
-            raise FileValidationError("file_bad")
+        total = 0
+        for info in infos:
+            total += int(info.file_size or 0)
+            if total > _MAX_ZIP_TOTAL:
+                raise FileValidationError("file_bad")
+            compressed = int(info.compress_size or 0)
+            if compressed and int(info.file_size or 0) / compressed > _MAX_ZIP_RATIO:
+                raise FileValidationError("file_bad")
+    except Exception:
+        archive.close()
+        raise
     return archive
 
 
@@ -326,7 +337,12 @@ def _validate_docx(name, data):
 
 def _validate_xlsx(name, data):
     archive = _open_zip(data)  # те же zip-бомб-гейты, что и у DOCX
-    archive.close()
+    try:
+        lowered = {entry.lower() for entry in archive.namelist()}
+        if any(entry.endswith("vbaproject.bin") for entry in lowered):
+            raise FileValidationError("file_active_content")
+    finally:
+        archive.close()
     try:
         from openpyxl import load_workbook
     except ImportError as exc:  # pragma: no cover - зависимость в requirements

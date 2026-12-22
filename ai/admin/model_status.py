@@ -5,9 +5,9 @@ from django.http import HttpResponseForbidden, HttpResponseNotAllowed, JsonRespo
 from django.template.response import TemplateResponse
 from django.utils import timezone
 
-from ..constants import MOSCOW_TZ
+from ai.core.constants import MOSCOW_TZ
 from ..model_clients.registry import IMPLEMENTED_CAPABILITIES
-from ..model_health import (
+from ai.services.model_health import (
     get_available_model_options,
     get_health_window_date,
     get_model_status_rows,

@@ -22,7 +22,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from ai.dl_api_client import (
+from ai.integrations.dl_api_client import (
     DLApiError,
     fetch_task_info,
     fetch_task_solution,

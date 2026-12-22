@@ -47,7 +47,7 @@ docker compose up -d --build
 # → http://localhost:8000/ai/
 ```
 
-Прокси в `.env` не заданы → по правилу `ai/env_mode.py` «пустой прокси →
+Прокси в `.env` не заданы → по правилу `ai/core/env_mode.py` «пустой прокси →
 локально» контейнер сам стартует с `DEBUG=1`, авто-логином dev_admin (без
 DLSID), migrate+collectstatic на старте и выключенным скедулером свитков.
 
@@ -56,7 +56,7 @@ DLSID), migrate+collectstatic на старте и выключенным ске
 - `DB_NAME=dl_ai`, `DB_HOST=db`, `DB_PORT=5432` (сервис `db` создаётся
   с `POSTGRES_*` из `DB_USER`/`DB_PASSWORD`/`DB_NAME`);
 - `EXTERNAL_AUTH_API_URL` → `https://dl.gsu.by/restapi/get-user-info`,
-  кука `DLSID` (`ai/external_auth.py`);
+  кука `DLSID` (`ai/auth/external.py`);
 - `DEBUG` выводится из наличия прокси; куки-домен — только на проде;
 - `REDIS_URL` пустой → Django fallback на LocMemCache (однопроцессный dev);
 - `OLLAMA_HOST` → без переменной дефолт `http://localhost:11434` (локальный

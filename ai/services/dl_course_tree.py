@@ -20,8 +20,8 @@ import logging
 
 from django.core.cache import cache
 
-from .. import dl_api_client
-from ..constants import AI_CACHE_KEY_PREFIX
+from ai.integrations import dl_api_client
+from ai.core.constants import AI_CACHE_KEY_PREFIX
 
 logger = logging.getLogger(__name__)
 

@@ -196,7 +196,7 @@ def _update_tree_path(solution, *, session_id=None, course_id=None):
     if not session_id or not course_id:
         return
     try:
-        from ..dl_api_client import fetch_task_info
+        from ai.integrations.dl_api_client import fetch_task_info
         data = fetch_task_info(
             solution.task_node_id, session_id=session_id,
             remove_html_tags=True, course_id=course_id,
@@ -223,7 +223,7 @@ def record_result(queue_id, comment, *, finished=True):
     if solution is None:
         return None, None, False
 
-    from ..dl_api_client import DL_VERDICT_FAILED, DL_VERDICT_SOLVED, dl_verdict_from_comment
+    from ai.integrations.dl_api_client import DL_VERDICT_FAILED, DL_VERDICT_SOLVED, dl_verdict_from_comment
 
     dl_verdict = dl_verdict_from_comment(comment)
     solution.verdict = (

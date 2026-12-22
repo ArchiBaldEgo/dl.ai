@@ -20,7 +20,7 @@ from django.template.response import TemplateResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from ..constants import MOSCOW_TZ
+from ai.core.constants import MOSCOW_TZ
 from ..models import AIDLApiRequest, ExternalDLAccount
 from .permissions import can_access_dl_api_requests
 from .site import ai_admin_site

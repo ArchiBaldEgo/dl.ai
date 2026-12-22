@@ -37,7 +37,7 @@ from django.db.models import (
 from django.db.models.functions import Coalesce, NullIf, TruncDay
 from django.utils import timezone
 
-from ..constants import MOSCOW_TZ
+from ai.core.constants import MOSCOW_TZ
 from .msk_time import msk_day_bounds, parse_date  # noqa: F401 (реэкспорт)
 from .user_search import flat_user_q
 

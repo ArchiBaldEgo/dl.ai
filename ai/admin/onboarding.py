@@ -9,7 +9,7 @@
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 
-from ..constants import CHECK_AI_ADMIN_PATH, WIZARD_VERSION
+from ai.core.constants import CHECK_AI_ADMIN_PATH, WIZARD_VERSION
 from ..services.onboarding import (
     MARK_URL_ADMIN,
     record_wizard_seen,

@@ -22,7 +22,7 @@ from django.http import HttpResponse, HttpResponseForbidden, HttpResponseNotAllo
 from django.shortcuts import get_object_or_404
 from django.template.response import TemplateResponse
 
-from ..arm_runner import (
+from ai.runners.arm_runner import (
     cancel_arm_run,
     get_arm_run_snapshot,
     get_latest_batch_run_snapshot,
@@ -34,8 +34,8 @@ from ..arm_runner import (
 )
 from ..services.dl_course_tree import DlCourseTreeError, load_course_tree
 from ..services.dl_test_data import fetch_failed_test_data, parse_dl_test_data
-from ..dl_api_client import dl_failed_test_number_from_comment
-from ..model_health import (
+from ai.integrations.dl_api_client import dl_failed_test_number_from_comment
+from ai.services.model_health import (
     get_arm_solve_model_options,
     get_health_window_date,
 )
@@ -47,7 +47,7 @@ from ..models import (
     Task,
     Topic,
 )
-from ..http_utils import resolve_dl_session_id
+from ai.core.http_utils import resolve_dl_session_id
 from ..serializers import (
     arm_prompt_binding as serialize_arm_prompt_binding,
     topic as serialize_topic,
@@ -65,7 +65,7 @@ from ..services.task_language_status import (
     refresh_statuses,
     statuses_for_nodes,
 )
-from ..constants import AI_CACHE_KEY_PREFIX, DL_DEFAULT_COURSE_ID
+from ai.core.constants import AI_CACHE_KEY_PREFIX, DL_DEFAULT_COURSE_ID
 from .permissions import can_access_arm, can_edit_prompt, is_superuser_user
 
 # Жёсткий потолок окна raw_response за один запрос body-эндпоинта (символов):
@@ -104,8 +104,8 @@ def _resolve_active_course_id_for_session(session_id):
     удалось определить. Используется как ARM-страницей, так и send_solution_view
     (единая логика резолва courseId для REST send-solution).
     """
-    from ..external_auth import fetch_external_user_info
-    from ..dl_api_client import ensure_course_session
+    from ai.auth.external import fetch_external_user_info
+    from ai.integrations.dl_api_client import ensure_course_session
     from ..models import AIModelTestRun
 
     if not session_id:
@@ -206,7 +206,7 @@ def _fetch_delta_options() -> list[dict]:
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
-    from ..dl_api_client import fetch_deltas
+    from ai.integrations.dl_api_client import fetch_deltas
 
     options = fetch_deltas()
     cache.set(cache_key, options, 300)
@@ -293,7 +293,7 @@ def _render_arm_solve_page(request, *, run_type):
     if course_error and not error_message:
         error_message = course_error
 
-    from ..http_utils import safe_relative_url
+    from ai.core.http_utils import safe_relative_url
     arm_back_url = safe_relative_url(request.session.get("ai_testpanel_back_url"), "/")
 
     # Селектор «Язык программирования»: расширение выводится из языка

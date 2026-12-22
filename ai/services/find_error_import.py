@@ -26,7 +26,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from ..dl_api_client import (
+from ai.integrations.dl_api_client import (
     DLApiError,
     fetch_node_tree,
     fetch_task_info,
@@ -144,6 +144,10 @@ def safe_extract_zip(data: bytes, dest: Path) -> None:
         mode = (info.external_attr >> 16) & 0o170000
         if mode == 0o120000:
             raise FindErrorImportError(f"Симлинк в архиве запрещён: {info.filename}")
+        if mode not in (0, 0o100000):
+            raise FindErrorImportError(
+                f"Специальный файл в архиве запрещён: {info.filename}"
+            )
         if _is_ignored_zip_entry(name):
             continue
         suffix = Path(name).suffix.lower()
@@ -404,7 +408,10 @@ def upsert_case(*, group, case_ref, name, code, labels, user):
         )
         created = 1
     else:
-        code_changed = existing.source_hash != digest
+        # Смена только меток не должна сбрасывать baseline DL-проверки.
+        old_code = (existing.code or "").strip()
+        new_code = (code or "").strip()
+        code_changed = old_code != new_code
         # Импорт без разметки не должен затирать уже размеченный кейс.
         if labels is None and existing.labels_status == "known":
             values["labels_status"] = "known"

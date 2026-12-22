@@ -17,8 +17,8 @@ from django.utils.html import strip_tags
 from django.utils.http import urlencode
 from django.views.decorators.http import require_POST
 
-from ..constants import DL_DEFAULT_COURSE_ID, MOSCOW_TZ
-from ..dl_api_client import (
+from ai.core.constants import DL_DEFAULT_COURSE_ID, MOSCOW_TZ
+from ai.integrations.dl_api_client import (
     DLApiError,
     DLApiUnavailable,
     DLForbiddenError,
@@ -28,7 +28,7 @@ from ..dl_api_client import (
     dl_error_response,
     fetch_task_info,
 )
-from ..http_utils import resolve_dl_session_id
+from ai.core.http_utils import resolve_dl_session_id
 from ..models import (
     AIModelTestResult,
     AIModelTestRun,
@@ -40,9 +40,9 @@ from ..models import (
     PromptLabRun,
     Task,
 )
-from ..prompt_lab_runner import run_scope_names
+from ai.runners.prompt_lab_runner import run_scope_names
 from ..templatetags.ai_duration import format_human_duration
-from ..model_health import get_runtime_model_handlers
+from ai.services.model_health import get_runtime_model_handlers
 from ..services.education_backfill import schedule_education_backfill
 from ..services.education_directory import (
     education_title_maps,
@@ -1097,7 +1097,7 @@ def admin_lab_snapshot_view(request, log_id):
     if log is None or not _is_lab_run_log(log):
         return JsonResponse({"error": "not-found"}, status=404)
 
-    from ..prompt_lab_runner import get_prompt_lab_snapshot
+    from ai.runners.prompt_lab_runner import get_prompt_lab_snapshot
     from ..services.find_error_catalog import get_error_catalog
 
     run_hex = _lab_run_id_from_log(log)
@@ -1673,7 +1673,7 @@ def _build_batch_log_snapshot(log):
     что потребляет JS мини-таблицы в /arm/solve/. Возвращает None, если
     прогон/результаты не найдены (тогда детал отрисуется как обычный
     текстовый лог)."""
-    from ..arm_runner import (
+    from ai.runners.arm_runner import (
         _attach_log_lines,
         _batch_results_from_db,
         _build_batch_report,
@@ -1699,7 +1699,7 @@ def _build_batch_log_snapshot(log):
     # Журнал прогона (сбои модели и повторы) — из сохранённого отчёта.
     report = _attach_log_lines(report, (test_run.report or {}).get("log_lines"))
     # Карточка «Прогон» (время) — та же, что на /arm/solve/.
-    from ..arm_runner import _attach_run_meta
+    from ai.runners.arm_runner import _attach_run_meta
     # Прогон на паузе ТОЖЕ не завершён — цифры промежуточные (живой поллинг
     # на фронте стартует и для paused). Раньше пауза считалась «финалом»:
     # плашки «цифры промежуточные» не было, хотя прогон не закончился.
@@ -2275,7 +2275,7 @@ def _rerun_arm_batch(request, log):
     новый batch через ``start_batch_solve_run`` с session_id текущего юзера.
     """
     from ..models import AIModelTestRun, AIModelTestResult, Prompt
-    from ..arm_runner import start_batch_solve_run
+    from ai.runners.arm_runner import start_batch_solve_run
     from ..services.task_registry import EXTENSION_TO_LANG, extension_to_language_ids
 
     if not can_access_logs(request):
@@ -2385,7 +2385,7 @@ def _rerun_arm_batch(request, log):
             status=400,
         )
 
-    from ..arm_runner import get_arm_run_snapshot
+    from ai.runners.arm_runner import get_arm_run_snapshot
     return JsonResponse({
         "success": True,
         "run_id": new_run_id,

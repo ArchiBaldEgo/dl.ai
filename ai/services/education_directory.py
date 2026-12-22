@@ -19,7 +19,7 @@
 
 from django.core.cache import cache
 
-from ..constants import AI_CACHE_KEY_PREFIX
+from ai.core.constants import AI_CACHE_KEY_PREFIX
 from ..models import DLEducationName
 
 _PLACEHOLDER = "—"

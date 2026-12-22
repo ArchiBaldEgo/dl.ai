@@ -23,8 +23,8 @@ from pathlib import Path
 from django.core.cache import cache
 from django.db.models import Count, Q
 
-from .. import dl_api_client
-from ..constants import AI_CACHE_KEY_PREFIX
+from ai.integrations import dl_api_client
+from ai.core.constants import AI_CACHE_KEY_PREFIX
 from ..models import (
     FindErrorCase,
     FindErrorCaseGroup,
@@ -291,7 +291,12 @@ def _build_tree(entries: list[tuple[list[str], dict]]) -> list[dict]:
             ))
         return node
 
-    return [strip(child) for child in root["children"]]
+    stripped = [strip(child) for child in root["children"]]
+    stripped.sort(key=lambda item: (
+        0 if item.get("is_folder") else 1,
+        (item.get("name") or "").lower(),
+    ))
+    return stripped
 
 
 def _tasks_tree(tasks: list[dict]) -> list[dict]:

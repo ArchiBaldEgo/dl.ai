@@ -13,7 +13,7 @@
 #     чекер/прокси/no_proxy, НЕ перезапускаем (иначе — шторм рестартов,
 #     как в инциденте 2026-12-14), только уведомляем.
 #
-# Запуск: nohup /home/vlad/v0.9/health_check.sh &>/dev/null &
+# Запуск: nohup /home/vlad/v0.9/scripts/health_check.sh &>/dev/null &
 #         (путь можно переопределить через DLAI_PROJECT_DIR)
 
 set -euo pipefail
@@ -32,10 +32,10 @@ log() {
     echo "[$(date -u '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG_FILE"
 }
 
-# shellcheck source=scripts/lib/health.sh
-. "$SCRIPT_DIR/scripts/lib/health.sh"
-# shellcheck source=scripts/lib/notify.sh
-. "$SCRIPT_DIR/scripts/lib/notify.sh"
+# shellcheck source=lib/health.sh
+. "$SCRIPT_DIR/lib/health.sh"
+# shellcheck source=lib/notify.sh
+. "$SCRIPT_DIR/lib/notify.sh"
 
 do_restart() {
     log "RESTART: starting emergency restart..."

@@ -200,7 +200,7 @@ def collect_failed_case(
         # Метки: только если их ещё нет (ручные правки не трогаем).
         if not case.labels.exists():
             label_rows = []
-            if labels:
+            if labels is not None:
                 for code_num, text in labels:
                     try:
                         code_num = int(code_num)
@@ -347,7 +347,7 @@ def collect_from_dl_api(
 
     Возвращает количество сохранённых/обновлённых кейсов.
     """
-    from ai.dl_api_client import (
+    from ai.integrations.dl_api_client import (
         DL_VERDICT_SOLVED,
         dl_verdict_from_comment,
         fetch_task_failed_solutions,
@@ -377,8 +377,8 @@ def collect_from_dl_api(
         comment = str(item.get("comment") or "").strip()
         if comment and dl_verdict_from_comment(comment) == DL_VERDICT_SOLVED:
             continue
-        # Если isFinished явно False — проверка ещё идёт, пропускаем.
-        if item.get("isFinished") is False:
+        # Если isFinished явно False/0 — проверка ещё идёт, пропускаем.
+        if item.get("isFinished") is False or item.get("isFinished") == 0:
             continue
 
         user_id = item.get("userId")

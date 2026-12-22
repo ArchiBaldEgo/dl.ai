@@ -1,7 +1,7 @@
 from django import template
 from django.template.defaultfilters import floatformat
 
-from ..check_ai_results import SUSPICIOUS_AI_PERCENT, ai_involvement_percent
+from ai.core.check_ai_results import SUSPICIOUS_AI_PERCENT, ai_involvement_percent
 
 
 register = template.Library()

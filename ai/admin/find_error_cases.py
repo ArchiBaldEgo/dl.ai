@@ -19,8 +19,8 @@ from django.db.models import Count
 from django.utils import timezone
 from django.utils.html import format_html
 
-from ..dl_api_client import DLApiError, fetch_task_info
-from ..http_utils import resolve_dl_session_id
+from ai.integrations.dl_api_client import DLApiError, fetch_task_info
+from ai.core.http_utils import resolve_dl_session_id
 from ..models import (
     FindErrorCase,
     FindErrorCaseGroup,
