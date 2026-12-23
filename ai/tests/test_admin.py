@@ -5291,10 +5291,9 @@ class ClientStatsGatingTests(SimpleTestCase):
         with open(os.path.join(settings.BASE_DIR, *parts), encoding="utf-8") as fh:
             return fh.read()
 
-    def test_ai_common_suffix_gate_and_scoped_fetch(self):
+    def test_ai_common_scope_gate_and_popup_stats(self):
         js = self._read("static", "admin", "js", "ai-common.js")
-        self.assertIn("function modelSuffixesEnabled()", js)
-        self.assertIn("if (!modelSelect || !modelSuffixesEnabled()) return;", js)
+        self.assertIn("function renderModelStats()", js)
         self.assertIn("function updateScopedModelStats()", js)
         self.assertIn("if (!progLng) return;", js)  # чат не делает лишний запрос
         self.assertIn("'/ai/api/model-stats/'", js)
@@ -5304,15 +5303,23 @@ class ClientStatsGatingTests(SimpleTestCase):
         self.assertIn("function rankingStatsForOption(opt)", js)
         self.assertNotIn("function activeModelOptionStats(opt)", js)
         self.assertIn("function sortModelOptionsByStats()", js)
-        # Плоский каталог: сортируем прямые OPTION, личные optgroup не трогаем.
-        self.assertIn("Array.prototype.filter.call(modelSelect.children", js)
-        self.assertIn("insertBefore(opt, firstGroup)", js)
+        # Плоский каталог в popup: сортируем строки data-model-row="catalog",
+        # личные модели (data-model-row="user") не трогаем.
+        self.assertIn("function modelCatalogRows()", js)
+        self.assertIn("root.querySelectorAll('[data-model-row=\"catalog\"]')", js)
+        self.assertIn("root.querySelector('[data-model-row=\"user\"]')", js)
+        self.assertIn("modelRowInput(row)", js)
         # Авто-выбор лучшей модели и признак «выбрано вручную/авто».
         self.assertIn("function selectBestModelForScope()", js)
         self.assertIn("st.modelAuto", js)
         self.assertIn("_modelAutoSelecting", js)
+        self.assertIn("modelChoiceSource === 'manual' ? 0 : 1", js)
         # Wiring: смена #selectProgLng/#selectTheme + init/repopulate тянут скоуп.
         self.assertGreaterEqual(js.count("updateScopedModelStats();"), 4)
+        # Старый #select и пиксельные суффиксы удалены.
+        self.assertNotIn("getElementById('select')", js)
+        self.assertNotIn("function modelSuffixesEnabled()", js)
+        self.assertNotIn("stripModelOptionSuffixes", js)
 
     def test_base_chat_keeps_global_data_attrs(self):
         # Шапка вынесена в общий partial — проверяем её вместе с базовым
@@ -5326,6 +5333,11 @@ class ClientStatsGatingTests(SimpleTestCase):
         self.assertNotIn('data-ai-group="all"', tpl)
         self.assertNotIn('data-ai-group="experimental"', tpl)
         self.assertNotIn('data-ai-group="favorites"', tpl)
+        self.assertNotIn('id="select"', tpl)
+        self.assertIn('data-model-row="catalog"', tpl)
+        self.assertIn('data-model-row="user"', tpl)
+        self.assertIn('data-model-stat="percent"', tpl)
+        self.assertIn('data-model-stat="seconds"', tpl)
 
     def test_sort_mode_switch_removed_everywhere(self):
         """Переключатель режима сортировки удалён целиком (KISS): нет ни

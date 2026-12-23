@@ -142,7 +142,7 @@ button:hover {
    правил в decide_task.css / find_error.css (одинаковая специфичность,
    ai_theme.css подключён последним). */
 .line-panel select,
-#select, #selectType, #selectLang {
+#selectType, #selectLang {
     height: 36px;
     box-sizing: border-box;
     font-family: inherit;
@@ -155,7 +155,7 @@ button:hover {
     color: var(--text-primary, #333);
 }
 
-#select, #selectType {
+#selectType {
     flex: 1 1 60px;
     min-width: 60px;
     max-width: 180px;
@@ -424,22 +424,45 @@ form {
     background: var(--bg-accordion, #666666);
 }
 
-.model-select-popup-models-item:last-child {
+.model-select-popup-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    column-gap: 0.35em;
+    width: 100%;
+    box-sizing: border-box;
+    border-radius: 8px;
+    margin-bottom: 0.25em;
+}
+
+.model-select-popup-models.has-stat-percent .model-select-popup-row {
+    grid-template-columns: minmax(0, 1fr) 3.25em;
+}
+
+.model-select-popup-models.has-stat-seconds .model-select-popup-row {
+    grid-template-columns: minmax(0, 1fr) 3.25em;
+}
+
+.model-select-popup-models.has-stat-percent.has-stat-seconds .model-select-popup-row {
+    grid-template-columns: minmax(0, 1fr) 3.25em 3.25em;
+}
+
+.model-select-popup-row:last-child {
     margin-bottom: 0;
 }
 
+.model-select-popup-header {
+    cursor: default;
+    padding: 1%;
+    color: var(--text-primary, #333);
+    font-weight: 600;
+}
+
 .model-select-popup-models-item {
-    flex-grow: 0;
-    flex-shrink: 0;
-    flex-basis: 67.5%;
-    width: 67.5%;
-    display: block;
     cursor: pointer;
-    border-radius: 8px;
     background: transparent;
     padding: 1%;
     user-select: none;
-    margin-bottom: 0.25em;
     transition: background 0.2s ease-in-out 0s,
                font-weight 0.2s ease-in-out 0s;
 }
@@ -472,6 +495,23 @@ form {
 
 .model-select-popup-models-item input[type="radio"]:focus-visible + span {
     outline: 2px solid #ccc;
+}
+
+.model-select-popup-model-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.model-select-popup-stat {
+    display: block;
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.model-select-popup-models:not(.has-stat-percent) .model-stat-percent,
+.model-select-popup-models:not(.has-stat-seconds) .model-stat-seconds {
+    display: none;
 }
 
 .voice-menu-wrapper {

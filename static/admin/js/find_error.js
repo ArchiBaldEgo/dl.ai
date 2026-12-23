@@ -231,6 +231,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
 let popup = document.getElementById("model-select-popup");
 let availableModels = JSON.parse(document.getElementById("available-models-data").textContent);
+let availableModelsByKey = {};
+availableModels.forEach(function(model) { availableModelsByKey[model.key] = model; });
 let filters = [];
 let modelTags = document.getElementById("model-select-popup-models").children;
 
@@ -244,12 +246,17 @@ function updateModelList(filterName, newFilterState) {
     }
 
     for (let i = 0; i < modelTags.length; i++) {
+	let row = modelTags[i];
+	let input = row.querySelector('input[name="model-select-item"]');
+	if (row.dataset.modelRow !== "catalog" || !input) continue;
+	let model = availableModelsByKey[input.value];
+	if (!model) continue;
 	let passes = true;
-	for (filter of filters) {
-	    if (availableModels[i].capabilities[filter] !== true) passes = false;
-	}
+	filters.forEach(function(filter) {
+	    if (!model.capabilities || model.capabilities[filter] !== true) passes = false;
+	});
 
-	modelTags[i].style.display = passes ? "flex" : "none";
+	row.style.display = passes ? "grid" : "none";
     }
 }
 
