@@ -49,10 +49,6 @@
         autocomplete="off"></textarea>
 {% endblock %}
 
-{% block extra_buttons %}
-<div class="composer-model" id="composerModelSlot"></div>
-{% endblock %}
-
 {% comment %}Ручка ресайза ширины панели ввода — нужна только классическому виду
 (в новом она скрыта chat.css); поведение — ai-common.js::initCommonPageActions.{% endcomment %}
 {% block composer_controls %}<div class="resize-button" aria-hidden="true">🠔</div>{% endblock %}

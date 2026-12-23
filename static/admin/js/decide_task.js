@@ -431,23 +431,16 @@ document.addEventListener("DOMContentLoaded", async () => {
 // (<model>_<task_id>.<format>). Значение/текст опции берём безопасно:
 // селектора может не быть (страница без моделей).
 function selectedModelKey() {
-    // Новый UI — popup-радио; getSelectedModelKey() из ai-common.js знает и
-    // popup, и легаси #select.
     return getSelectedModelKey();
 }
 
 function selectedModelTitle() {
     var radio = document.querySelector(
         '#model-select-popup-models input[name="model-select-item"]:checked');
-    if (radio) {
-        var label = radio.closest('label');
-        var span = label ? label.querySelector('span') : null;
-        return span ? (span.textContent || '').trim() : '';
-    }
-    var select = document.getElementById('select');
-    if (!select || select.selectedIndex < 0) return '';
-    var option = select.options[select.selectedIndex];
-    return option ? (option.textContent || '').trim() : '';
+    if (!radio) return '';
+    var label = radio.closest('label');
+    var title = label ? label.querySelector('.model-select-popup-model-title') : null;
+    return title ? (title.textContent || '').trim() : '';
 }
 
 var DL_POLL_INTERVAL_MS = 3000;
@@ -810,6 +803,8 @@ function _resumePendingDlPoll() {
 
 let popup = document.getElementById("model-select-popup");
 let availableModels = JSON.parse(document.getElementById("available-models-data").textContent);
+let availableModelsByKey = {};
+availableModels.forEach(function(model) { availableModelsByKey[model.key] = model; });
 let filters = [];
 let modelTags = document.getElementById("model-select-popup-models").children;
 
@@ -823,12 +818,17 @@ function updateModelList(filterName, newFilterState) {
     }
 
     for (let i = 0; i < modelTags.length; i++) {
+	let row = modelTags[i];
+	let input = row.querySelector('input[name="model-select-item"]');
+	if (row.dataset.modelRow !== "catalog" || !input) continue;
+	let model = availableModelsByKey[input.value];
+	if (!model) continue;
 	let passes = true;
-	for (filter of filters) {
-	    if (availableModels[i].capabilities[filter] !== true) passes = false;
-	}
+	filters.forEach(function(filter) {
+	    if (!model.capabilities || model.capabilities[filter] !== true) passes = false;
+	});
 
-	modelTags[i].style.display = passes ? "flex" : "none";
+	row.style.display = passes ? "grid" : "none";
     }
 }
 

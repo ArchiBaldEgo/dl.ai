@@ -1662,54 +1662,54 @@ class ShortModelTitleTests(SimpleTestCase):
         mapping = short_model_titles(titles + ["Ollama GLM 5.2"])
         self.assertEqual(mapping["Ollama GLM 5.2"], "OG5.2")
 
-class ModelStatsSuffixStripTests(SimpleTestCase):
-    """Суффикс статистики («Model — 12.3с·45%») виден только в развёрнутом
-    списке. Закрытие списка «клик мимо» не даёт ни change (значение то же),
-    ни blur (фокус остаётся на селекте) — суффикс висел в закрытом селекте
-    до первого клика по странице. Регрессионный гард на источник: слушатели
-    document pointerdown/click вне селекта обязаны оставаться в
-    initModelSelectorStats (static/admin/js/ai-common.js)."""
+class ModelStatsPopupRenderingTests(SimpleTestCase):
+    """Статистика моделей в popup-селекторе: отдельные колонки-ячейки,
+    сортировка только каталога (data-model-row="catalog") и показ цифр
+    исключительно через displayStatsForOption (скоуп языка/темы)."""
 
-    def _source(self):
+    def _read(self, *parts):
         from pathlib import Path
-        path = (
-            Path(__file__).resolve().parent.parent.parent
-            / "static" / "admin" / "js" / "ai-common.js"
-        )
-        return path.read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parent.parent.parent
+        return root.joinpath(*parts).read_text(encoding="utf-8")
 
-    def test_strip_listeners_present(self):
-        src = self._source()
+    def test_popup_rows_have_empty_stat_cells(self):
+        tpl = self._read("ai", "templates", "ai", "_top_panel.html")
+        self.assertIn('data-model-row="catalog"', tpl)
+        self.assertIn('data-model-row="user"', tpl)
+        self.assertIn('data-model-stat="percent"', tpl)
+        self.assertIn('data-model-stat="seconds"', tpl)
+        # Значения рисует JS по фактическому скоупу, не серверный шаблон.
         self.assertIn(
-            "document.addEventListener('pointerdown', function (event) {\n"
-            "        if (!modelSelect.contains(event.target)) stripModelOptionSuffixes();",
-            src,
+            '<span class="model-select-popup-stat model-stat-percent" data-model-stat="percent"></span>',
+            tpl,
         )
-        self.assertIn(
-            "document.addEventListener('click', function (event) {\n"
-            "        var onModelSelect = modelSelect.contains(event.target);",
-            src,
-        )
+        self.assertNotIn('id="select"', tpl)
 
-    def test_open_click_still_applies_suffixes(self):
-        """Открывающий клик по селекту не должен снимать суффиксы: флаг\n        selectPointerActive различает реальный клик и синтетический (после\n        выбора опции в нативном списке)."""
-        src = self._source()
-        self.assertIn("selectPointerActive = true", src)
-        self.assertIn("if (!onModelSelect || !selectPointerActive)", src)
+    def test_columns_hidden_without_scope_data(self):
+        css = self._read("static", "admin", "css", "ai.css")
+        self.assertIn(".model-select-popup-models:not(.has-stat-percent) .model-stat-percent", css)
+        self.assertIn(".model-select-popup-models:not(.has-stat-seconds) .model-stat-seconds", css)
+        self.assertIn(".model-select-popup-models.has-stat-percent.has-stat-seconds .model-select-popup-row", css)
 
-    def test_stat_columns_aligned_by_pixels(self):
-        """Процент и секунды — две независимые колонки; добивка идёт по
-        пикселям (figure space = ширина цифры + NBSP/thin/hair), а не по
-        числу символов: в пропорциональном шрифте пробел и цифра разной
-        ширины, из-за чего колонки съезжали. Единицы стоят в каждой строке,
-        заголовки групп не мутируются (опции в нативном списке отрисованы с
-        другим отступом, чем подпись optgroup)."""
-        src = self._source()
-        self.assertIn("function padStatPx(", src)
-        self.assertIn("var FIGURE_SPACE = '\\u2007';", src)
-        self.assertIn("cols.separator = NBSP + '·' + NBSP;", src)
-        self.assertNotIn("applyModelGroupUnitLabels", src)
-        self.assertNotIn("data-base-label", src)
+    def test_render_uses_scope_display_not_global_attrs(self):
+        src = self._read("static", "admin", "js", "ai-common.js")
+        self.assertIn("function renderModelStats()", src)
+        self.assertIn("displayStatsForOption(input)", src)
+        self.assertIn("classList.toggle('has-stat-percent', hasPercent)", src)
+        self.assertIn("classList.toggle('has-stat-seconds', hasSeconds)", src)
+        # Старые пиксельные суффиксы удалены вместе с #select.
+        self.assertNotIn("padStatPx", src)
+        self.assertNotIn("function stripModelOptionSuffixes", src)
+
+    def test_sort_and_select_only_catalog_rows(self):
+        src = self._read("static", "admin", "js", "ai-common.js")
+        self.assertIn("function modelCatalogRows()", src)
+        self.assertIn('[data-model-row="catalog"]', src)
+        self.assertIn("root.querySelector('[data-model-row=\"user\"]')", src)
+        self.assertIn("function sortModelOptionsByStats()", src)
+        self.assertIn("function selectBestModelForScope()", src)
+        self.assertIn("bestInput.checked = true", src)
+        self.assertNotIn("getElementById('select')", src)
 
 class AIModelStatsTests(TestCase):
     """record_batch_solve_stats: пара пишется в ОБЕ скоуп-строки — тему и

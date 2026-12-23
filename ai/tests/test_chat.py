@@ -1720,7 +1720,7 @@ class ChatThinkToggleStaticTests(TestCase):
         chat = js[js.index("        chat: ["): js.index("        solve: [")]
         self.assertIn('sel: "#thinkToggleBtn"', chat)
         self.assertLess(
-            chat.index('sel: "#select", rank: 11'), chat.index('sel: "#thinkToggleBtn"'))
+            chat.index('sel: "#model-select-button", rank: 11'), chat.index('sel: "#thinkToggleBtn"'))
         self.assertLess(
             chat.index('sel: "#thinkToggleBtn"'), chat.index('sel: "#selectType"'))
         self.assertNotIn("#selectModelSort", chat)

@@ -39,7 +39,6 @@ var AI_STATE_MAX_AGE = 31536000; // 1 year
 
 // Селекты, которые сохраняем и восстанавливаем
 var PERSISTED_SELECT_IDS = [
-    'select',        // модель
     'selectLang',    // язык интерфейса
     'selectType',    // тип страницы (чат/решить/ошибка)
     'selectProgLng', // язык программирования
@@ -68,7 +67,7 @@ function setAiState(partial) {
     } catch (e) {}
 }
 
-// Откуда взялось текущее значение #select: 'manual' (пользователь выбрал сам),
+// Откуда взялось текущее значение модели: 'manual' (пользователь выбрал сам),
 // 'auto' (авто-выбор лучшей по языку/скоупу) или null — кука ещё не прочитана.
 // В ai_state пишется как modelAuto: 0 — ручной выбор (сохраняется при смене
 // языка/темы), 1 — автоматический (пересчитывается под новый скоуп). Старая
@@ -84,8 +83,9 @@ function saveSelections() {
     try {
         var st = {};
         var el;
-        if ((el = document.getElementById('select'))) {
-            st.model = el.value;
+        var modelRadio = getSelectedModelRadio();
+        if (modelRadio) {
+            st.model = modelRadio.value;
             st.modelAuto = modelChoiceSource === 'manual' ? 0 : 1;
         }
         if ((el = document.getElementById('selectLang')) && el.selectedIndex >= 0) {
@@ -115,14 +115,16 @@ function normalizeModelId(value) {
     return String(value || '').toLowerCase().replace(/[-_ ]+/g, '');
 }
 
-function findSelectOptionByModel(sel, stored) {
-    var opt = Array.from(sel.options).find(function (o) { return o.value === stored; });
-    if (opt) return opt;
+function findSelectOptionByModel(stored) {
+    var radios = modelSelectorRadios();
+    if (!stored) return null;
+    var radio = radios.find(function (r) { return r.value === stored; });
+    if (radio) return radio;
     // Протухший/переименованный ключ (кука живёт 1 год): совпадаем по нормализации
-    // — тогда селект тихо не «падает» на серверный дефолт, а показывает ту же модель.
+    // — тогда селектор тихо не «падает» на серверный дефолт, а показывает ту же модель.
     var target = normalizeModelId(stored);
-    return target ? Array.from(sel.options).find(function (o) {
-        return o.value && normalizeModelId(o.value) === target;
+    return target ? radios.find(function (r) {
+        return r.value && normalizeModelId(r.value) === target;
     }) : null;
 }
 
@@ -134,23 +136,18 @@ function restoreSelections() {
         // (дефолт пересчитается по восстановленному языку/скоупу). Явный 0 или
         // старая кука без флага — ручной выбор, возвращаем как раньше.
         if (st.model && st.modelAuto !== 1) {
-            var sel = document.getElementById('select');
-            if (sel) {
-                var opt = findSelectOptionByModel(sel, st.model);
-                if (opt) {
-                    sel.selectedIndex = opt.index;
-                    modelRestored = true;
-                    if (opt.value !== st.model) {
-                        // Селект не совпал с сохранённым — переписываем куку валидным
-                        // ключом (лечение переименований прошло у всех сразу).
-                        setAiState({ model: opt.value });
-                    }
-                } else {
-                    // Ключ вовсе не опознан: селект остаётся на серверном дефолте
-                    // (selected), куку переписываем реальным значением — иначе мусор
-                    // в ai_state пережил бы год тишины.
-                    setAiState({ model: sel.value });
+            var radio = findSelectOptionByModel(st.model);
+            if (radio) {
+                radio.checked = true;
+                modelRestored = true;
+                if (radio.value !== st.model) {
+                    // Ключ не совпал точно — переписываем куку валидным значением.
+                    setAiState({ model: radio.value });
                 }
+            } else {
+                // Ключ вовсе не опознан: остаётся серверный дефолт (checked),
+                // куку переписываем реальным выбранным значением.
+                setAiState({ model: getSelectedModelKey() || '' });
             }
         }
         if (st.voiceMode === 1) {
@@ -184,9 +181,9 @@ function getThinkOn() {
 // Видимость и подпись кнопки: показываем только при модели Ollama_*.
 function refreshThinkToggleVisibility() {
     var btn = document.getElementById('thinkToggleBtn');
-    var sel = document.getElementById('select');
-    if (!btn || !sel) return;
-    btn.hidden = (sel.value || '').indexOf('Ollama_') !== 0;
+    var modelKey = getSelectedModelKey();
+    if (!btn || !modelKey) return;
+    btn.hidden = modelKey.indexOf('Ollama_') !== 0;
     btn.classList.toggle('ai-think-on', getThinkOn());
     updateThinkToggleLabel();
 }
@@ -205,16 +202,16 @@ function updateThinkToggleLabel() {
 
 function initThinkToggle() {
     var btn = document.getElementById('thinkToggleBtn');
-    var sel = document.getElementById('select');
-    if (!btn || !sel || btn.dataset.aiThinkInit) return;
+    var modelGroup = document.getElementById('model-select-popup-models');
+    if (!btn || !modelGroup || btn.dataset.aiThinkInit) return;
     btn.dataset.aiThinkInit = '1';
     btn.addEventListener('click', function () {
         setAiState({ think: getThinkOn() ? 0 : 1 });
         refreshThinkToggleVisibility();
     });
-    // restoreSelections ставит selectedIndex программно (change не диспатчится),
+    // restoreSelections выставляет radio.checked программно (change не идёт),
     // поэтому первичный пересчёт делаем здесь, после restoreSelections.
-    sel.addEventListener('change', refreshThinkToggleVisibility);
+    modelGroup.addEventListener('change', refreshThinkToggleVisibility);
     refreshThinkToggleVisibility();
 }
 
@@ -231,16 +228,16 @@ function initSelectionPersistence() {
     // становится 'manual' (авто-выбор диспатчит change под флагом
     // _modelAutoSelecting). Регистрируем ДО общих слушателей сохранения и
     // сохраняем сами — иначе modelAuto успел бы записаться как «авто».
-    var modelSelect = document.getElementById('select');
-    if (modelSelect) {
-        modelSelect.addEventListener('change', function () {
+    var modelGroup = document.getElementById('model-select-popup-models');
+    if (modelGroup) {
+        modelGroup.addEventListener('change', function (event) {
+            if (!event.target || event.target.name !== 'model-select-item') return;
             if (_modelAutoSelecting) return;
             modelChoiceSource = 'manual';
             saveSelections();
         });
     }
     for (var i = 0; i < PERSISTED_SELECT_IDS.length; i++) {
-        if (PERSISTED_SELECT_IDS[i] === 'select') continue;
         var el = document.getElementById(PERSISTED_SELECT_IDS[i]);
         if (el) {
             el.addEventListener('change', saveSelections);
@@ -253,8 +250,8 @@ function initSelectionPersistence() {
             setTimeout(saveSelections, 100);
         });
     }
-    // Общая локализация строк вне страничных апплаеров (optgroup-лейблы,
-    // aria, модалка справки) — на изменении языка и на первом рендере.
+    // Общая локализация строк вне страничных апплаеров (шапка popup-
+    // селектора, aria, модалка справки) — на изменении языка и на первом рендере.
     var langSel = document.getElementById('selectLang');
     if (langSel) langSel.addEventListener('change', applySharedUiLanguageTexts);
     applySharedUiLanguageTexts();
@@ -296,9 +293,6 @@ var scopedStatsScope = null;
 // 'scoped' — цифры и порядок по выбранному скоупу;
 // 'global' — цифр нет, порядок и авто-выбор по глобальному агрегату.
 var scopedStatsMode = 'global';
-// Хук перезамера ширины селекта моделей (ставится в initModelSelectorStats):
-// пришедшая статистика меняет ширину раскрытого списка — резервируем заново.
-var _reserveModelSelectWidthHook = null;
 
 function scopedModelOptionStats(opt) {
     var s = (scopedStatsMap && scopedStatsMap[opt.value]) || null;
@@ -320,7 +314,7 @@ function scopeStatsHaveData(map) {
 }
 
 // Цифры ДЛЯ ПОКАЗА в раскрытом списке: только фактический скоуп. В чате и в
-// глобальном фолбэке цифр нет (пользователь просил не светить их без языка).
+// глобальном фолбэке цифр нет
 function displayStatsForOption(opt) {
     if (!document.getElementById('selectProgLng')) {
         return { avgSeconds: null, percentSolved: null };
@@ -349,15 +343,17 @@ function updateScopedModelStats() {
     scopedStatsScope = languageId + '|' + topicId;
     var scope = scopedStatsScope;
 
+    // До ответа нового скоупа старые цифры не показываем (в т.ч. при смене
+    // языка/темы): они относились к другому выбору.
+    scopedStatsMap = null;
+    scopedStatsMode = 'global';
+    renderModelStats();
+
     // Язык не выбран: запроса нет. Глобальный режим — цифры скрыты, порядок и
     // дефолт по глобальному агрегату (лучшая по всем языкам, где есть данные).
     if (!languageId) {
-        scopedStatsMap = null;
-        scopedStatsMode = 'global';
-        stripModelOptionSuffixes();
         sortModelOptionsByStats();
         selectBestModelForScope();
-        if (_reserveModelSelectWidthHook) _reserveModelSelectWidthHook();
         return;
     }
 
@@ -376,259 +372,88 @@ function updateScopedModelStats() {
             var hasData = scopeStatsHaveData(map);
             scopedStatsMap = hasData ? map : null;
             scopedStatsMode = hasData ? 'scoped' : 'global';
-            // Суффиксы строятся заново на открытии списка — снимаем старые.
-            stripModelOptionSuffixes();
+            renderModelStats();
             // Тема без статистики: порядок и выбор не трогаем — иначе список
             // прыгал бы на глобальную сортировку при каждом выборе темы.
             if (hasData || !topicId) sortModelOptionsByStats();
             // Дефолт считается по ЯЗЫКУ. При выбранной теме авто-выбор не
             // делаем: остаётся лучшая модель языка (цифры темы — только показ).
             if (!topicId) selectBestModelForScope();
-            if (_reserveModelSelectWidthHook) _reserveModelSelectWidthHook();
         })
         .catch(function (error) {
             console.error('Error fetching model stats:', error);
             if (scopedStatsScope !== scope) return;
             scopedStatsMap = null;
             scopedStatsMode = 'global';
-            stripModelOptionSuffixes();
+            renderModelStats();
             if (!topicId) {
                 sortModelOptionsByStats();
                 selectBestModelForScope();
             }
-            if (_reserveModelSelectWidthHook) _reserveModelSelectWidthHook();
         });
 }
 
-// Человекочитаемый суффикс названия: «Model X    95% · 12с» — только целые
-// числа (десятичные отбрасываются). Процент и секунды — ДВЕ независимые
-// колонки, прижатые вправо; единицы (% и с) стоят в КАЖДОЙ строке сразу за
-// числом, поэтому их глифы тоже образуют ровные столбцы. В заголовке группы
-// единиц нет: подпись браузер рендерит отдельной строкой с другим отступом,
-// и над колонками опций она строго не встаёт.
-//
-// Выравнивание — по ПИКСЕЛЯМ, не по числу символов: в пропорциональном
-// шрифте пробел (~3.5px) и цифра (~7.9px) разной ширины, поэтому «95» и
-// «100» съезжали, а секунды уезжали вслед за процентом. Добиваем строку
-// набором пробелов разной ширины (figure space = ширина цифры, NBSP, thin,
-// hair) до вычисленной колонки — точность меньше пикселя. Canvas недоступен
-// → посимвольный запасной вариант (приблизительно). Если данных по модели
-// нет вообще — суффикс не показывается (голое название); если есть только
-// один показатель — показывается только он, но колонки не смещаются.
-// Идемпотентен: базовое название кешируется в data-base-title.
-
-// Неразрывный пробел: обычные пробелы в <option> схлопываются, NBSP — нет.
-var NBSP = '\u00A0';
-// Figure space (U+2007) по метрике равен цифре; thin/hair — для остатка
-// меньше пробела.
-var FIGURE_SPACE = '\u2007';
-var THIN_SPACE = '\u2009';
-var HAIR_SPACE = '\u200A';
-// Минимальный зазор название → столбец данных, в NBSP.
-var MODEL_STAT_GAP_MIN = 3;
-
-var _statMeasureCtx = null;
-
-// Ширина текста шрифтом селекта моделей — для пиксельного добивания названий
-// до одного столбца. Canvas measureText даёт метрику того же шрифта, которым
-// рендерятся опции. Недоступен → 0, вызывающий код падает на посимвольный
-// запасной вариант.
-function measureStatText(text) {
-    var select = document.getElementById('select');
-    if (!select || !document.createElement) return 0;
-    if (!_statMeasureCtx) {
-        var canvas = document.createElement('canvas');
-        _statMeasureCtx = canvas.getContext ? canvas.getContext('2d') : null;
-    }
-    if (!_statMeasureCtx) return 0;
-    var style = window.getComputedStyle(select);
-    _statMeasureCtx.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(' ');
-    return _statMeasureCtx.measureText(text).width;
-}
-
-// n неразрывных пробелов (посимвольный запасной вариант, n <= 0 → пусто).
-function padStat(n) {
-    return n > 0 ? new Array(n + 1).join(NBSP) : '';
-}
-
-// Доступные пробельные символы и их ширина — от широких к узким. Figure
-// space в большинстве шрифтов равен ширине цифры, поэтому цифровые колонки
-// добиваются им без остатка; hair space закрывает остаток меньше пробела.
-function statSpaceUnits() {
-    var units = [];
-    [FIGURE_SPACE, NBSP, THIN_SPACE, HAIR_SPACE].forEach(function (ch) {
-        var w = measureStatText(ch);
-        if (w > 0.05) units.push({ ch: ch, w: w });
-    });
-    units.sort(function (a, b) { return b.w - a.w; });
-    return units;
-}
-
-// Пробелы ровно на targetPx с точностью меньше ширины самого узкого из
-// доступных пробелов. Отрицательное/нулевое → пусто.
-function padStatPx(targetPx, units) {
-    if (!(targetPx > 0) || !units.length) return '';
-    var out = '';
-    var remaining = targetPx;
-    for (var i = 0; i < units.length; i++) {
-        var w = units[i].w;
-        var count = Math.floor(remaining / w + 1e-6);
-        if (count > 0) {
-            out += new Array(count + 1).join(units[i].ch);
-            remaining -= count * w;
-        }
-    }
-    return out;
-}
-
-// Вешает суффикс на одну опцию по заранее посчитанным колонкам (cols).
-// Вызывается из applyModelOptionSuffixes вторым проходом: колонки считаются
-// по ВСЕМ опциям селекта, иначе каждая строка выравнивалась бы сама по себе.
-// Столбец данных стартует от maxTitleW + минимальный зазор — иначе у самой
-// длинной строки зазор был бы, а у остальных нет, и столбец съезжал бы.
-// Процент и секунды прижаты вправо; единицы идут сразу за числом.
-function applyModelOptionSuffix(item, cols) {
-    var text = item.title;
-    if (!item.hasStats) {
-        item.opt.textContent = text;
-        return;
-    }
-    if (cols.pixels) {
-        text += padStatPx(cols.dataStart - item.titleW, cols.units);
-        if (item.pct) {
-            text += padStatPx(cols.pctW - item.pctW, cols.units) + item.pct + '%';
-        } else if (item.sec) {
-            // Процента нет — молча резервируем его колонку (цифры + «%» +
-            // разделитель), чтобы секунды стояли в общем столбце.
-            text += padStatPx(cols.pctW + cols.pctUnitW + cols.sepW, cols.units);
-        }
-        if (item.sec) {
-            if (item.pct) text += cols.separator;
-            text += padStatPx(cols.secW - item.secW, cols.units) + item.sec + cols.secUnit;
-        }
-    } else {
-        // Запасной посимвольный вариант (canvas/шрифт недоступны).
-        text += padStat(Math.max(MODEL_STAT_GAP_MIN, cols.maxTitleLen + MODEL_STAT_GAP_MIN - item.title.length));
-        if (item.pct) {
-            text += padStat(cols.pctChars - item.pct.length) + item.pct + '%';
-        } else if (item.sec) {
-            text += padStat(cols.pctChars + 4);  // «%» и « · »
-        }
-        if (item.sec) {
-            if (item.pct) text += NBSP + '·' + NBSP;
-            text += padStat(cols.secChars - item.sec.length) + item.sec + cols.secUnit;
-        }
-    }
-    item.opt.textContent = text;
-}
-
-// Суффиксы доступны на всех клиентских страницах, где есть селектор моделей;
-// цифры появляются только у фактического скоупа (см. displayStatsForOption).
-function modelSuffixesEnabled() {
-    return !!document.getElementById('model-select-popup-models');
-}
-
-// Суффикс статистики вешается на все опции селектора, у которых есть данные
-// скоупа. Два прохода: первый собирает по всем опциям ширины колонок
-// (название, процент, время), второй вешает суффиксы — тогда данные во всех
-// строках стоят ровно в одном столбце, а не «каждая строка сама по себе».
-function applyModelOptionSuffixes() {
-    var modelSelect = document.getElementById('model-select-popup-models');
-    if (!modelSelect || !modelSuffixesEnabled()) return;
-    var items = [];
-    var cols = {
-        maxTitleW: 0, maxTitleLen: 0,
-        pctW: 0, pctChars: 0, secW: 0, secChars: 0,
-        nbspW: 0, pixels: false, units: [],
-    };
-    Array.prototype.forEach.call(modelSelect.children, function (opt) {
-        var input = opt.querySelector('input');
-        
-        if (!input.value) return;  // заглушка «Сегодня нет доступных моделей» — не модель
-        if (!input.hasAttribute('data-base-title')) {
-            input.setAttribute('data-base-title', input.textContent.trim());
-        }
-        var title = input.getAttribute('data-base-title');
-        var stats = displayStatsForOption(input);
-        var item = {
-            opt: input,
-            title: title,
-            // Десятичные отбрасываем (Math.floor) — в строках целые числа.
-            pct: stats.percentSolved !== null ? String(Math.floor(stats.percentSolved)) : '',
-            sec: stats.avgSeconds !== null ? String(Math.floor(stats.avgSeconds)) : '',
-        };
-        item.hasStats = !!(item.pct || item.sec);
-        if (!item.hasStats) return;
-        item.titleW = measureStatText(title);
-        item.pctW = item.pct ? measureStatText(item.pct) : 0;
-        item.secW = item.sec ? measureStatText(item.sec) : 0;
-        cols.maxTitleW = Math.max(cols.maxTitleW, item.titleW);
-        cols.maxTitleLen = Math.max(cols.maxTitleLen, title.length);
-        if (item.pct) {
-            cols.pctW = Math.max(cols.pctW, item.pctW);
-            cols.pctChars = Math.max(cols.pctChars, item.pct.length);
-        }
-        if (item.sec) {
-            cols.secW = Math.max(cols.secW, item.secW);
-            cols.secChars = Math.max(cols.secChars, item.sec.length);
-        }
-        items.push(item);
-    });
-    if (!items.length) return;
-    cols.units = statSpaceUnits();
-    cols.nbspW = measureStatText(NBSP);
-    cols.secUnit = getUiString('statSeconds', 'с');
-    // Пиксельная раскладка возможна, только если шрифт замеряется и есть
-    // хотя бы один пробельный символ ненулевой ширины.
-    cols.pixels = cols.units.length > 0 && cols.nbspW > 0;
-    if (cols.pixels) {
-        cols.dataStart = cols.maxTitleW + MODEL_STAT_GAP_MIN * cols.nbspW;
-        cols.pctUnitW = measureStatText('%');
-        cols.separator = NBSP + '·' + NBSP;
-        cols.sepW = measureStatText(cols.separator);
-    }
-    items.forEach(function (item) { applyModelOptionSuffix(item, cols); });
-}
-
-// Обратное применение: закрытый селектор показывает чистые названия
-// (единая компактная ширина на всех страницах), статистика видна только
-// в развёрнутом списке.
-function stripModelOptionSuffixes() {
+// Отрисовка цифр статистики в отдельных колонках попапа.
+// Показ отделён от ранжирования (displayStatsForOption): чат, глобальный
+// фолбэк и скоуп без данных оставляют колонки скрытыми. Колонки независимы:
+// если в скоупе есть только процент или только секунды — показывается одна.
+function renderModelStats() {
     var modelSelect = document.getElementById('model-select-popup-models');
     if (!modelSelect) return;
-    Array.prototype.forEach.call(modelSelect.children, function (opt) {
-        var input = opt.querySelector('input');
-
-        var base = input.getAttribute('data-base-title');
-        if (base !== null && base !== undefined) {
-            opt.querySelector('span').textContent = base;
+    var hasPercent = false;
+    var hasSeconds = false;
+    Array.prototype.forEach.call(
+        modelSelect.querySelectorAll('input[name="model-select-item"]'),
+        function (input) {
+            var stats = displayStatsForOption(input);
+            var row = input.closest('label');
+            if (!row) return;
+            var pctEl = row.querySelector('[data-model-stat="percent"]');
+            var secEl = row.querySelector('[data-model-stat="seconds"]');
+            var pct = stats.percentSolved !== null ? String(Math.floor(stats.percentSolved)) : '';
+            var sec = stats.avgSeconds !== null ? String(Math.floor(stats.avgSeconds)) : '';
+            if (pctEl) pctEl.textContent = pct;
+            if (secEl) secEl.textContent = sec;
+            if (pct) hasPercent = true;
+            if (sec) hasSeconds = true;
         }
-    });
+    );
+    modelSelect.classList.toggle('has-stat-percent', hasPercent);
+    modelSelect.classList.toggle('has-stat-seconds', hasSeconds);
 }
 
-// Пересортировка КАТАЛОГА (прямые <option> в #select) по убыванию качества.
+// Каталог — плоские строки с radio внутри попапа; личные модели остаются
+// ниже каталога. Сортировка двигает только строки data-model-row="catalog".
+function modelCatalogRows() {
+    var root = document.getElementById('model-select-popup-models');
+    if (!root) return [];
+    return Array.prototype.filter.call(
+        root.querySelectorAll('[data-model-row="catalog"]'),
+        function (row) { return !!row.querySelector('input[name="model-select-item"]'); }
+    );
+}
+
+function modelRowInput(row) {
+    return row ? row.querySelector('input[name="model-select-item"]') : null;
+}
+
+// Пересортировка КАТАЛОГА (строки data-model-row="catalog") по убыванию качества.
 // Формула — та же, что в ai/services/model_stats.py::quality_scores:
 // 0.5 * (1 - avg/maxAvg) + 0.5 * (pct/100); модели без данных — в конце,
-// по алфавиту. Личные optgroup'ы (mine/shared/public) не трогаем — они
-// остаются ниже каталога. Выбранная модель сохраняется по значению.
+// по алфавиту. Личные модели (data-model-row="user") не трогаем — они
+// остаются ниже каталога. Выбранная radio сохраняется автоматически.
 function sortModelOptionsByStats() {
-    var modelSelect = document.getElementById('select');
-    if (!modelSelect) return;
-    var selectedValue = modelSelect.value;
-
-    var catalog = Array.prototype.filter.call(modelSelect.children, function (el) {
-        return el.tagName === 'OPTION' && el.value;
-    });
+    var catalog = modelCatalogRows();
     if (catalog.length < 2) return;
 
     var maxAvg = 0;
-    catalog.forEach(function (opt) {
-        var s = rankingStatsForOption(opt);
+    catalog.forEach(function (row) {
+        var s = rankingStatsForOption(modelRowInput(row));
         if (s.avgSeconds !== null && s.avgSeconds > maxAvg) maxAvg = s.avgSeconds;
     });
 
-    function scoreOf(opt) {
-        var s = rankingStatsForOption(opt);
+    function scoreOf(row) {
+        var s = rankingStatsForOption(modelRowInput(row));
         if (s.avgSeconds === null && s.percentSolved === null) return null;
         var total = 0;
         if (s.avgSeconds !== null && maxAvg > 0) total += 0.5 * (1 - s.avgSeconds / maxAvg);
@@ -636,9 +461,9 @@ function sortModelOptionsByStats() {
         return total;
     }
 
-    function titleOf(opt) {
-        return (opt.getAttribute('data-base-title') || opt.textContent || '')
-            .trim().toLowerCase();
+    function titleOf(row) {
+        var title = row.querySelector('.model-select-popup-model-title');
+        return (title ? title.textContent : '').trim().toLowerCase();
     }
 
     function compare(a, b) {
@@ -650,22 +475,17 @@ function sortModelOptionsByStats() {
         var ta = titleOf(a);
         var tb = titleOf(b);
         if (ta !== tb) return ta < tb ? -1 : 1;
-        if (a.value === b.value) return 0;
-        return a.value < b.value ? -1 : 1;
+        var va = modelRowInput(a).value || '';
+        var vb = modelRowInput(b).value || '';
+        if (va === vb) return 0;
+        return va < vb ? -1 : 1;
     }
 
     catalog.sort(compare);
-    // Вставляем каталог перед первым optgroup (личные модели остаются ниже);
-    // если групп нет — в конец.
-    var firstGroup = null;
-    for (var i = 0; i < modelSelect.children.length; i++) {
-        if (modelSelect.children[i].tagName === 'OPTGROUP') {
-            firstGroup = modelSelect.children[i];
-            break;
-        }
-    }
-    catalog.forEach(function (opt) { modelSelect.insertBefore(opt, firstGroup); });
-    if (selectedValue) modelSelect.value = selectedValue;
+    // Каталог остаётся после шапки и перед личными моделями (data-model-row="user").
+    var root = document.getElementById('model-select-popup-models');
+    var firstUserRow = root.querySelector('[data-model-row="user"]');
+    catalog.forEach(function (row) { root.insertBefore(row, firstUserRow); });
 }
 
 // Авто-выбор лучшей модели текущего скоупа (при смене языка / без языка).
@@ -677,43 +497,41 @@ function selectBestModelForScope() {
         _pendingScopeDefault = true;
         return;
     }
-    var modelSelect = document.getElementById('select');
-    if (!modelSelect) return;
-    var catalog = Array.prototype.filter.call(modelSelect.children, function (el) {
-        return el.tagName === 'OPTION' && el.value;
-    });
+    var catalog = modelCatalogRows();
     if (!catalog.length) return;
 
     var maxAvg = 0;
-    catalog.forEach(function (opt) {
-        var s = rankingStatsForOption(opt);
+    catalog.forEach(function (row) {
+        var s = rankingStatsForOption(modelRowInput(row));
         if (s.avgSeconds !== null && s.avgSeconds > maxAvg) maxAvg = s.avgSeconds;
     });
 
-    var bestValue = '';
+    var bestInput = null;
     var bestScore = null;
-    catalog.forEach(function (opt) {
-        var s = rankingStatsForOption(opt);
+    catalog.forEach(function (row) {
+        var input = modelRowInput(row);
+        var s = rankingStatsForOption(input);
         if (s.avgSeconds === null && s.percentSolved === null) return;
         var score = 0;
         if (s.avgSeconds !== null && maxAvg > 0) score += 0.5 * (1 - s.avgSeconds / maxAvg);
         if (s.percentSolved !== null) score += 0.5 * (s.percentSolved / 100);
         if (bestScore === null || score > bestScore) {
             bestScore = score;
-            bestValue = opt.value;
+            bestInput = input;
         }
     });
     // Данных нет вовсе — остаётся серверный дефолт (DEFAULT_MODEL_KEY/первая).
-    if (!bestValue) return;
+    if (!bestInput) return;
     modelChoiceSource = 'auto';
-    if (modelSelect.value === bestValue) return;
+    var current = getSelectedModelRadio();
+    if (current === bestInput) return;
 
     _modelAutoSelecting = true;
     try {
-        modelSelect.value = bestValue;
+        bestInput.checked = true;
         // Синтетический change обновляет зависимые виджеты (think, PDF,
         // лимиты), но не делает выбор ручным (гейт по _modelAutoSelecting).
-        modelSelect.dispatchEvent(new Event('change'));
+        bestInput.dispatchEvent(new Event('change', { bubbles: true }));
     } finally {
         _modelAutoSelecting = false;
     }
@@ -721,91 +539,8 @@ function selectBestModelForScope() {
 }
 
 function initModelSelectorStats() {
-    var modelSelect = document.getElementById('select');
-    if (!modelSelect) return;
-
-    /*
-    Array.prototype.forEach.call(modelSelect.children, function (opt) {
-        var input = opt.querySelector('input');
-        var span = opt.querySelector('span');
-
-        var dataPercentSolved = input.getAttribute('data-percent-solved');
-        var dataAverageSeconds = input.getAttribute('data-avg-seconds');
-        console.log(dataPercentSolved);
-        if (dataPercentSolved) {
-            span.textContent += " | " + dataPercentSolved + "% " + dataAverageSeconds + "s";
-
-        }
-    });
-    */
-
-    // Слушатели статистики вешаются ВСЕГДА, даже если какая-то optgroup
-    // пуста/отсутствует: пустой каталог не должен выключать цифры у
-    // оставшихся опций (раньше ранний return по отсутствующему элементу
-    // сортировки выключал цифры везде).
-    // Цифры статистики (целые; единицы «%» и «с» — в каждой строке) видны
-    // ТОЛЬКО в развёрнутом списке: нативный select рендерит опции в момент
-    // открытия, поэтому суффиксы вешаем на открытие (mousedown — мышь,
-    // keydown — клавиатура: Enter/Space/стрелки/F4) и снимаем при закрытии
-    // (change/blur/Escape). Закрытый селектор показывает чистые названия —
-    // одинаковая компактная ширина на всех страницах.
-    modelSelect.addEventListener('pointerdown', applyModelOptionSuffixes);
-    modelSelect.addEventListener('mousedown', applyModelOptionSuffixes);
-    modelSelect.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape') {
-            stripModelOptionSuffixes();
-        } else {
-            applyModelOptionSuffixes();
-        }
-    });
-    modelSelect.addEventListener('change', stripModelOptionSuffixes);
-    modelSelect.addEventListener('blur', stripModelOptionSuffixes);
-
-    // Закрытие списка «клик мимо селекта» не даёт ни change (значение то же),
-    // ни blur (фокус остаётся на селекте) — суффиксы висели в закрытом
-    // селекте до первого клика по странице. Снимаем их сразу: любой
-    // pointerdown/click вне селекта закрывает список — момент закрытия.
-    // Синтетический click по самому селекту (браузер стреляет им после выбора
-    // опции в нативном списке) отличается от «открывающего» клика флагом
-    // pointerdown: так выбор ТОЙ ЖЕ опции (без change) тоже снимает суффиксы.
-    var selectPointerActive = false;
-    modelSelect.addEventListener('pointerdown', function () { selectPointerActive = true; });
-    document.addEventListener('pointerdown', function (event) {
-        if (!modelSelect.contains(event.target)) stripModelOptionSuffixes();
-    }, true);
-    document.addEventListener('click', function (event) {
-        var onModelSelect = modelSelect.contains(event.target);
-        if (!onModelSelect || !selectPointerActive) stripModelOptionSuffixes();
-        selectPointerActive = false;
-    }, true);
-
-    stripModelOptionSuffixes();
-
-    // Стабильная ширина окна селектора: суффиксы статистики в закрытом виде
-    // сняты, но нативный select следует ширине самой широкой опции, поэтому
-    // при раскрытии (суффиксы вешаются на открытие) он «распрыгивается».
-    // Резервируем min-width по самому широкому состоянию (с суффиксами,
-    // уже с учётом CSS max-width) — закрытое окно всегда размером с раскрытый
-    // список. Замер повторяется на resize (max-width в % от контейнера) и на
-    // смене языка (единица «с»/«s» меняет длину суффикса).
-    function reserveModelSelectWidth() {
-        applyModelOptionSuffixes();
-        var w = Math.ceil(modelSelect.getBoundingClientRect().width);
-        stripModelOptionSuffixes();
-        if (w > 0) modelSelect.style.minWidth = w + 'px';
-    }
-    _reserveModelSelectWidthHook = reserveModelSelectWidth;
-    reserveModelSelectWidth();
-    var resizeTimer = null;
-    window.addEventListener('resize', function () {
-        if (resizeTimer) clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(reserveModelSelectWidth, 200);
-    });
-
-    var selectLangEl = document.getElementById('selectLang');
-    if (selectLangEl) {
-        selectLangEl.addEventListener('change', reserveModelSelectWidth);
-    }
+    if (!document.getElementById('model-select-popup-models')) return;
+    renderModelStats();
 }
 
 // === Selectors: programming language / topic / prompt (shared by find-error & solve-problem) ===
@@ -1059,8 +794,8 @@ function initProblemSelectors(mode) {
             populatePrompts(null, null);
         }
         savePageState();
-        // Скоуп-статистика (язык / язык+тема) под цифрами суффикса селекта
-        // моделей: смена языка — новый запрос; язык снят — цифр нет.
+        // Скоуп-статистика (язык / язык+тема) в popup-селекторе моделей:
+        // смена языка — новый запрос; язык снят — цифр нет.
         updateScopedModelStats();
     });
 
@@ -1800,7 +1535,7 @@ var localization = {
         groqRemaining: "Осталось",
         loadTimeFooter: "Загрузка: {total} с",
         // Строки, которые не переписываются страничными selectLang-апплерами:
-        // аккордеон, optgroup-лейблы селектора моделей, модалка справки,
+        // аккордеон, шапка popup-селектора моделей, модалка справки,
         // aria-метки, алерты отправки (см. applySharedUiLanguageTexts).
         showLabel: "Показать:",
         hideLabel: "Скрыть:",
@@ -1950,7 +1685,7 @@ var localization = {
         groqRemaining: "Remaining",
         loadTimeFooter: "Load: {total} s",
         // Strings not rewritten by per-page selectLang appliers: accordion,
-        // model-optgroup labels, docs modal, aria labels, send alerts.
+        // popup model-selector header, docs modal, aria labels, send alerts.
         showLabel: "Show:",
         hideLabel: "Hide:",
         myModelsGroup: "My models",
@@ -2156,13 +1891,18 @@ function getFormCsrfToken() {
     return (typeof getCsrfToken === 'function') ? getCsrfToken() : '';
 }
 
-// В новом интерфейсе модель выбирается радиокнопками в popup-селекторе
-// (#model-select-popup-models); #select остаётся только в классическом DOM.
+// Модель выбирается радиокнопками в popup-селекторе (#model-select-popup-models).
+function modelSelectorRadios() {
+    return Array.prototype.slice.call(document.querySelectorAll(
+        '#model-select-popup-models input[name="model-select-item"]'));
+}
+
 function getSelectedModelRadio() {
     var radio = document.querySelector(
         '#model-select-popup-models input[name="model-select-item"]:checked');
 
     if (!radio) console.error("Error no radio, broken template or script.");
+    return radio;
 }
 
 function getSelectedModelKey() {
@@ -2358,7 +2098,7 @@ function initFileAttach() {
         if (clearBtn) {
             clearBtn.addEventListener('click', function () { clearPendingFile(true); });
         }
-        // Смена модели (popup-радио или классический #select) — пересчёт
+        // Смена модели (popup-радио) — пересчёт
         // доступности кнопки и vision-гейта для уже прикреплённой картинки.
         var popupModels = document.getElementById('model-select-popup-models');
         if (popupModels) popupModels.addEventListener('change', updateFileUi);
@@ -2503,13 +2243,6 @@ function updateDialogueCopy() {
 
 function initDialogueWorkspace() {
     if (!isDialoguePage) return;
-    var slot = document.getElementById('composerModelSlot');
-    var select = document.getElementById('select');
-    if (slot && select) {
-        slot.appendChild(select);
-        var think = document.getElementById('thinkToggleBtn');
-        if (think) slot.appendChild(think);
-    }
 
     var start = document.querySelector('.problem-starter-action');
     if (start) {
@@ -2560,30 +2293,6 @@ function aiLayoutCopy() {
 
 function currentAiLayout() {
     return document.documentElement.getAttribute('data-ui') === 'classic' ? 'classic' : 'modern';
-}
-
-// Селектор модели: в новом виде он стоит у кнопок отправки (#composerModelSlot),
-// в старом — в шапке перед переключателем режима (как было в репозитории).
-function moveModelSelector(layout) {
-    var select = document.getElementById('select');
-    if (!select) return;
-    var think = document.getElementById('thinkToggleBtn');
-    if (layout === 'classic') {
-        var row = document.querySelector('.line-panel > div:first-child');
-        if (!row) return;
-        var anchor = document.getElementById('selectType');
-        if (anchor && anchor.parentNode === row) row.insertBefore(select, anchor);
-        else row.appendChild(select);
-        if (think) {
-            if (anchor && anchor.parentNode === row) row.insertBefore(think, anchor);
-            else row.appendChild(think);
-        }
-    } else {
-        var slot = document.getElementById('composerModelSlot');
-        if (!slot) return;
-        slot.appendChild(select);
-        if (think) slot.appendChild(think);
-    }
 }
 
 // Ручка ресайза: в старом каркасе она лежала ВНУТРИ .dv (position: relative) —
@@ -2666,7 +2375,6 @@ function applyUiLayout(layout) {
     document.documentElement.setAttribute('data-ui', layout);
     try { localStorage.setItem(AI_LAYOUT_KEY, layout); } catch (e) {}
     setChatStylesheet(layout !== 'classic');
-    moveModelSelector(layout);
     placeResizeHandle(layout);
     updateLayoutToggle();
     // Chat-специфика (подсказка ввода, авто-рост поля) — если скрипт страницы
@@ -3547,28 +3255,17 @@ function clearContext() {
 }
 
 // === Общая локализация строк, которых страничные selectLang-апплеры не касаются ===
-// (optgroup-лейблы селектора моделей, aria-метки, модалка справки, заглушка
+// (шапка popup-селектора моделей, aria-метки, модалка справки, заглушка
 // «нет моделей»). Языковой контекст тот же — #selectLang. Вызываем сразу
 // (первый рендер) и на каждое изменение языка; регистрируется в
 // initSelectionPersistence(), выполняющемся на всех трёх страницах.
 function applySharedUiLanguageTexts() {
-    var modelSelect = document.getElementById('select');
-    if (modelSelect) {
-        var groupLabels = {
-            mine: getUiString('myModelsGroup', 'Мои модели'),
-            shared: getUiString('sharedModelsGroup', 'Доступные мне'),
-            public: getUiString('publicModelsGroup', 'Публичные')
-        };
-        Array.prototype.forEach.call(modelSelect.querySelectorAll('optgroup[data-ai-group]'), function (group) {
-            var label = groupLabels[group.getAttribute('data-ai-group')];
-            if (!label) return;
-            group.label = label;
-        });
-        var noModelsOpt = modelSelect.querySelector('option[value=""]');
-        if (noModelsOpt) noModelsOpt.textContent = getUiString('noModels', 'Сегодня нет доступных моделей');
-    }
     var modelNameText = document.getElementById('model-select-popup-model-name-text');
     if (modelNameText) modelNameText.textContent = getUiString('modelName', 'Название модели');
+    var statSeconds = document.getElementById('model-select-popup-stat-seconds-title');
+    if (statSeconds) statSeconds.textContent = getUiString('statSeconds', 's');
+    var emptyText = document.getElementById('model-select-popup-empty-text');
+    if (emptyText) emptyText.textContent = getUiString('noModels', 'Сегодня нет доступных моделей');
     var themeBtn = document.getElementById('themeToggleBtn');
     if (themeBtn) {
         var themeLabel = getUiString('themeToggle', 'Сменить тему');
@@ -3613,10 +3310,9 @@ function _currentLoc() {
 }
 
 function updateModelLimitsWidget() {
-    var modelSelect = document.getElementById('select');
     var widget = document.getElementById('modelLimitsWidget');
-    if (!modelSelect || !widget) return;
-    var selectedKey = modelSelect.value || '';
+    if (!widget) return;
+    var selectedKey = getSelectedModelKey() || '';
     var loc = _currentLoc();
 
     // Only API-keyed providers (Groq, OpenRouter) show a remaining counter.
@@ -3661,23 +3357,28 @@ function updateModelLimitsWidget() {
         .catch(function() { widget.textContent = loc.groqUnavailable; });
 }
 
+function _syncModelLimitsTimer() {
+    var selectedKey = getSelectedModelKey() || '';
+    if (selectedKey.indexOf('Groq_') === 0) {
+        // Groq headers refresh after each request; poll to keep the counter live.
+        if (!_modelLimitsTimer) _modelLimitsTimer = setInterval(updateModelLimitsWidget, 60000);
+    } else if (_modelLimitsTimer) {
+        clearInterval(_modelLimitsTimer);
+        _modelLimitsTimer = null;
+    }
+}
+
 function initModelLimitsWidget() {
-    var modelSelect = document.getElementById('select');
-    if (!modelSelect) return;
-    modelSelect.addEventListener('change', function() {
+    var modelGroup = document.getElementById('model-select-popup-models');
+    if (!modelGroup || modelGroup.dataset.aiLimitsInit === '1') return;
+    modelGroup.dataset.aiLimitsInit = '1';
+    modelGroup.addEventListener('change', function(event) {
+        if (!event.target || event.target.name !== 'model-select-item') return;
         updateModelLimitsWidget();
-        var selectedKey = this.value || '';
-        if (selectedKey.indexOf('Groq_') === 0) {
-            // Groq headers refresh after each request; poll to keep the counter live.
-            if (!_modelLimitsTimer) _modelLimitsTimer = setInterval(updateModelLimitsWidget, 60000);
-        } else {
-            if (_modelLimitsTimer) { clearInterval(_modelLimitsTimer); _modelLimitsTimer = null; }
-        }
+        _syncModelLimitsTimer();
     });
     updateModelLimitsWidget();
-    if ((modelSelect.value || '').indexOf('Groq_') === 0) {
-        if (!_modelLimitsTimer) _modelLimitsTimer = setInterval(updateModelLimitsWidget, 60000);
-    }
+    _syncModelLimitsTimer();
 }
 
 // === Индикатор времени загрузки страницы (per-user, по центру внизу) ===

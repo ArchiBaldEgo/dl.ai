@@ -488,31 +488,6 @@
     cursor: not-allowed;
 }
 
-/* Селектор модели находится рядом с полями запроса. */
-.ai-page--dialogue .composer-model {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    order: -1; /* всегда левее «Отправить»/«Очистить контекст» */
-    margin-right: auto;
-    min-width: 0;
-}
-
-.ai-page--dialogue .composer-model #select {
-    flex: 0 1 auto;
-    /* Селектор с длинным именем модели не должен растягивать форму. */
-    min-width: 0 !important;
-    max-width: 260px;
-    height: 38px;
-    border-radius: 10px;
-    font-size: 14px;
-}
-
-.ai-page--dialogue .composer-model .think-toggle {
-    height: 38px;
-    border-radius: 10px;
-}
-
 /* Вложение — вторичная кнопка в том же ряду, что «Очистить контекст»:
    тот же рост/радиус, без акцентного фона. Файл приложен — спокойный
    голубой акцент (класс .has-file ставит ai-common.js::updateFileUi). */
@@ -677,17 +652,6 @@
     gap: 4px;
 }
 
-.ai-page--problem .composer-model {
-    order: 0;
-    margin: 0;
-}
-
-.ai-page--problem .composer-model #select {
-    flex: 1 1 auto;
-    width: 100%;
-    max-width: none;
-}
-
 .ai-page--problem .dv .buttons-block {
     justify-content: flex-start;
 }
@@ -745,18 +709,6 @@
 
     .ai-page--dialogue #messages > li.msg-user > .panel {
         max-width: 92%;
-    }
-
-    /* Модель — отдельной строкой над кнопками, на всю ширину. */
-    .ai-page--dialogue .composer-model {
-        flex: 1 0 100%;
-        margin-right: 0;
-        margin-bottom: 2px;
-    }
-
-    .ai-page--dialogue .composer-model #select {
-        flex: 1 1 auto;
-        max-width: none;
     }
 
     .ai-page--problem .blo {
@@ -1010,18 +962,6 @@
     padding: 0 18px;
     border-radius: 999px;
     font-weight: 600;
-}
-
-/* Селектор модели — компактная «таблетка», как модель-селектор в AI Elements. */
-.ai-page--chat .composer-model {
-    gap: 6px;
-}
-
-.ai-page--chat .composer-model #select,
-.ai-page--chat .composer-model .think-toggle {
-    height: 32px;
-    border-radius: 999px;
-    font-size: 13px;
 }
 
 /* Вложение в чате — та же «таблетка», что остальные действия композера. */

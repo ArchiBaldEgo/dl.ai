@@ -3,7 +3,7 @@
 
 Единственный владелец разметки шапки: правка здесь применяется сразу везде.
 Страницы подключают её через {% include %} в base_chat.html и НЕ дублируют
-элементы (идентификаторы #selectLang/#select/#selectType и т.д. — контракт
+элементы (идентификаторы #selectLang/#model-select-button/#selectType и т.д. — контракт
 для ai-common.js/chat_template.js/ai-wizard.js).
 
 Активный пункт «режима» (#selectType) берётся из контекстной переменной
@@ -20,61 +20,43 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
         <button type="button" id="model-select-button">{{ t.models }}</button>
         <div id="model-select-popup" class="model-select-popup">
             <div id="model-select-popup-models" class="model-select-popup-models" role="radiogroup">
-                <div style="display: flex;
-                            justify-content: space-between;
-                            width: 100%;">
-                    <label class="model-select-popup-models-item non-selectable" style="cursor: auto;" hidden>
-                        <span id="model-select-popup-model-name-text">{{ t.modelName }}</span>
-                    </label>
-                    <span style="user-select: none;
-                                padding: 1%;">%</span>
-                    <span style="user-select: none;
-                                padding: 1%;">s</span>
+                <div class="model-select-popup-row model-select-popup-header">
+                    <span class="model-select-popup-model-title" id="model-select-popup-model-name-text">{{ t.modelName }}</span>
+                    <span class="model-select-popup-stat model-stat-percent">%</span>
+                    <span class="model-select-popup-stat model-stat-seconds" id="model-select-popup-stat-seconds-title">s</span>
                 </div>
                 {% if available_models or user_models_options or shared_user_models or public_user_models %}
                     {% for model in available_models %}
-                        <div style="display: flex;
-                                    justify-content: space-between;
-                                    width: 100%;">
-                            <label class="model-select-popup-models-item" hidden>
-                                <input type="radio"
-                                    name="model-select-item"
-                                    value="{{ model.key }}"
-                                    data-vision="{% if model.capabilities.vision %}1{% else %}0{% endif %}"
-                                    data-avg-seconds="{{ model.avg_seconds|default_if_none:'' }}"
-                                    data-percent-solved="{{ model.percent_solved|default_if_none:'' }}"{% if model.key == default_model_key %} checked{% endif %}>
-                                <span>{{ model.title }}</span>
-                            </label>
-                            <span style="user-select: none;
-                                        padding: 1%;">
-                            {% if model.percent_solved %}
-                                {{ model.percent_solved }}
-                            {% endif %}
-                            </span>
-                            <span style="user-select: none;
-                                        padding: 1%;">
-                            {% if model.avg_seconds %}
-                                {{ model.avg_seconds }}
-                            {% endif %}
-                            </span>
-                        </div>
+                        <label class="model-select-popup-row model-select-popup-models-item" data-model-row="catalog">
+                            <input type="radio"
+                                name="model-select-item"
+                                value="{{ model.key }}"
+                                data-vision="{% if model.capabilities.vision %}1{% else %}0{% endif %}"
+                                data-avg-seconds="{{ model.avg_seconds|default_if_none:'' }}"
+                                data-percent-solved="{{ model.percent_solved|default_if_none:'' }}"{% if model.key == default_model_key %} checked{% endif %}>
+                            <span class="model-select-popup-model-title">{{ model.title }}</span>
+                            <span class="model-select-popup-stat model-stat-percent" data-model-stat="percent"></span>
+                            <span class="model-select-popup-stat model-stat-seconds" data-model-stat="seconds"></span>
+                        </label>
                     {% endfor %}
                 {% if user_models_options %}
                     {% for model in user_models_options %}
-                    <label class="model-select-popup-models-item" hidden>
+                    <label class="model-select-popup-row model-select-popup-models-item" data-model-row="user">
                         <input type="radio"
                         name="model-select-item"
                         value="{{ model.key }}"
                         data-vision="{% if model.capabilities.vision or model.supports_vision %}1{% else %}0{% endif %}"
                         data-avg-seconds=""
                         data-percent-solved=""{% if model.key == default_model_key %} checked{% endif %}>
-                        <span>{{ model.title }}</span>
+                        <span class="model-select-popup-model-title">{{ model.title }}</span>
+                        <span class="model-select-popup-stat model-stat-percent" data-model-stat="percent"></span>
+                        <span class="model-select-popup-stat model-stat-seconds" data-model-stat="seconds"></span>
                     </label>
                     {% endfor %}
                 {% endif %}
                 {% if shared_user_models %}
                     {% for model in shared_user_models %}
-                    <label class="model-select-popup-models-item" hidden
+                    <label class="model-select-popup-row model-select-popup-models-item" data-model-row="user"
                             title="{{ model.owner }}"
                             aria-label="{{ model.title }}{% if model.owner %} — {{ model.owner }}{% endif %}">
                         <input type="radio"
@@ -83,13 +65,15 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
                         data-vision="{% if model.capabilities.vision or model.supports_vision %}1{% else %}0{% endif %}"
                         data-avg-seconds=""
                         data-percent-solved=""{% if model.key == default_model_key %} checked{% endif %}>
-                        <span>{{ model.title }}</span>
+                        <span class="model-select-popup-model-title">{{ model.title }}</span>
+                        <span class="model-select-popup-stat model-stat-percent" data-model-stat="percent"></span>
+                        <span class="model-select-popup-stat model-stat-seconds" data-model-stat="seconds"></span>
                     </label>
                     {% endfor %}
                 {% endif %}
                 {% if public_user_models %}
                     {% for model in public_user_models %}
-                    <label class="model-select-popup-models-item" hidden
+                    <label class="model-select-popup-row model-select-popup-models-item" data-model-row="user"
                             title="{{ model.owner }}"
                             aria-label="{{ model.title }}{% if model.owner %} — {{ model.owner }}{% endif %}">
                         <input type="radio"
@@ -98,13 +82,15 @@ active_page ("chat"/"solve"/"find_error"); у my_models ни один режим
                         data-vision="{% if model.capabilities.vision or model.supports_vision %}1{% else %}0{% endif %}"
                         data-avg-seconds=""
                         data-percent-solved=""{% if model.key == default_model_key %} checked{% endif %}>
-                        <span>{{ model.title }}</span>
+                        <span class="model-select-popup-model-title">{{ model.title }}</span>
+                        <span class="model-select-popup-stat model-stat-percent" data-model-stat="percent"></span>
+                        <span class="model-select-popup-stat model-stat-seconds" data-model-stat="seconds"></span>
                     </label>
                     {% endfor %}
                 {% endif %}
                 {% else %}
-                    <label class="model-select-popup-models-item">
-                        <span>{{ t.noModels }}</span>
+                    <label class="model-select-popup-row model-select-popup-models-item">
+                        <span class="model-select-popup-model-title" id="model-select-popup-empty-text">{{ t.noModels }}</span>
                     </label>
                 {% endif %}
             </div>
