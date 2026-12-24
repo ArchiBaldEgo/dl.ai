@@ -5,7 +5,6 @@ from django.shortcuts import render, redirect
 from django.contrib import messages
 from django.db import IntegrityError
 from django.db.models import Q
-# from django.forms import forms, ModelForm 
 from django.forms import Form, ModelForm, EmailField, TextInput, CharField, Textarea, EmailInput
 from urllib.parse import urlencode
 from ai.services.user_directory import display_name_for_user
@@ -15,13 +14,15 @@ from ai.admin.site import ai_admin_site
 
 from .reg import can_access, TITLE
 
+
 def view(request: HttpRequest) -> TemplateResponse:
   if not can_access(request):
       return HttpResponseForbidden("Access denied")
 
-  # Две независимые формы на странице → два экземпляра форм в контексте
+  # Экземпляры форм в контексте
   form = UserToEmailForm()
   email_form = TestEmailForm()
+  mass_email_form = MassEmailForm()
 
   if request.method == "POST":
       action = request.POST.get("action")
@@ -46,14 +47,34 @@ def view(request: HttpRequest) -> TemplateResponse:
           if email_form.is_valid():
               try:
                   send_test_email(**email_form.cleaned_data)
-              except Exception as exc:  # smtplib.SMTPException, OSError, ...
+              except Exception as exc:
                   messages.error(request, f"Не удалось отправить письмо: {exc}")
               else:
                   messages.success(
                       request,
                       f"Письмо отправлено на {email_form.cleaned_data['to']}",
                   )
-                  return redirect(request.path)  # PRG
+                  return redirect(request.path)
+
+      # ---- массовая рассылка всем разработчикам (только superuser) ----
+      elif action == "send_mass_email":
+          if not request.user.is_superuser:
+              return HttpResponseForbidden("Доступ запрещён: требуются права суперадминистратора.")
+
+          mass_email_form = MassEmailForm(request.POST)
+          if mass_email_form.is_valid():
+              try:
+                  sent_count = send_mass_email(**mass_email_form.cleaned_data)
+              except ValueError as exc:
+                  messages.error(request, str(exc))
+              except Exception as exc:
+                  messages.error(request, f"Ошибка при массовой рассылке: {exc}")
+              else:
+                  messages.success(
+                      request,
+                      f"Массовая рассылка успешно отправлена ({sent_count} получателей).",
+                  )
+                  return redirect(request.path)
 
       # ---- сохранение подписок на рассылки ----
       elif action == "save_subscriptions":
@@ -77,7 +98,7 @@ def view(request: HttpRequest) -> TemplateResponse:
           messages.success(request, f"Подписки для «{target_user}» сохранены.")
           return redirect(f"{request.path}?{urlencode({'sub_user': target_user})}")
           
-      # ---- добавление записи (существующая логика) ----
+      # ---- добавление записи ----
       else:
           form = UserToEmailForm(request.POST)
           if form.is_valid():
@@ -95,7 +116,7 @@ def view(request: HttpRequest) -> TemplateResponse:
   if q:
       qs = qs.filter(Q(user__icontains=q) | Q(email__icontains=q))
 
- # --- GET: данные для секции подписок ---
+  # --- GET: данные для секции подписок ---
   all_users = list(
       UserToEmailDictionary.objects.values_list("user", flat=True).order_by("user")
   )
@@ -133,6 +154,7 @@ def view(request: HttpRequest) -> TemplateResponse:
     "title": TITLE,
     "form": form,
     "email_form": email_form,
+    "mass_email_form": mass_email_form,
     "rows": qs,
     "filters": {"q": q},
     # Контекст для подписок:
@@ -143,14 +165,27 @@ def view(request: HttpRequest) -> TemplateResponse:
   return TemplateResponse(request, "admin/ai/emails.html", context)
 
 
-
 # --- Functions ---
 
 def send_test_email(*, to: str, subject: str, body: str) -> None:
-  recipients = [i.strip() for i in to.split(",")]
+  recipients = [i.strip() for i in to.split(",") if i.strip()]
   send_email_message_dl(recipients, subject, body)
-  
-  return
+
+
+def send_mass_email(*, subject: str, body: str) -> int:
+  # Собираем уникальные непустые email-адреса всех разработчиков из справочника
+  recipients = list(
+      UserToEmailDictionary.objects.exclude(email__isnull=True)
+      .exclude(email__exact="")
+      .values_list("email", flat=True)
+      .distinct()
+  )
+  if not recipients:
+      raise ValueError("В справочнике нет ни одного email-адреса для рассылки.")
+
+  send_email_message_dl(recipients, subject, body)
+  return len(recipients)
+
 
 # --- Forms ---
 class UserToEmailForm(ModelForm):
@@ -161,6 +196,7 @@ class UserToEmailForm(ModelForm):
         "user": TextInput(attrs={"placeholder": "Иванов Иван"}),
         "email": EmailInput(attrs={"placeholder": "ivanov@example.com"}),
     }
+
     
 class TestEmailForm(Form):
   to = CharField(
@@ -182,6 +218,24 @@ class TestEmailForm(Form):
       widget=Textarea(
         attrs={
           "placeholder": "Текст сообщения",
+          "rows": 8,
+          "style": "width: 100%; resize: none;"
+        }
+      ),
+  )
+
+
+class MassEmailForm(Form):
+  subject = CharField(
+      label="Тема рассылки",
+      max_length=255,
+      widget=TextInput(attrs={"placeholder": "Важное объявление для разработчиков", "style": "width: 70%;"}),
+  )
+  body = CharField(
+      label="Сообщение",
+      widget=Textarea(
+        attrs={
+          "placeholder": "Текст массового сообщения...",
           "rows": 8,
           "style": "width: 100%; resize: none;"
         }

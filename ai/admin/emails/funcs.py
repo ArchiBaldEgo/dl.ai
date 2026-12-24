@@ -62,7 +62,8 @@ def send_update_log_email(log: UpdateLog) -> None:
   Описание: {log.details}
   """
   
-  emails = [get_email_of_user(u) for u in get_subscribed_users(EmailSubscriptionTypes.UPDATE_REPORT)]  
+  emails = [get_email_of_user(u) for u in get_subscribed_users(EmailSubscriptionTypes.UPDATE_REPORT)]
+  emails.append(_dolinsky_email())  
   
   send_email_message_dl(
     emails,
@@ -129,6 +130,7 @@ def send_tasks_notifications() -> None:
 
         send_email_message_dl(
           [
+            _dolinsky_email(),
             developer_email
           ],
           email_subject,
@@ -157,6 +159,7 @@ def send_task_assign_notification(task, assigned_to, assigned_by) -> None:
 
   send_email_message_dl(
     [
+      _dolinsky_email(),
       assignee_email,
     ],
     email_subject,
