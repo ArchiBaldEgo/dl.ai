@@ -257,6 +257,7 @@ class EmailAdminViewTests(TestCase):
         ))
 
     def test_send_mass_email_success_sends_to_unique_emails_and_redirects(self):
+        UserToEmailDictionary.objects.all().delete()
         UserToEmailDictionary.objects.create(user="Иванов Иван", email="ivanov@example.com")
         UserToEmailDictionary.objects.create(user="Петров Пётр", email="petrov@example.com")
         # Дубликат почты не должен отправляться дважды
@@ -281,6 +282,11 @@ class EmailAdminViewTests(TestCase):
 
 
 class EmailFuncsTests(TestCase):
+    def setUp(self):
+        env_patcher = patch.dict(os.environ, {"DEBUG": "0"})
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+        
     def test_format_date_takes_first_16_chars(self):
         self.assertEqual(email_funcs.format_date("11-09-2026 19:02:15:102"), "11-09-2026 19:02")
         self.assertEqual(email_funcs.format_date("short"), "short")

@@ -173,10 +173,10 @@ def send_test_email(*, to: str, subject: str, body: str) -> None:
 
 
 def send_mass_email(*, subject: str, body: str) -> int:
-  # Собираем уникальные непустые email-адреса всех разработчиков из справочника
   recipients = list(
       UserToEmailDictionary.objects.exclude(email__isnull=True)
       .exclude(email__exact="")
+      .order_by()
       .values_list("email", flat=True)
       .distinct()
   )
