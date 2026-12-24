@@ -72,7 +72,7 @@
         Отправка сообщений
       </h2>
       <p class="section_description">
-        Отправление, тестирование отправки сообщений от dlgsubot@gmail.com
+        Отправление, тестирование отправки сообщений
       </p>
     </div>
 
@@ -162,6 +162,45 @@
       </div>
     </form>
   </div>
-</div>
+
+  {# ---------- Массовая рассылка (только для суперадминов) ---------- #}
+  {% if request.user.is_superuser %}
+  <div class="section" id="ai_admin_emails_mass_send">
+    <div class="section_header">
+      <h2 class="section_name">
+        Массовая рассылка
+      </h2>
+      <p class="section_description">
+        Отправка сообщения всем разработчикам из справочника ({{ all_users|length }} чел.). Доступно только суперадминам.
+      </p>
+    </div>
+
+    <form method="post" class="ai-logs-filters" onsubmit="return confirm('Отправить письмо всем разработчикам ({{ all_users|length }} чел.)?');">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="send_mass_email">
+
+      <div class="filter-field" style="width: 100%;">
+        <label for="{{ mass_email_form.subject.id_for_label }}">{{ mass_email_form.subject.label }}</label>
+        {{ mass_email_form.subject }}
+        {% if mass_email_form.subject.errors %}
+          <span class="ai-form-error">{{ mass_email_form.subject.errors|join:", " }}</span>
+        {% endif %}
+      </div>
+
+      <div class="filter-field" style="width: 100%;">
+        <label for="{{ mass_email_form.body.id_for_label }}">{{ mass_email_form.body.label }}</label>
+        {{ mass_email_form.body }}
+        {% if mass_email_form.body.errors %}
+          <span class="ai-form-error">{{ mass_email_form.body.errors|join:", " }}</span>
+        {% endif %}
+      </div>
+
+      <div class="ai-logs-actions">
+        <button type="submit" class="button">Отправить всем</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+  </div>
 
 {% endblock %}

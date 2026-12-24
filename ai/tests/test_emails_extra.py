@@ -196,9 +196,97 @@ class EmailAdminViewTests(TestCase):
         send.assert_called_once_with(
             ["a@x.com", "b@y.com", "c@z.com"], "S", "B",
         )
+        
+    def test_send_mass_email_forbidden_for_non_superuser(self):
+        staff_user = get_user_model().objects.create_user(
+            username="regular_staff", password="x", is_staff=True, is_superuser=False,
+        )
+        UserToEmailDictionary.objects.create(user="Иванов Иван", email="ivanov@example.com")
+
+        with patch.object(emails_view, "send_email_message_dl") as send:
+            request = self._request(
+                "post",
+                {"action": "send_mass_email", "subject": "Важно", "body": "Текст"},
+                user=staff_user,
+            )
+            response = emails_view.view(request)
+
+        self.assertEqual(response.status_code, 403)
+        send.assert_not_called()
+
+    def test_send_mass_email_invalid_form_and_empty_directory(self):
+        # Невалидная форма (пустые поля)
+        request = self._request("post", {"action": "send_mass_email", "subject": "", "body": ""})
+        response = emails_view.view(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context_data["mass_email_form"].errors)
+
+        # Валидная форма, но справочник пуст (ValueError)
+        UserToEmailDictionary.objects.all().delete()
+        with patch.object(emails_view, "send_email_message_dl") as send:
+            request = self._request("post", {
+                "action": "send_mass_email",
+                "subject": "Релиз",
+                "body": "Обновление",
+            })
+            response = emails_view.view(request)
+
+        self.assertEqual(response.status_code, 200)
+        send.assert_not_called()
+        self.assertTrue(any(
+            "нет ни одного email-адреса" in m.lower() for m in self._messages(request)
+        ))
+
+    def test_send_mass_email_exception_shows_error(self):
+        UserToEmailDictionary.objects.create(user="Иванов Иван", email="ivanov@example.com")
+
+        with patch.object(
+            emails_view, "send_mass_email",
+            side_effect=OSError("smtp error"),
+        ):
+            request = self._request("post", {
+                "action": "send_mass_email",
+                "subject": "Релиз",
+                "body": "Обновление",
+            })
+            response = emails_view.view(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(any(
+            "ошибка при массовой рассылке" in m.lower() for m in self._messages(request)
+        ))
+
+    def test_send_mass_email_success_sends_to_unique_emails_and_redirects(self):
+        UserToEmailDictionary.objects.all().delete()
+        UserToEmailDictionary.objects.create(user="Иванов Иван", email="ivanov@example.com")
+        UserToEmailDictionary.objects.create(user="Петров Пётр", email="petrov@example.com")
+        # Дубликат почты не должен отправляться дважды
+        UserToEmailDictionary.objects.create(user="Иванов И.", email="ivanov@example.com")
+
+        with patch.object(emails_view, "send_email_message_dl") as send:
+            request = self._request("post", {
+                "action": "send_mass_email",
+                "subject": "Общее объявление",
+                "body": "Текст для всех разработчиков",
+            })
+            response = emails_view.view(request)
+
+        self.assertEqual(response.status_code, 302)
+        send.assert_called_once()
+        recipients, subject, body = send.call_args.args
+        self.assertEqual(set(recipients), {"ivanov@example.com", "petrov@example.com"})
+        self.assertEqual(len(recipients), 2)
+        self.assertEqual(subject, "Общее объявление")
+        self.assertEqual(body, "Текст для всех разработчиков")
+        self.assertTrue(any("2 получателей" in m for m in self._messages(request)))
 
 
 class EmailFuncsTests(TestCase):
+    def setUp(self):
+        env_patcher = patch.dict(os.environ, {"DEBUG": "0"})
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+        
     def test_format_date_takes_first_16_chars(self):
         self.assertEqual(email_funcs.format_date("11-09-2026 19:02:15:102"), "11-09-2026 19:02")
         self.assertEqual(email_funcs.format_date("short"), "short")
