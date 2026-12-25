@@ -6358,6 +6358,33 @@ class GitHubPrNotifyTests(TestCase):
         self.assertNotIn("x" * 4001, body)
         self.assertIn("x" * 4000, body)
 
+    def test_pr_body_is_included_in_email(self):
+        response, send_mock = self._call(payload={
+            "pr_number": "15",
+            "title": "Сделать кнопку",
+            "conclusion": "success",
+            "outcome": "success",
+            "pr_body": "## Что сделано\n\n- кнопка\n- тесты",
+        })
+        self.assertEqual(response.status_code, 200)
+        _, _, body = send_mock.call_args.args
+        self.assertIn("Описание PR:", body)
+        self.assertIn("## Что сделано\n\n- кнопка\n- тесты", body)
+
+    def test_pr_body_is_truncated(self):
+        long_body = "y" * 5000
+        response, send_mock = self._call(payload={
+            "pr_number": "16",
+            "title": "Тест",
+            "conclusion": "success",
+            "outcome": "success",
+            "pr_body": long_body,
+        })
+        self.assertEqual(response.status_code, 200)
+        _, _, body = send_mock.call_args.args
+        self.assertNotIn("y" * 4001, body)
+        self.assertIn("y" * 4000, body)
+
 class LinkAuthorAliasesCommandTests(TestCase):
     """Заполнение AuthorAlias.user по ФИО (однозначные совпадения)."""
 
