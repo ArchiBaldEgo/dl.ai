@@ -366,8 +366,8 @@ form {
     padding: 8px;
     box-shadow: 0 4px 8px var(--shadow, rgba(0, 0, 0, 0.15)); 
     z-index: 9999;
-    width: 27.5em;
-    min-width: 25em;
+    width: 32.5em;
+    min-width: 32.5em;
     height: fit-content;
     gap: 0.5em;
     margin-top: 4px;
@@ -436,15 +436,15 @@ form {
 }
 
 .model-select-popup-models.has-stat-percent .model-select-popup-row {
-    grid-template-columns: minmax(0, 1fr) 3.25em;
+    grid-template-columns: minmax(0, 1fr) 2.75em;
 }
 
 .model-select-popup-models.has-stat-seconds .model-select-popup-row {
-    grid-template-columns: minmax(0, 1fr) 3.25em;
+    grid-template-columns: minmax(0, 1fr) 2.75em;
 }
 
 .model-select-popup-models.has-stat-percent.has-stat-seconds .model-select-popup-row {
-    grid-template-columns: minmax(0, 1fr) 3.25em 3.25em;
+    grid-template-columns: minmax(0, 1fr) 2.75em 2.75em;
 }
 
 .model-select-popup-row:last-child {
