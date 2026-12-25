@@ -200,6 +200,7 @@ def health_view(request):
 _GITHUB_PR_TOKEN_ENV = "AI_GITHUB_PR_TOKEN"
 _GITHUB_NOTIFY_EMAILS_ENV = "GITHUB_PR_NOTIFY_EMAILS"
 _EMAIL_EXCERPT_LIMIT = 4000
+_EMAIL_PR_BODY_LIMIT = 4000
 
 
 def _github_actions_auth_error(request):
@@ -325,6 +326,9 @@ def github_pr_notify_view(request):
     excerpt = str(payload.get("error_excerpt") or "").strip()
     if len(excerpt) > _EMAIL_EXCERPT_LIMIT:
         excerpt = excerpt[-_EMAIL_EXCERPT_LIMIT:]
+    pr_body = str(payload.get("pr_body") or "").strip()
+    if len(pr_body) > _EMAIL_PR_BODY_LIMIT:
+        pr_body = pr_body[:_EMAIL_PR_BODY_LIMIT].rstrip() + "\n…"
 
     outcome = _single_line(payload.get("outcome"), 40)
     if outcome not in _PR_OUTCOME_LABELS:
@@ -343,6 +347,10 @@ def github_pr_notify_view(request):
     lines.append(f"Проверки: {conclusion_label}")
     if reason:
         lines.append(f"Причина: {reason}")
+    if pr_body:
+        lines.append("")
+        lines.append("Описание PR:")
+        lines.append(pr_body)
     if run_url:
         lines.append(f"Лог: {run_url}")
     if excerpt:
