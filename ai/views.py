@@ -1620,6 +1620,7 @@ def get_solution_result_view(request):
                         solution,
                         course_id=getattr(solution, "course_id", None),
                         dl_test_data=_json.dumps(tests, ensure_ascii=False) if tests else "",
+                        queue_id=queue_id,
                     )
                 except Exception:
                     logger.exception("Не удалось сохранить FindErrorCase (solve_dl, queue %s)", queue_id)
