@@ -14,13 +14,14 @@ class ModeMessageBuilder:
 
     @staticmethod
     def _language_requirements(ui_language: str, prog_lng_name: str) -> str:
-        """Требования курса к коду (массивы 100, для i8086 — только 8086)."""
-        from ai.core.i18n import get_ui_language_suffix
+        """Требования курса к коду (массивы 100, для i8086 — только 8086).
+
+        Модельная часть сообщения всегда английская — это стабильный префикс
+        для кэша Ollama; язык ответа задаёт инструкция в самом конце.
+        """
         from .language_requirements import language_requirements
 
-        text = language_requirements(
-            prog_lng_name, ui_suffix=get_ui_language_suffix(ui_language),
-        )
+        text = language_requirements(prog_lng_name, ui_suffix="en")
         return ("\n" + text) if text else ""
 
 
@@ -29,9 +30,10 @@ class ChatModeBuilder(ModeMessageBuilder):
         from ..models import AIRequestLog
 
         # Вложение приходит уже извлечённым ТЕКСТОМ (ai/services/file_upload.py);
-        # блок добавляется к сообщению в фиксированном порядке: текст
-        # пользователя → содержимое файла → препромпт. Картинка — только
-        # маркер: её байты идут отдельным multimodal-каналом.
+        # порядок частей: препромпт (стабильный английский префикс для кэша
+        # провайдера) → содержимое файла (англ. подписи) → сообщение
+        # пользователя. Картинка — только маркер: её байты идут отдельным
+        # multimodal-каналом.
         from .file_upload import attachment_payload, build_file_block
 
         self.mode = AIRequestLog.MODE_CHAT
@@ -40,15 +42,16 @@ class ChatModeBuilder(ModeMessageBuilder):
         preprompt = data.get("preprompt", "")
         topic_name = data.get("topic_name", "")
 
-        parts = [message] if message else []
-        file_block = build_file_block(attachment_payload(data), language)
-        if file_block:
-            parts.append(file_block)
+        parts = []
         if preprompt:
             prompt_text = await resolver.resolve_text(preprompt, language, "", topic_name)
             if prompt_text:
-                prefix = "Preprompt" if language not in ("Русский", "Russian") else "Промпт"
-                parts.append(f"{prefix}: {prompt_text}")
+                parts.append(f"Preprompt: {prompt_text}")
+        file_block = build_file_block(attachment_payload(data), "English")
+        if file_block:
+            parts.append(file_block)
+        if message:
+            parts.append(message)
         return "\n\n".join(parts)
 
 
@@ -66,12 +69,12 @@ class SolveModeBuilder(ModeMessageBuilder):
 
         default_prompt = await get_default_shared_prompt("solve")
         if default_prompt:
-            base = default_prompt.get_effective_text(language, prog_lng_name, topic_name, message, "")
+            base = default_prompt.get_effective_text("English", prog_lng_name, topic_name, message, "")
         else:
             base = self._build_default_message(language, prog_lng_name, topic_name, message)
 
         # Вложение — после условия задачи (base), до препромпта и требований.
-        file_block = build_file_block(attachment_payload(data), language)
+        file_block = build_file_block(attachment_payload(data), "English")
         if file_block:
             base += f"\n\n{file_block}"
 
@@ -80,8 +83,7 @@ class SolveModeBuilder(ModeMessageBuilder):
             allowed_mode="solve",
         )
         if prompt_text:
-            prefix = "Preprompt" if language not in ("Русский", "Russian") else "Промпт"
-            base += f"\n\n{prefix}: {prompt_text}"
+            base += f"\n\nPreprompt: {prompt_text}"
         # Требования курса к коду (массивы на 100 элементов, для i8086 — только
         # инструкции 8086) — те же, что и в пакетном прогоне
         # (services/language_requirements.py, единый источник).
@@ -89,29 +91,16 @@ class SolveModeBuilder(ModeMessageBuilder):
         return base
 
     def _build_default_message(self, ui_language, prog_lng_name, topic_name, message):
-        # Клауза «на языке X, тема Y» — только когда поля заданы. На /ai/solve-problem/
-        # язык/тема больше не выбираются и поля приходят пустыми — клауза опускается,
-        # чтобы не получить «на языке , тема .».
+        # Модельная часть всегда на английском (кэш префикса + язык ответа
+        # задаётся инструкцией в конце). Клауза про язык/тему — только когда
+        # поля заданы.
         if prog_lng_name and topic_name:
-            clause = {
-                "Russian": f" на языке {prog_lng_name}, тема {topic_name}",
-                "English": f" in {prog_lng_name}, topic {topic_name}",
-                "Français": f" en {prog_lng_name}, sujet {topic_name}",
-            }
+            clause = f" in {prog_lng_name}, topic {topic_name}"
         elif prog_lng_name:
-            clause = {
-                "Russian": f" на языке {prog_lng_name}",
-                "English": f" in {prog_lng_name}",
-                "Français": f" en {prog_lng_name}",
-            }
+            clause = f" in {prog_lng_name}"
         else:
-            clause = {"Russian": "", "English": "", "Français": ""}
-        c = clause.get(ui_language, clause["Russian"])
-        if ui_language == "English":
-            return f"I have a programming problem{c}. Solve it.\n\nProblem:\n{message}"
-        if ui_language == "Français":
-            return f"J'ai un problème de programmation{c}. Résolvez-le.\n\nProblème:\n{message}"
-        return f"У меня есть задача по программированию{c}. Реши задачу.\n\nЗадача:\n{message}"
+            clause = ""
+        return f"I have a programming problem{clause}. Solve it.\n\nProblem:\n{message}"
 
 
 _FIND_ERROR_REFERENCE_HEADER = {
@@ -139,15 +128,13 @@ def _find_error_reference_block(language: str, code: str) -> str:
 
     Код берётся из кэша решённых задач (``TaskSolution``, verdict=passed) для
     этой же задачи и языка. Нет решённой задачи — блок пустой (промпт сам
-    достаточен).
+    достаточен). Текст всегда английский — модельная часть.
     """
     code = (code or "").strip()
     if not code:
         return ""
-    header = _FIND_ERROR_REFERENCE_HEADER.get(
-        language, _FIND_ERROR_REFERENCE_HEADER["Russian"],
-    )
-    return f"{header}\n\nПравильная программа / correct program:\n~~~\n{code}\n~~~"
+    header = _FIND_ERROR_REFERENCE_HEADER["English"]
+    return f"{header}\n\nCorrect program:\n~~~\n{code}\n~~~"
 
 
 class FindErrorModeBuilder(ModeMessageBuilder):
@@ -165,12 +152,12 @@ class FindErrorModeBuilder(ModeMessageBuilder):
 
         default_prompt = await get_default_shared_prompt("find_error")
         if default_prompt:
-            base = default_prompt.get_effective_text(language, prog_lng_name, topic_name, message, code)
+            base = default_prompt.get_effective_text("English", prog_lng_name, topic_name, message, code)
         else:
             base = self._build_default_message(language, prog_lng_name, topic_name, message, code)
 
         # Вложение — после условия/кода (base), до препромпта.
-        file_block = build_file_block(attachment_payload(data), language)
+        file_block = build_file_block(attachment_payload(data), "English")
         if file_block:
             base += f"\n\n{file_block}"
 
@@ -187,8 +174,7 @@ class FindErrorModeBuilder(ModeMessageBuilder):
             allowed_mode="find_error",
         )
         if prompt_text:
-            prefix = "Preprompt" if language not in ("Русский", "Russian") else "Промпт"
-            base += f"\n\n{prefix}: {prompt_text}"
+            base += f"\n\nPreprompt: {prompt_text}"
         # Требования курса к коду — те же, что в «Реши задачу» и batch-solve
         # (единый источник — language_requirements). Для ассемблера это
         # критично: без «только инструкции 8086» модель выдаёт 80386/Pentium.
@@ -196,19 +182,9 @@ class FindErrorModeBuilder(ModeMessageBuilder):
         return base
 
     def _build_default_message(self, ui_language, prog_lng_name, topic_name, message, code):
-        if ui_language == "English":
-            return (
-                f"I have a programming problem in {prog_lng_name}, topic {topic_name}. I wrote code, but it does not work. "
-                f"Find the error.\n\nProblem:\n{message}\n\nCode:\n{code}"
-            )
-        if ui_language == "Français":
-            return (
-                f"J'ai un problème de programmation en {prog_lng_name}, sujet {topic_name}. J'ai écrit du code, mais il ne fonctionne pas. "
-                f"Trouvez l'erreur.\n\nProblème:\n{message}\n\nCode:\n{code}"
-            )
         return (
-            f"У меня есть задача по программированию на языке {prog_lng_name}, тема {topic_name}. Я написал код, но он не работает. "
-            f"Найди ошибку.\n\nЗадача:\n{message}\n\nКод:\n{code}"
+            f"I have a programming problem in {prog_lng_name}, topic {topic_name}. I wrote code, but it does not work. "
+            f"Find the error.\n\nProblem:\n{message}\n\nCode:\n{code}"
         )
 
 
@@ -232,26 +208,26 @@ class MessageComposer:
         self._builders[mode_key] = builder
 
     async def compose(self, data: dict, previous_language: str | None = None) -> tuple[str, str]:
-        """Return (message, log_mode)."""
-        message_type = str(data.get("type", "1"))
-        message = data.get("message", "")
-        language = data.get("language", "Russian")
+        """Return (message, log_mode).
 
-        # Always add a language instruction for non-Russian UI languages, so the
-        # AI replies in the user's selected language. The previous-language gate
-        # only suppressed the instruction when the language was unchanged — which
-        # meant the very first message in EN/FR got a Russian reply.
-        if language and language not in ("Russian", "Русский", ""):
-            message += get_language_instruction(language)
-            data["message"] = message  # propagate to builders
+        Модельная часть сообщения собирается на английском (промпты/приписки
+        — стабильный префикс для кэша провайдера). Инструкция о языке ответа
+        добавляется ВСЕГДА и в самый конец итогового сообщения, включая
+        русский UI: тогда префикс совпадает у RU/EN/FR, а ответ приходит на
+        языке, выбранном в шапке. ``data["message"]`` не мутируем.
+        """
+        message_type = str(data.get("type", "1"))
+        language = data.get("language", "")
+        instruction = get_language_instruction(language) if language else ""
 
         builder = self._builders.get(message_type)
         if builder is None:
-            return message, ""
+            base = str(data.get("message") or "")
+            return base + instruction, ""
 
         composed = await builder.build(data, self.resolver)
         log_mode = builder.mode
-        return composed, log_mode
+        return composed + instruction, log_mode
 
     def mode_from_message_type(self, message_type) -> str:
         builder = self._builders.get(str(message_type))

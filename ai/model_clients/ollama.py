@@ -176,6 +176,19 @@ def _default_num_predict() -> int:
     return max(1024, int(os.getenv("OLLAMA_NUM_PREDICT", "32768")))
 
 
+def _keep_alive():
+    """`keep_alive` для `/api/chat`: сколько держать модель/кэш загруженной.
+
+    Ollama по умолчанию выгружает модель через 5 минут; при общей очереди
+    запросов (ARM/чат) это убивает KV-кэш префикса. ``OLLAMA_KEEP_ALIVE``
+    (например ``30m`` или ``-1``) продлевает жизнь модели и кэша.
+    """
+    value = (os.getenv("OLLAMA_KEEP_ALIVE") or "10m").strip()
+    if value in ("-1", "0"):
+        return int(value)
+    return value
+
+
 def _get_client() -> Client:
     """Создаёт Ollama Client с явным host/headers из config (не полагаемся на env SDK)."""
     headers = {"Authorization": f"Bearer {OLLAMA_API_KEY}"} if OLLAMA_API_KEY else None
@@ -185,7 +198,7 @@ def _get_client() -> Client:
 def _stream_once(
     model: str, msg: str, temperature: float, num_predict: int,
     think: bool | None = None, images: list[dict] | None = None,
-) -> Tuple[str, int, str, str, int]:
+) -> Tuple[str, int, str, str, int, int]:
     """Синхронный streaming-вызов ollama.chat (запускается через asyncio.to_thread).
 
     Возвращает ``(content, eval_count, thinking, done_reason, prompt_eval_count)``.
@@ -222,8 +235,11 @@ def _stream_once(
     thinking_parts: list[str] = []
     tokens = 0
     prompt_tokens = 0
+    cached_tokens = 0
     done_reason = ""
-    extra_kwargs: dict = {"think": think} if think is not None else {}
+    extra_kwargs: dict = {
+        "think": think, "keep_alive": _keep_alive(),
+    } if think is not None else {"keep_alive": _keep_alive()}
     message_payload: dict = {"role": "user", "content": msg}
     # Ollama принимает изображения полем ``images`` сообщения (сырые байты).
     if images:
@@ -253,7 +269,31 @@ def _stream_once(
             tokens = int(chunk.eval_count)
         if getattr(chunk, "prompt_eval_count", 0):
             prompt_tokens = int(chunk.prompt_eval_count)
-    return "".join(parts), tokens, "".join(thinking_parts), done_reason, prompt_tokens
+        # Серверный prefix-cache Ollama: сколько входных токенов взято из
+        # KV-кэша (поле есть в финальном чанке; в старом SDK может
+        # отсутствовать).
+        cached_value = getattr(chunk, "prompt_eval_cached_count", 0)
+        if not cached_value:
+            raw = getattr(chunk, "model_extra", None) or getattr(chunk, "model_fields_set", None)
+            if isinstance(raw, dict):
+                cached_value = raw.get("prompt_eval_cached_count", 0) or 0
+        if cached_value:
+            cached_tokens = int(cached_value)
+    if prompt_tokens:
+        logger.info(
+            "Ollama cache: model=%s cached=%d prompt=%d",
+            model, cached_tokens, prompt_tokens,
+        )
+        try:
+            from ai.core.metrics import record_ollama_cache
+
+            record_ollama_cache(prompt_tokens, cached_tokens)
+        except Exception:  # noqa: BLE001 — метрики не должны ронять вызов
+            pass
+    return (
+        "".join(parts), tokens, "".join(thinking_parts), done_reason,
+        prompt_tokens, cached_tokens,
+    )
 
 
 def _chat_sync(
@@ -329,13 +369,13 @@ async def _ask_ollama(
     think: bool | None = None,
     fallback_to_thinking: bool | None = None,
     images: list[dict] | None = None,
-) -> Tuple[str, int, bool, bool, int]:
+) -> Tuple[str, int, bool, bool, int, int]:
     """Общий обработчик для всех моделей Ollama. Обычный чат без инструментов.
 
     Ретраит ollama.ResponseError 429 (rate limit тарифа) с эскалирующим backoff;
     конкурентность входящих вызова ограничена per-process семафором в _chat_sync.
     Возвращает ``(текст, токенов_ответа, is_error, длина_обрезана,
-    токенов_промпта)`` — 4-й элемент True,
+    токенов_промпта, кэшированных_токенов_промпта)`` — 4-й элемент True,
     когда провайдер остановил генерацию лимитом (done_reason == "length": наш
     num_predict ИЛИ скрытый потолок шлюза) — честный сигнал для флага truncated
     в ARM-раннере. Нет done_reason в чанке (старый SDK) — False: обрез по токенам
@@ -352,14 +392,14 @@ async def _ask_ollama(
         fallback_to_thinking = think is not False
     # Cloud-эндпоинт (ollama.com/api/*) требует bearer-токен.
     if "ollama.com" in OLLAMA_HOST and not OLLAMA_API_KEY:
-        return "Ollama API ключ не настроен. Добавьте OLLAMA_API_KEY в .env", 0, True, False, 0
+        return "Ollama API ключ не настроен. Добавьте OLLAMA_API_KEY в .env", 0, True, False, 0, 0
 
     attempts = max(1, int(os.getenv("OLLAMA_MAX_RETRIES", "3")) + 1)
     # None → берём env-потолок (_default_num_predict): прежний жёсткий
     # 4096 обрезал большие ответы моделей.
     if num_predict is None:
         num_predict = _default_num_predict()
-    result: Tuple[str, int, str, str, int] | None = None
+    result: tuple | None = None
     for attempt in range(1, attempts + 1):
         try:
             result = await asyncio.to_thread(
@@ -375,9 +415,11 @@ async def _ask_ollama(
                 )
                 await _sleep(delay)
                 continue
-            return _handle_ollama_error(exc, model_id)
+            err = _handle_ollama_error(exc, model_id)
+            return (*err, 0)
 
-    content, tokens, thinking, done_reason, prompt_tokens = result
+    content, tokens, thinking, done_reason, prompt_tokens = result[:5]
+    cached_tokens = int(result[5]) if len(result) > 5 else 0
 
     if not content.strip():
         # Reasoning-модели (gpt-oss:cloud) иногда кладут
@@ -394,7 +436,7 @@ async def _ask_ollama(
                 "Ollama model %s returned empty content, falling back to thinking (%d chars)",
                 model_id, len(thinking),
             )
-            return thinking, int(tokens), False, done_reason == "length", int(prompt_tokens)
+            return thinking, int(tokens), False, done_reason == "length", int(prompt_tokens), cached_tokens
         if thinking.strip():
             logger.warning(
                 "Ollama model %s returned only reasoning (%d chars), no answer",
@@ -407,10 +449,11 @@ async def _ask_ollama(
                 True,
                 False,
                 0,
+                0,
             )
         logger.warning("Ollama model %s returned empty content", model_id)
-        return f"Модель Ollama ({model_id}) вернула пустой ответ. Попробуйте позже.", 0, True, False, 0
-    return content, int(tokens), False, done_reason == "length", int(prompt_tokens)
+        return f"Модель Ollama ({model_id}) вернула пустой ответ. Попробуйте позже.", 0, True, False, 0, 0
+    return content, int(tokens), False, done_reason == "length", int(prompt_tokens), cached_tokens
 
 
 # --- Автогенерация функций для каждой модели (через _base.make_table_handlers) ---

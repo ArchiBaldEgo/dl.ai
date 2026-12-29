@@ -187,35 +187,33 @@ class TopicAdminExtraTests(_AdminViewRequestMixin, TestCase):
         from ai.admin.site import ai_admin_site
         return TopicAdmin(Topic, ai_admin_site)
 
-    def test_auto_translate_counts_and_warning_level(self):
+    def test_auto_translate_queues_task_and_reports_success(self):
         request = self._admin_request(self.su, method="post")
         with patch(
-            "ai.services.auto_translate.translate_object",
-            return_value={
-                "topic_name_en": "Linear",
-                "topic_name_fr": "skipped: exists",
-            },
-        ):
+            "ai.services.prompt_translation.schedule_translation",
+            return_value=object(),
+        ) as schedule:
             self._admin().auto_translate_selected(
                 request, Topic.objects.filter(pk=self.topic.pk),
             )
+        schedule.assert_called_once_with(self.topic, "topic")
         self.assertEqual(
             _message_texts(request),
-            [("success", "Переведено: 1, пропущено: 1, ошибок: 0")],
+            [("success", "Поставлено в очередь на перевод: 1")],
         )
 
-    def test_auto_translate_failure_uses_warning(self):
+    def test_auto_translate_nothing_to_translate_uses_warning(self):
         request = self._admin_request(self.su, method="post")
         with patch(
-            "ai.services.auto_translate.translate_object",
-            return_value={"topic_name_en": "failed"},
+            "ai.services.prompt_translation.schedule_translation",
+            return_value=None,
         ):
             self._admin().auto_translate_selected(
                 request, Topic.objects.filter(pk=self.topic.pk),
             )
         self.assertEqual(
             _message_texts(request),
-            [("warning", "Переведено: 0, пропущено: 0, ошибок: 1")],
+            [("warning", "Поставлено в очередь на перевод: 0")],
         )
 
 
@@ -415,22 +413,19 @@ class PromptAdminActionExtraTests(_AdminViewRequestMixin, TestCase):
             _message_texts(request2),
         )
 
-    def test_auto_translate_counts_skipped_and_failed(self):
+    def test_auto_translate_queues_prompt_task(self):
         request = self._admin_request(self.su, method="post")
         with patch(
-            "ai.services.auto_translate.translate_object",
-            return_value={
-                "prompt_name_en": "Prompt",
-                "prompt_text_en": "skipped: same",
-                "prompt_text_fr": "failed",
-            },
-        ):
+            "ai.services.prompt_translation.schedule_translation",
+            return_value=object(),
+        ) as schedule:
             self._admin().auto_translate_selected(
                 request, Prompt.objects.filter(pk=self.prompt.pk),
             )
+        schedule.assert_called_once_with(self.prompt, "prompt")
         self.assertEqual(
             _message_texts(request),
-            [("warning", "Переведено: 1, пропущено: 1, ошибок: 1")],
+            [("success", "Поставлено в очередь на перевод: 1")],
         )
 
     def test_export_prompts_csv_language_fallbacks(self):
@@ -562,74 +557,11 @@ class PromptAdminActionExtraTests(_AdminViewRequestMixin, TestCase):
         self.assertEqual(payload["results"][0]["text"], "Иван Иванов (42)")
         self.assertEqual(payload["results"][1]["text"], "Пётр Петров")
 
-    def test_admin_translate_field_view_validation_branches(self):
+    def test_translate_field_endpoint_removed(self):
         admin_obj = self._admin()
-
-        get_request = self._admin_request(
-            self.su, path="/ai/admin/ai/prompt/translate-field/",
-        )
-        response = admin_obj.admin_translate_field_view(get_request)
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(
-            json.loads(response.content)["error"], "Метод не поддерживается",
-        )
-
-        plain = self.user_model.objects.create_user(
-            username="pact-plain2", password="x",
-        )
-        denied = self._admin_request(
-            plain, method="post", path="/ai/admin/ai/prompt/translate-field/",
-            data={"text": "Привет", "target": "en"},
-        )
-        response = admin_obj.admin_translate_field_view(denied)
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(
-            json.loads(response.content)["error"],
-            "Нет прав на редактирование промптов",
-        )
-
-        bad_target = self._admin_request(
-            self.su, method="post", path="/ai/admin/ai/prompt/translate-field/",
-            data={"text": "Привет", "target": "de"},
-        )
-        response = admin_obj.admin_translate_field_view(bad_target)
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(
-            json.loads(response.content)["error"], "Неизвестный целевой язык",
-        )
-
-        empty = self._admin_request(
-            self.su, method="post", path="/ai/admin/ai/prompt/translate-field/",
-            data={"text": "   ", "target": "en"},
-        )
-        response = admin_obj.admin_translate_field_view(empty)
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(
-            json.loads(response.content)["error"], "Нет текста для перевода",
-        )
-
-        unavailable = self._admin_request(
-            self.su, method="post", path="/ai/admin/ai/prompt/translate-field/",
-            data={"text": "Привет", "target": "en"},
-        )
-        with patch(
-            "ai.services.auto_translate.translate_text", return_value="",
-        ):
-            response = admin_obj.admin_translate_field_view(unavailable)
-        self.assertEqual(response.status_code, 502)
-
-        success = self._admin_request(
-            self.su, method="post", path="/ai/admin/ai/prompt/translate-field/",
-            data={"text": "Привет", "target": "en"},
-        )
-        with patch(
-            "ai.services.auto_translate.translate_text", return_value="Hello",
-        ):
-            response = admin_obj.admin_translate_field_view(success)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            json.loads(response.content), {"success": True, "text": "Hello"},
-        )
+        self.assertFalse(hasattr(admin_obj, "admin_translate_field_view"))
+        urls = [str(pattern.pattern) for pattern in admin_obj.get_urls()]
+        self.assertFalse(any("translate-field" in url for url in urls))
 
     def test_programming_language_owner_and_short_text_display(self):
         admin_obj = self._admin()
@@ -686,22 +618,19 @@ class SharedPromptAdminExtraTests(_AdminViewRequestMixin, TestCase):
         self.assertIn("programming_languages", fieldsets[0][1]["fields"])
         self.assertIn("editors", fieldsets[1][1]["fields"])
 
-    def test_auto_translate_action_counts_and_messages(self):
+    def test_auto_translate_action_queues_shared_prompt(self):
         request = self._admin_request(self.su, method="post")
         with patch(
-            "ai.services.auto_translate.translate_object",
-            return_value={
-                "prompt_name_en": "Common",
-                "prompt_text_en": "skipped: same",
-                "prompt_text_fr": "failed",
-            },
-        ):
+            "ai.services.prompt_translation.schedule_translation",
+            return_value=object(),
+        ) as schedule:
             self._admin().auto_translate_selected(
                 request, SharedPrompt.objects.filter(pk=self.shared.pk),
             )
+        schedule.assert_called_once_with(self.shared, "shared_prompt")
         self.assertEqual(
             _message_texts(request),
-            [("warning", "Переведено: 1, пропущено: 1, ошибок: 1")],
+            [("success", "Поставлено в очередь на перевод: 1")],
         )
 
 

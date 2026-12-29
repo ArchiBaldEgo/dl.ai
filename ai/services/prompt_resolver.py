@@ -56,8 +56,12 @@ class PromptResolver:
             return None
         if shared_pk is None and allowed_mode and prompt.mode and prompt.mode != allowed_mode:
             return None
+        # Модель ВСЕГДА получает английский текст промпта: одинаковый
+        # префикс для кэша Ollama между RU/EN/FR пользователями и
+        # стабильное качество перевода. Язык ответа задаётся отдельной
+        # инструкцией в конце сообщения (MessageComposer).
         return prompt.get_effective_text(
-            ui_language,
+            "English",
             programming_language_name,
             topic_name,
             message,
@@ -78,6 +82,30 @@ class PromptResolver:
         return await self._load_context_names(
             prog_lng_id, topic_id, prompt_id, ui_language,
         )
+
+    async def resolve_model_names(self, prog_lng_id, topic_id) -> tuple[str, str]:
+        """Return (programming_language_name, topic_name_en) для подстановки
+        в промпт модели: стабильный английский префикс независимо от UI-языка."""
+        return await self._load_model_names(prog_lng_id, topic_id)
+
+    @sync_to_async
+    def _load_model_names(self, prog_lng_id, topic_id) -> tuple[str, str]:
+        from ..models import ProgrammingLanguage, Topic
+
+        prog_lng_name = ""
+        if prog_lng_id:
+            prog_lng_name = (
+                ProgrammingLanguage.objects
+                .filter(pk=prog_lng_id)
+                .values_list("language_name", flat=True)
+                .first()
+            ) or ""
+        topic_name = ""
+        if topic_id:
+            topic = Topic.objects.filter(pk=topic_id).first()
+            if topic is not None:
+                topic_name = get_localized_name(topic, "English", "topic_name")
+        return prog_lng_name, topic_name
 
     @sync_to_async
     def _load_context_names(

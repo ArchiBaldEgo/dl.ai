@@ -386,6 +386,7 @@ class ConsumerHandleMessageExtraTests(SimpleTestCase):
         consumer.prompt_resolver.resolve_context_names = AsyncMock(
             return_value=(None, None, None),
         )
+        consumer.prompt_resolver.resolve_model_names = AsyncMock(return_value=(None, None))
         consumer.prompt_resolver.parse_shared_prompt_id = MagicMock(return_value=None)
         consumer.formatter = MagicMock()
         consumer.formatter.format_user_processing.side_effect = (
@@ -569,6 +570,7 @@ class ConsumerHandleMessageExtraTests(SimpleTestCase):
         c.prompt_resolver.resolve_context_names = AsyncMock(
             return_value=("Pascal", "Arrays", "PromptName"),
         )
+        c.prompt_resolver.resolve_model_names = AsyncMock(return_value=(None, None))
         self._run(c, {
             "type": "2", "message": "m", "progLng": "5", "topic": "7",
             "preprompt": "shared_9",
@@ -710,6 +712,7 @@ class ConsumerHandleMessageExtraTests(SimpleTestCase):
         c.prompt_resolver.resolve_context_names = AsyncMock(
             return_value=("Pascal", "Topic", "Prompt"),
         )
+        c.prompt_resolver.resolve_model_names = AsyncMock(return_value=(None, None))
         c.caller.call = AsyncMock(return_value=SimpleNamespace(
             is_error=False, response_text="E1 broken", tokens=5,
             model_title="Model T", prompt_tokens=2,

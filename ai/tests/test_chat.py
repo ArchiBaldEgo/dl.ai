@@ -202,7 +202,7 @@ class MessageComposerTests(TestCase):
             new=AsyncMock(return_value="Think step by step."),
         ):
             message, mode = await self.composer.compose(data)
-        self.assertEqual(message, "hello\n\nRespond only in English.\n\nPreprompt: Think step by step.")
+        self.assertEqual(message, "Preprompt: Think step by step.\n\nhello\n\nRespond only in English.")
         self.assertEqual(mode, AIRequestLog.MODE_CHAT)
 
     async def test_solve_mode_uses_default_message_when_no_shared_prompt(self):
@@ -243,7 +243,7 @@ class MessageComposerTests(TestCase):
             with patch("ai.services.message_composer.get_default_shared_prompt", new=AsyncMock(return_value=None)):
                 message, mode = await self.composer.compose(data)
         self.assertIn("100", message)
-        self.assertIn("Требования языка", message)
+        self.assertIn("C-MPA language requirements", message)
 
 class ProblemDataApiUiLanguageTests(TestCase):
     def setUp(self):
@@ -644,10 +644,10 @@ class FileComposerTests(TestCase):
             "preprompt": "42",
             "file": {"kind": "pdf", "name": "doc.pdf", "pages": 1, "text": "PDF TEXT"},
         })
-        self.assertTrue(message.startswith("Hi"))
+        self.assertTrue(message.startswith("Preprompt: SYSTEM"))
         self.assertIn("PDF file content", message)
-        self.assertIn("Preprompt: SYSTEM", message)
-        self.assertLess(message.index("PDF TEXT"), message.index("Preprompt: SYSTEM"))
+        self.assertLess(message.index("Preprompt: SYSTEM"), message.index("PDF TEXT"))
+        self.assertLess(message.index("PDF TEXT"), message.index("Hi"))
 
     def test_chat_legacy_pdf_key_still_composes(self):
         from ai.services.message_composer import ChatModeBuilder
@@ -682,7 +682,7 @@ class FileComposerTests(TestCase):
         })
         self.assertIn("FILE TEXT", solve)
         self.assertLess(solve.index("Задача"), solve.index("FILE TEXT"))
-        self.assertLess(solve.index("FILE TEXT"), solve.index("Промпт: SYSTEM"))
+        self.assertLess(solve.index("FILE TEXT"), solve.index("Preprompt: SYSTEM"))
 
         find_error = self._build(FindErrorModeBuilder, {
             "message": "Задача",
@@ -705,7 +705,8 @@ class FileComposerTests(TestCase):
             "programming_language_name": "Python",
             "reference_code": "print(2)",
         })
-        self.assertIn("правильная реализация", message)
+        self.assertIn("correct implementation", message)
+        self.assertIn("Correct program:", message)
         self.assertIn("print(2)", message)
         # Сначала ошибочный код, затем эталон.
         self.assertLess(message.index("print(1)"), message.index("print(2)"))
@@ -720,7 +721,7 @@ class FileComposerTests(TestCase):
             "language": "Russian",
             "programming_language_name": "Python",
         })
-        self.assertNotIn("правильная реализация", message)
+        self.assertNotIn("correct implementation", message)
 
     def test_empty_file_is_ignored(self):
         from ai.services.message_composer import ChatModeBuilder
@@ -831,6 +832,9 @@ class ConsumerAttachmentTests(TestCase):
         consumer.prompt_resolver = MagicMock()
         consumer.prompt_resolver.resolve_context_names = AsyncMock(
             return_value=(None, None, None),
+        )
+        consumer.prompt_resolver.resolve_model_names = AsyncMock(
+            return_value=(None, None),
         )
         consumer.formatter = MagicMock()
         # Эхо «Вы: …» формируется ДО вызова модели; подменяем на сам display_message.
@@ -1754,7 +1758,7 @@ class SolveMessageTests(TestCase):
 
     def test_no_binding_means_no_preprompt(self):
         message = self._message()
-        self.assertIn("Реши задачу по программированию", message)
+        self.assertIn("Solve the programming problem", message)
         self.assertNotIn("ПИШИ КАПСОМ", message)
         self.assertIn("Найти максимум в массиве", message)
 
@@ -1769,7 +1773,7 @@ class SolveMessageTests(TestCase):
         self.prompt.prompt_text_ru = "Стиль без плейсхолдера"
         self.prompt.save()
         message = self._message(prompt_id=self.prompt.id)
-        self.assertIn("Условие задачи:", message)
+        self.assertIn("Task statement:", message)
         self.assertIn("Найти максимум в массиве", message)
 
     def test_preloaded_prompt_object_matches_db_path_without_queries(self):
@@ -1814,28 +1818,28 @@ class SolveMessageTests(TestCase):
             "Pascal", "Массивы", "Русский", self.prompt.id,
         )
         self.assertIn("Стиль без плейсхолдера", prefix)
-        self.assertIn("Условие задачи:", prefix)
+        self.assertIn("Task statement:", prefix)
 
     def test_no_comments_instruction_appended_always(self):
         # Требование «без комментариев» приписывается к ЛЮБОМУ сообщению
         # пакетного решения — и с привязкой, и без неё.
-        self.assertIn("никаких комментариев", self._message())
+        self.assertIn("Do not add any comments", self._message())
         message = self._message(prompt_id=self.prompt.id)
-        self.assertIn("никаких комментариев", message)
+        self.assertIn("Do not add any comments", message)
         self.assertIn("ПИШИ КАПСОМ", message)
 
     def test_no_ramble_instruction_appended_always(self):
         # Запрет рассуждений: chain-of-thought flash-моделей сжигает бюджет
         # генерации до кода — приписка тоже ко ВСЕМ solve-сообщениям.
-        self.assertIn("Не расписывай ход рассуждений", self._message())
-        self.assertIn("Не расписывай ход рассуждений", self._message(prompt_id=self.prompt.id))
+        self.assertIn("Do not narrate", self._message())
+        self.assertIn("Do not narrate", self._message(prompt_id=self.prompt.id))
 
     def test_fence_instruction_appended_always(self):
         # Контракт формата «ровно один ```-блок в самом конце» — последняя
         # строка КАЖДОГО solve-сообщения (извлечение берёт последний блок).
         for message in (self._message(), self._message(prompt_id=self.prompt.id)):
-            self.assertIn("РОВНО ОДИН блок кода", message)
-            self.assertIn("в самом конце", message)
+            self.assertIn("EXACTLY ONE code block", message)
+            self.assertIn("at the very end", message)
 
 class PromptModeTests(TestCase):
     """Prompt.mode: режим «Реши задачу»/«В чём ошибка» — дефолт, массовые
@@ -1881,17 +1885,17 @@ class PromptModeTests(TestCase):
         message, log_mode = await self._compose("2", self.find_error_prompt.id)
         self.assertEqual(log_mode, "solve")
         self.assertNotIn("НАЙДИ ОШИБКУ", message)
-        self.assertNotIn("Промпт:", message)
+        self.assertNotIn("Preprompt:", message)
 
     async def test_find_error_builder_ignores_solve_prompt(self):
         message, log_mode = await self._compose("3", self.solve_prompt.id)
         self.assertEqual(log_mode, "find_error")
-        self.assertNotIn("Промпт:", message)
+        self.assertNotIn("Preprompt:", message)
 
     async def test_matching_mode_prompt_is_applied(self):
         message, log_mode = await self._compose("2", self.solve_prompt.id)
         self.assertEqual(log_mode, "solve")
-        self.assertIn("Промпт: РЕШАЙ ПО ШАГАМ", message)
+        self.assertIn("Preprompt: РЕШАЙ ПО ШАГАМ", message)
 
     async def test_shared_prompt_preprompt_works_in_both_modes(self):
         """Общие промпты ('shared_<pk>') не фильтруются по режиму."""
@@ -1899,9 +1903,9 @@ class PromptModeTests(TestCase):
             prompt_name_ru="Common", prompt_text_ru="ОБЩИЙ ТЕКСТ",
         )
         message, _ = await self._compose("2", f"shared_{sp.id}")
-        self.assertIn("Промпт: ОБЩИЙ ТЕКСТ", message)
+        self.assertIn("Preprompt: ОБЩИЙ ТЕКСТ", message)
         message, _ = await self._compose("3", f"shared_{sp.id}")
-        self.assertIn("Промпт: ОБЩИЙ ТЕКСТ", message)
+        self.assertIn("Preprompt: ОБЩИЙ ТЕКСТ", message)
 
     # --- ARM solve: только solve-промпты ---
 

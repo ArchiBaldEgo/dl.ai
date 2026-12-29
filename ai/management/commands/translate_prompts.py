@@ -11,20 +11,17 @@ Placeholders of the form ``{language}``/``{язык}``/``{topic}``/``{тема}`
 restored afterwards, so the model cannot translate or reword them.
 """
 
-import re
 import uuid
 
-from asgiref.sync import async_to_sync
 from django.core.management.base import BaseCommand, CommandError
 
 from ai.model_clients import registry
 from ai.models import Prompt, SharedPrompt
-
-# Target language display labels used inside the translation instruction.
-_LANG_LABELS = {"en": "English", "fr": "Français"}
-
-# Placeholders that must survive translation verbatim.
-_PLACEHOLDER_RE = re.compile(r"\{(language|язык|topic|тема|message|code)\}")
+from ai.services.prompt_translation import (
+    LANG_LABELS as _LANG_LABELS,
+    _extract_text,
+    translate_text,
+)
 
 # Field pairs translated for every object: (source_attr, target_attr_template).
 # Источник — *_ru (базовые поля prompt_name/prompt_text удалены из модели).
@@ -34,60 +31,23 @@ _FIELD_PAIRS = (
 )
 
 _NAME_MAX_LENGTH = 255
-
-
-def _extract_text(result):
-    """Normalize a handler return value ( ``(text, tokens)`` or ``text`` )."""
-    if isinstance(result, tuple):
-        if result and result[0] is not None:
-            return str(result[0]).strip()
-        return ""
-    if result is None:
-        return ""
-    return str(result).strip()
-
-
-def _protect_placeholders(text):
-    """Replace ``{placeholder}`` tokens with ``@@PH<n>@@`` sentinels."""
-    sentinels = []
-
-    def _sub(match):
-        index = len(sentinels)
-        sentinels.append(match.group(0))
-        return f"@@PH{index}@@"
-
-    protected = _PLACEHOLDER_RE.sub(_sub, text)
-    return protected, sentinels
-
-
-def _restore_placeholders(text, sentinels):
-    """Restore sentinel tokens back to the original placeholders (case-insensitive)."""
-    for index, original in enumerate(sentinels):
-        marker = f"@@PH{index}@@"
-        text = re.sub(re.escape(marker), original, text, flags=re.IGNORECASE)
-    # Strip stray whitespace the model may have inserted inside the braces.
-    return re.sub(r"\{\s*([a-zA-Zа-яА-Я]+)\s*\}", r"{\1}", text)
+_LABEL_TO_SUFFIX = {"English": "en", "Français": "fr", "French": "fr"}
 
 
 def _translate(model_key, source_text, target_label, conv_id):
-    """Translate ``source_text`` (Russian) to ``target_label`` via the model."""
-    handler = registry.handler(model_key)
-    if not handler:
-        raise CommandError(f"Model '{model_key}' is not registered")
+    """Translate ``source_text`` (Russian) to ``target_label`` via the model.
 
-    protected, sentinels = _protect_placeholders(source_text)
-    instruction = (
-        f"Переведи следующий текст с русского на {target_label}. "
-        "Выведи ТОЛЬКО перевод — без пояснений, без кавычек и без префиксов "
-        "вроде «Перевод:». Сохрани все маркеры вида @@PH<n>@@ без изменений, "
-        "на тех же местах. Если текст уже на нужном языке, верни его как есть."
-        "\n\nТекст:\n"
+    Тонкая обёртка над ``ai.services.prompt_translation.translate_text`` —
+    сохранена для совместимости команды и тестов.
+    """
+    suffix = _LABEL_TO_SUFFIX.get(target_label)
+    if not suffix:
+        raise CommandError(f"Unsupported target language: {target_label!r}")
+    return translate_text(
+        source_text, "ru", suffix,
+        model_key=model_key, conv_id=conv_id,
+        handler_lookup=registry.handler,
     )
-    result = async_to_sync(handler)(instruction + protected, conv_id)
-    translated = _extract_text(result)
-    if not translated:
-        raise RuntimeError("Model returned an empty translation")
-    return _restore_placeholders(translated, sentinels).strip()
 
 
 def _coerce_name(value):

@@ -1266,6 +1266,7 @@ class ConsumersCoverageTests(SimpleTestCase):
         c.prompt_resolver.resolve_context_names = AsyncMock(
             return_value=(None, None, None)
         )
+        c.prompt_resolver.resolve_model_names = AsyncMock(return_value=(None, None))
         c.prompt_resolver.parse_shared_prompt_id = MagicMock(return_value=None)
         c.formatter = MagicMock()
         c.formatter.format_user_processing.side_effect = (
@@ -1339,6 +1340,7 @@ class ConsumersRemainingCoverageTests(SimpleTestCase):
         c.prompt_resolver.resolve_context_names = AsyncMock(
             return_value=(None, None, None)
         )
+        c.prompt_resolver.resolve_model_names = AsyncMock(return_value=(None, None))
         c.prompt_resolver.parse_shared_prompt_id = MagicMock(return_value=None)
         c.formatter = MagicMock()
         c.formatter.format_user_processing.side_effect = (

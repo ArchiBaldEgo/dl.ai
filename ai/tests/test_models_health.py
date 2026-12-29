@@ -759,23 +759,23 @@ class AskOllamaCutFlagTests(SimpleTestCase):
             return _run(ollama._ask_ollama("msg", 1, "test:model"))
 
     def test_done_reason_stop_not_truncated(self):
-        text, tokens, is_err, cut, _prompt = self._run_with_chat_sync(("ok", 5, "", "stop", 3))
+        text, tokens, is_err, cut, _prompt, _cached = self._run_with_chat_sync(("ok", 5, "", "stop", 3))
         self.assertEqual((text, tokens, is_err, cut), ("ok", 5, False, False))
 
     def test_done_reason_length_truncated(self):
-        text, tokens, is_err, cut, _prompt = self._run_with_chat_sync(("partial code block", 16384, "", "length", 3))
+        text, tokens, is_err, cut, _prompt, _cached = self._run_with_chat_sync(("partial code block", 16384, "", "length", 3))
         self.assertEqual((text, tokens, is_err, cut), ("partial code block", 16384, False, True))
 
     def test_thinking_fallback_cut_flag(self):
         # content пуст, thinking есть — обрезанное рассуждение → флаг True
-        text, tokens, is_err, cut, _prompt = self._run_with_chat_sync(("", 1998, "We need to think...", "length", 3))
+        text, tokens, is_err, cut, _prompt, _cached = self._run_with_chat_sync(("", 1998, "We need to think...", "length", 3))
         self.assertEqual((text, tokens, is_err, cut), ("We need to think...", 1998, False, True))
         # рассуждение дошло до конца, но контента не родил — не «обрез»
-        text, tokens, is_err, cut, _prompt = self._run_with_chat_sync(("", 50, "all thinking done", "stop", 3))
+        text, tokens, is_err, cut, _prompt, _cached = self._run_with_chat_sync(("", 50, "all thinking done", "stop", 3))
         self.assertEqual((text, tokens, is_err, cut), ("all thinking done", 50, False, False))
 
     def test_empty_content_is_error(self):
-        text, tokens, is_err, cut, _prompt = self._run_with_chat_sync(("", 0, "", "stop", 3))
+        text, tokens, is_err, cut, _prompt, _cached = self._run_with_chat_sync(("", 0, "", "stop", 3))
         self.assertTrue(is_err)
         self.assertFalse(cut)
         self.assertIn("пустой ответ", text)
@@ -807,7 +807,7 @@ class OllamaNoThinkTests(SimpleTestCase):
         from ai.model_clients import ollama
         seen = {}
         with patch.object(ollama, "_get_client", lambda: self._fake_client(seen)):
-            content, tokens, thinking, done, _prompt = ollama._stream_once("m", "msg", 0.7, 100, think=False)
+            content, tokens, thinking, done, _prompt, _cached = ollama._stream_once("m", "msg", 0.7, 100, think=False)
         self.assertEqual(content, "x")
         self.assertEqual(seen.get("think"), False)
         # Дефолт — поле в запрос вообще не идёт (старые SDK без think-поля).
@@ -826,7 +826,7 @@ class OllamaNoThinkTests(SimpleTestCase):
         handler = ollama.nothink_handler(ollama.ask_Ollama_Gemma_4_Cloud_async)
         self.assertIsNotNone(handler)  # все Ollama-модели получили no-think пару
         with patch.object(ollama, "_chat_sync", fake_chat_sync):
-            text, tokens, is_err, cut, _prompt = _run(handler("м", 1))  # 5-кортеж, как у основных
+            text, tokens, is_err, cut, _prompt, _cached = _run(handler("м", 1))  # 5-кортеж, как у основных
         self.assertEqual((text, tokens, is_err), ("program p;", 5, False))
         self.assertFalse(seen["think"])
 
@@ -859,7 +859,7 @@ class OllamaNoThinkTests(SimpleTestCase):
             seen["think"] = think
             return ("код", 9, "", "stop", 3)
         with patch.object(ollama, "_chat_sync", fake_chat_sync):
-            text, tokens, is_err, cut, _prompt = _run(
+            text, tokens, is_err, cut, _prompt, _cached = _run(
                 ollama.ask_Ollama_Gemma_4_Cloud_async("м", 1, think=True))
         self.assertTrue(seen["think"])
 
@@ -974,7 +974,7 @@ class OllamaHandlerTests(SimpleTestCase):
             # чтобы линтер не ругался на отсутствующий атрибут.
             glm_5_2 = getattr(ollama, "ask_Ollama_Glm_5_2_Cloud_async")
             result = await glm_5_2("1+1=?", "client")
-            self.assertEqual(result, ("print(1)", 5, False, False, 0))
+            self.assertEqual(result, ("print(1)", 5, False, False, 0, 0))
             mock_client.chat.assert_called_once()
             # Без tools= (обычный чат), но СТРИМОМ (stream=True) — иначе
             # ollama.com рвёт соединение на длинных генерациях.
@@ -993,7 +993,7 @@ class OllamaHandlerTests(SimpleTestCase):
 
             deepseek_flash = getattr(ollama, "ask_Ollama_DeepSeek_V4_1_Flash_Cloud_async")
             result = await deepseek_flash("hi", "client")
-            self.assertEqual(result, ("ok", 1, False, False, 0))
+            self.assertEqual(result, ("ok", 1, False, False, 0, 0))
             _, kwargs = mock_client.chat.call_args
             self.assertEqual(kwargs.get("model"), "deepseek-v4.1-flash:1214-cloud")
 
@@ -1013,7 +1013,7 @@ class OllamaHandlerTests(SimpleTestCase):
 
                     handler = getattr(ollama, f"ask_{key}_async")
                     result = await handler("hi", "client")
-                    self.assertEqual(result, ("ok", 1, False, False, 0))
+                    self.assertEqual(result, ("ok", 1, False, False, 0, 0))
                     _, kwargs = mock_client.chat.call_args
                     self.assertEqual(kwargs.get("model"), model_id)
 
@@ -1054,7 +1054,7 @@ class OllamaHandlerTests(SimpleTestCase):
             gpt_oss = getattr(ollama, "ask_Ollama_Gpt_Oss_20B_Cloud_async")
             result = await gpt_oss("hi", "client")
             # thinking-фолбэк: done_reason нет в чанках → не «length» → не обрез
-            self.assertEqual(result, ("Рассуждаю и отвечаю", 7, False, False, 0))
+            self.assertEqual(result, ("Рассуждаю и отвечаю", 7, False, False, 0, 0))
 
     async def test_empty_content_and_thinking_returns_error(self):
         """Пустые и content, и thinking → прежняя ошибка «пустой ответ»."""
@@ -1066,7 +1066,7 @@ class OllamaHandlerTests(SimpleTestCase):
             mock_client.chat.return_value = self._stream("", eval_count=0)
 
             glm_5_2 = getattr(ollama, "ask_Ollama_Glm_5_2_Cloud_async")
-            content, tokens, is_error, cut, _prompt = await glm_5_2("hi", "client")
+            content, tokens, is_error, cut, _prompt, _cached = await glm_5_2("hi", "client")
             self.assertTrue(is_error)
             self.assertEqual(tokens, 0)
             self.assertFalse(cut)
@@ -1084,7 +1084,7 @@ class OllamaHandlerTests(SimpleTestCase):
                 "Let me carefully analyze this problem", eval_count=7)
 
             gpt_oss = getattr(ollama, "ask_Ollama_Gpt_Oss_20B_Cloud_async")
-            content, tokens, is_error, _cut, _prompt = await gpt_oss(
+            content, tokens, is_error, _cut, _prompt, _cached = await gpt_oss(
                 "hi", "client", think=False)
             self.assertTrue(is_error)
             self.assertEqual(tokens, 0)
@@ -1104,7 +1104,7 @@ class OllamaHandlerTests(SimpleTestCase):
 
             retry = ollama.nothink_handler(
                 getattr(ollama, "ask_Ollama_Gpt_Oss_20B_Cloud_async"))
-            content, _tokens, is_error, _cut, _prompt = await retry("hi", "client")
+            content, _tokens, is_error, _cut, _prompt, _cached = await retry("hi", "client")
             self.assertTrue(is_error)
             self.assertIn("только рассуждения", content)
 
@@ -1121,7 +1121,7 @@ class OllamaHandlerTests(SimpleTestCase):
                 "The task: Find the value of an expression", eval_count=11)
 
             glm_5_3 = getattr(ollama, "ask_Ollama_Glm_5_3_Flash_Cloud_async")
-            content, _tokens, is_error, _cut, _prompt = await glm_5_3(
+            content, _tokens, is_error, _cut, _prompt, _cached = await glm_5_3(
                 "hi", "client", think=False)
             # think=False → поле не подставлено вовсе (иначе CoT утекла бы в content).
             self.assertNotIn("think", mock_client.chat.call_args.kwargs)
@@ -1141,7 +1141,7 @@ class OllamaHandlerTests(SimpleTestCase):
 
             retry = ollama.nothink_handler(
                 getattr(ollama, "ask_Ollama_Glm_5_3_Flash_Cloud_async"))
-            content, _tokens, is_error, _cut, _prompt = await retry("hi", "client")
+            content, _tokens, is_error, _cut, _prompt, _cached = await retry("hi", "client")
             self.assertNotIn("think", mock_client.chat.call_args.kwargs)
             self.assertTrue(is_error)
             self.assertIn("только рассуждения", content)
@@ -1209,7 +1209,7 @@ class OllamaRateLimitTests(SimpleTestCase):
             ]
             glm_5_2 = getattr(ollama, "ask_Ollama_Glm_5_2_Cloud_async")
             result = await glm_5_2("hi", "client")
-            self.assertEqual(result, ("ok", 3, False, False, 0))
+            self.assertEqual(result, ("ok", 3, False, False, 0, 0))
             self.assertEqual(mock_client.chat.call_count, 2)
             self.assertEqual(mock_sleep.await_count, 1)
             delay = mock_sleep.await_args.args[0]
@@ -1229,7 +1229,7 @@ class OllamaRateLimitTests(SimpleTestCase):
             mock_client = mock_client_cls.return_value
             mock_client.chat.side_effect = self._429()
             glm_5_2 = getattr(ollama, "ask_Ollama_Glm_5_2_Cloud_async")
-            content, tokens, is_error, cut, _prompt = await glm_5_2("hi", "client")
+            content, tokens, is_error, cut, _prompt, _cached = await glm_5_2("hi", "client")
             # 1 первая попытка + 3 ретрая
             self.assertEqual(mock_client.chat.call_count, 4)
             self.assertTrue(is_error)
@@ -1256,7 +1256,7 @@ class OllamaRateLimitTests(SimpleTestCase):
             mock_client = mock_client_cls.return_value
             mock_client.chat.side_effect = ResponseError("boom", status_code=500)
             glm_5_2 = getattr(ollama, "ask_Ollama_Glm_5_2_Cloud_async")
-            content, tokens, is_error, cut, _prompt = await glm_5_2("hi", "client")
+            content, tokens, is_error, cut, _prompt, _cached = await glm_5_2("hi", "client")
             self.assertEqual(mock_client.chat.call_count, 1)
             self.assertTrue(is_error)
             self.assertFalse(cut)
@@ -1288,7 +1288,91 @@ class OllamaRateLimitTests(SimpleTestCase):
             )
             self.assertEqual(active["max"], 1)
             self.assertEqual(len(results), 4)
-            self.assertTrue(all(r == ("ok", 1, False, False, 0) for r in results))
+            self.assertTrue(all(r == ("ok", 1, False, False, 0, 0) for r in results))
+
+class OllamaPrefixCacheTests(SimpleTestCase):
+    """Ollama prefix-cache: prompt_eval_cached_count читается из чанка,
+    keep_alive уходит в запрос, метрика учитывает cached/prompt токены."""
+
+    @staticmethod
+    def _chunks(cached_count=None, prompt_count=10, eval_count=2):
+        from types import SimpleNamespace
+        final = SimpleNamespace(
+            message=SimpleNamespace(content="ok"),
+            eval_count=eval_count,
+            prompt_eval_count=prompt_count,
+            done_reason="stop",
+        )
+        if cached_count is not None:
+            final.prompt_eval_cached_count = cached_count
+        return [final]
+
+    def test_stream_once_returns_prompt_and_cached_tokens(self):
+        from ai.model_clients import ollama
+
+        chunks = self._chunks(cached_count=8, prompt_count=10)
+
+        class FakeClient:
+            def __init__(self):
+                self.kwargs = {}
+
+            def chat(self, **kwargs):
+                self.kwargs = kwargs
+                return chunks
+
+        client = FakeClient()
+        with patch.object(ollama, "_get_client", lambda: client), \
+             patch("ai.core.metrics.record_ollama_cache") as metric:
+            result = ollama._stream_once("m", "msg", 0.7, 100)
+        self.assertEqual(result, ("ok", 2, "", "stop", 10, 8))
+        self.assertEqual(client.kwargs.get("keep_alive"), ollama._keep_alive())
+        metric.assert_called_once_with(10, 8)
+
+    def test_stream_once_without_cached_field_is_backward_compatible(self):
+        from ai.model_clients import ollama
+
+        chunks = self._chunks(cached_count=None, prompt_count=0, eval_count=1)
+
+        class FakeClient:
+            def chat(self, **kwargs):
+                return chunks
+
+        with patch.object(ollama, "_get_client", lambda: FakeClient()), \
+             patch("ai.core.metrics.record_ollama_cache") as metric:
+            result = ollama._stream_once("m", "msg", 0.7, 100)
+        self.assertEqual(result, ("ok", 1, "", "stop", 0, 0))
+        metric.assert_not_called()
+
+    def test_keep_alive_env_override_and_numeric(self):
+        from ai.model_clients import ollama
+
+        with patch.dict(os.environ, {"OLLAMA_KEEP_ALIVE": "30m"}):
+            self.assertEqual(ollama._keep_alive(), "30m")
+        with patch.dict(os.environ, {"OLLAMA_KEEP_ALIVE": "-1"}):
+            self.assertEqual(ollama._keep_alive(), -1)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OLLAMA_KEEP_ALIVE", None)
+            self.assertEqual(ollama._keep_alive(), "10m")
+
+    def test_chat_sync_forwards_cached_tokens_and_keep_alive(self):
+        from ai.model_clients import ollama
+
+        chunks = self._chunks(cached_count=4, prompt_count=6)
+
+        class FakeClient:
+            def __init__(self):
+                self.kwargs = {}
+
+            def chat(self, **kwargs):
+                self.kwargs = kwargs
+                return chunks
+
+        client = FakeClient()
+        with patch.object(ollama, "_get_client", lambda: client):
+            result = ollama._chat_sync("m", "msg", 0.7, 100)
+        self.assertEqual(result[4:], (6, 4))
+        self.assertIn("keep_alive", client.kwargs)
+
 
 class IsOutputTruncatedTests(SimpleTestCase):
     """is_output_truncated: обрез по факту tokens >= потолка провайдера

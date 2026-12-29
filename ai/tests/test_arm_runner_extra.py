@@ -192,7 +192,7 @@ class ArmHelperExtraTests(SimpleTestCase):
     def test_inject_solve_context_empty_marker_present_and_absent(self):
         from ai.runners import arm_runner
 
-        marker = arm_runner._OUTPUT_FENCE_INSTRUCTION["ru"]
+        marker = arm_runner._OUTPUT_FENCE_INSTRUCTION["en"]
         self.assertEqual(arm_runner._inject_solve_context("msg", "  "), "msg")
         with_marker = "before\n" + marker + "\nafter"
         injected = arm_runner._inject_solve_context(with_marker, "CTX")
@@ -245,12 +245,12 @@ class ArmHelperExtraTests(SimpleTestCase):
             "условие", "Pascal", "Тема", "Русский", prompt_id=1, prompt=_Prompt(),
         )
         self.assertIn("CUSTOM", msg)
-        self.assertIn("Условие задачи:\nусловие", msg)
+        self.assertIn("Task statement:\nусловие", msg)
         self.assertEqual(captured["args"][3], "условие")
         # Без промпта — базовая инструкция.
         basic = arm_runner._build_solve_message("условие", "Pascal", "Тема")
-        self.assertIn("Реши задачу по программированию на языке Pascal", basic)
-        self.assertIn("Условие задачи: условие", basic)
+        self.assertIn("Solve the programming problem in Pascal", basic)
+        self.assertIn("Task statement: условие", basic)
 
     def test_topic_bucket_helpers_and_topics_used(self):
         from ai.runners import arm_runner
@@ -489,15 +489,15 @@ class ArmSolveMessageDbExtraTests(_ArmFixtureMixin, TestCase):
         msg = arm_runner._build_solve_message(
             "условие", "Pascal", "Тема", "Русский", prompt_id=self.prompt.pk,
         )
-        self.assertIn("ПРОМПТ: условие", msg)
+        self.assertIn("PROMPT: условие", msg)
         bad = arm_runner._build_solve_message(
             "условие", "Pascal", "Тема", "Русский", prompt_id="not-a-number",
         )
-        self.assertIn("Реши задачу", bad)
+        self.assertIn("Solve the programming problem", bad)
         missing = arm_runner._build_solve_message(
             "условие", "Pascal", "Тема", "Русский", prompt_id=99999999,
         )
-        self.assertIn("Реши задачу", missing)
+        self.assertIn("Solve the programming problem", missing)
 
     def test_resolve_batch_prompt_binding_and_cache(self):
         from ai.models import ArmPromptBinding
@@ -2119,7 +2119,7 @@ class ArmBatchPairExtraTests(_BatchFixtureMixin, TestCase):
             dl_result={"verdict": "solved", "comment": "", "queue_id": 5},
         )
         self.assertEqual(result["verdict"], "solved")
-        self.assertIn(arm_runner._CUT_RETRY_INSTRUCTION["ru"], seen["message"])
+        self.assertIn(arm_runner._CUT_RETRY_INSTRUCTION["en"], seen["message"])
         self.assertEqual(result["dl_queue_id"], 5)
 
     def test_junk_gate_skips_dl_and_reports_comment(self):
@@ -2369,7 +2369,7 @@ class ArmPromptDebugExtraTests(_BatchFixtureMixin, TestCase):
         ctx = self._pd_ctx()
         tc = ctx["task_ctxs"][0]
         text = arm_runner._prompt_debug_text(self.prompt, tc, self.task, [])
-        self.assertIn("ПРОМПТ", text)
+        self.assertIn("PROMPT", text)
         self.assertNotIn(PROMPT_DEBUG_HEADER, text)
 
         # Дополнение, уже присутствующее в тексте (с иным регистром/пробелами),
@@ -2386,8 +2386,8 @@ class ArmPromptDebugExtraTests(_BatchFixtureMixin, TestCase):
 
         # Заголовок уже есть — не дублируется.
         prompt2 = self.prompt
-        prompt2.prompt_text_ru = "БАЗА\n\n" + PROMPT_DEBUG_HEADER + "\n- Старое"
-        prompt2.save(update_fields=["prompt_text_ru"])
+        prompt2.prompt_text_en = "БАЗА\n\n" + PROMPT_DEBUG_HEADER + "\n- Старое"
+        prompt2.save(update_fields=["prompt_text_en"])
         result2 = arm_runner._prompt_debug_text(prompt2, tc, self.task, ["Ещё"])
         self.assertEqual(result2.count(PROMPT_DEBUG_HEADER), 1)
         self.assertIn("- Старое", result2)

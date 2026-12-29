@@ -1564,7 +1564,7 @@ class FindErrorDetectionMessageTests(TestCase):
             self.case, "ru", None, False, reference_mode="auto",
         )
         self.assertTrue(used)
-        self.assertIn("Правильная программа", message)
+        self.assertIn("Correct program", message)
         self.assertIn("int correct;", message)
 
     def test_reference_block_skipped_in_ignore_mode(self):

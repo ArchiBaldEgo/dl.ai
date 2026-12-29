@@ -125,6 +125,13 @@ def _extract_prompt_tokens(response) -> int:
     return 0
 
 
+def _extract_cached_prompt_tokens(response) -> int:
+    """Кэшированные токены промпта (6-й элемент, опционально — Ollama)."""
+    if isinstance(response, tuple) and len(response) > 5:
+        return _to_int(response[5])
+    return 0
+
+
 def _clean_model_text(response_text, file_extension=""):
     """Текст ответа модели для отчёта и извлечения кода.
 
@@ -398,8 +405,9 @@ def _inject_solve_context(message, context_block, ui_language="Русский"):
     if not block:
         return message
     message = message or ""
-    suffix = get_ui_language_suffix(ui_language)
-    marker = _OUTPUT_FENCE_INSTRUCTION[suffix]
+    # Модельная часть solve-сообщения всегда английская (стабильный префикс
+    # кэша) — маркер инструкции формата тоже английский.
+    marker = _OUTPUT_FENCE_INSTRUCTION["en"]
     index = message.rfind(marker)
     if index == -1:
         return message.rstrip() + "\n\n" + block
@@ -418,26 +426,25 @@ def _compose_solve_message(message, task_statement, prog_lang_name, topic_name, 
     Вынесено из ``_build_solve_message``, чтобы «Отладка промтов» собирала
     сообщение с дополнениями промпта ТЕМ ЖЕ путём (DRY).
     """
-    from ai.core.i18n import get_language_instruction, get_ui_language_suffix
     from ai.services.language_requirements import language_requirements
 
     message = message or ""
+    # Модельная часть всегда английская: одинаковый префикс для кэша
+    # провайдера у RU/EN/FR пользователей; ответ — код, язык вывода не нужен.
     # Гарантия полного входа: если выбранный шаблон промпта не содержал
     # плейсхолдер {message}, условие задачи могло потеряться — дописываем его
     # явно, чтобы модели всегда приходил полный текст задачи.
     if task_statement and task_statement.strip() and task_statement.strip() not in message:
-        message = message.rstrip() + f"\n\nУсловие задачи:\n{task_statement}"
-    ui_suffix = get_ui_language_suffix(ui_language)
-    message += get_language_instruction(ui_language)
-    message += "\n" + _NO_COMMENTS_INSTRUCTION[ui_suffix]
-    message += "\n" + _NO_RAMBLE_INSTRUCTION[ui_suffix]
+        message = message.rstrip() + f"\n\nTask statement:\n{task_statement}"
+    message += "\n" + _NO_COMMENTS_INSTRUCTION["en"]
+    message += "\n" + _NO_RAMBLE_INSTRUCTION["en"]
     lang_req = language_requirements(
-        prog_lang_name, file_extension=file_extension, ui_suffix=ui_suffix,
+        prog_lang_name, file_extension=file_extension, ui_suffix="en",
     )
     if lang_req:
         message += "\n" + lang_req
     # Контракт формата — последней строкой: «ровно один ```-блок в конце».
-    message += "\n" + _OUTPUT_FENCE_INSTRUCTION[ui_suffix]
+    message += "\n" + _OUTPUT_FENCE_INSTRUCTION["en"]
     return message
 
 
@@ -465,6 +472,16 @@ def _solve_cache_prefix(prog_lang_name, topic_name, ui_language, prompt_id,
         logger.exception("ARM batch: префикс промпта не посчитан")
         return ""
     return rendered.split(_SOLVE_PREFIX_SENTINEL, 1)[0]
+
+
+def _ollama_cache_stats_line(results) -> str:
+    """Строка журнала прогона: фактический cache-hit Ollama (cached/prompt)."""
+    cached = sum(_to_int((r or {}).get("tokens_cached")) for r in results or [])
+    prompt = sum(_to_int((r or {}).get("tokens_prompt")) for r in results or [])
+    if not cached and not prompt:
+        return ""
+    pct = int(round(100 * cached / prompt)) if prompt else 0
+    return f"Ollama prefix-cache: из кэша {cached} из {prompt} токенов промпта ({pct}%)"
 
 
 def _log_batch_cache_groups(run_id, groups):
@@ -516,22 +533,22 @@ def _build_solve_message(task_statement, prog_lang_name, topic_name, ui_language
     message = None
     if prompt is not None:
         message = prompt.get_effective_text(
-            ui_language, prog_lang_name, topic_name, task_statement, ""
+            "English", prog_lang_name, topic_name, task_statement, ""
         )
     elif prompt_id:
         try:
             p = Prompt.objects.get(pk=int(prompt_id))
             message = p.get_effective_text(
-                ui_language, prog_lang_name, topic_name, task_statement, ""
+                "English", prog_lang_name, topic_name, task_statement, ""
             )
         except (Prompt.DoesNotExist, ValueError):
             pass
 
     if not message:
         message = (
-            f"Реши задачу по программированию на языке {prog_lang_name}. "
-            f"Выведи только готовое решение (код), без пояснений. "
-            f"Условие задачи: {task_statement}."
+            f"Solve the programming problem in {prog_lang_name}. "
+            f"Output only the final solution (code), without explanations. "
+            f"Task statement: {task_statement}."
         )
     return _compose_solve_message(
         message, task_statement, prog_lang_name, topic_name,
@@ -1495,6 +1512,7 @@ def _run_job_worker(
                     "duration": duration,
                     "tokens": tokens,
                     "tokens_prompt": prompt_tokens,
+                    "tokens_cached": _extract_cached_prompt_tokens(response),
                     "short_response": short_response,
                     "status": status,
                     "raw_response": detailed_text,
@@ -1511,6 +1529,7 @@ def _run_job_worker(
                     "duration": duration,
                     "tokens": 0,
                     "tokens_prompt": 0,
+                    "tokens_cached": 0,
                     "short_response": friendly_text or f"Ошибка вызова модели: {exc_text}",
                     "status": status,
                     "raw_response": detailed_text,
@@ -2990,6 +3009,7 @@ def _process_batch_pair(ctx, task_ctx, model, dl_lock, context_block=""):
     cleaned_text = ""
     tokens = 0
     prompt_tokens = 0
+    cached_prompt_tokens = 0
     truncated = False
     code_only = ""
     dl_test_comment = ""
@@ -3047,6 +3067,7 @@ def _process_batch_pair(ctx, task_ctx, model, dl_lock, context_block=""):
             return None
         response_text, tokens = _extract_model_response(response)
         prompt_tokens = _extract_prompt_tokens(response)
+        cached_prompt_tokens = _extract_cached_prompt_tokens(response)
         cleaned_text = _clean_model_text(response_text, effective_ext)
         if not cleaned_text:
             cleaned_text = "Модель вернула пустой ответ (нет содержимого)."
@@ -3120,7 +3141,7 @@ def _process_batch_pair(ctx, task_ctx, model, dl_lock, context_block=""):
                     retry_call = _batch_solve_handler(model)
                     retry_message = message
                     if truncated:
-                        retry_message += "\n" + _CUT_RETRY_INSTRUCTION[get_ui_language_suffix(ctx["ui_language"])]
+                        retry_message += "\n" + _CUT_RETRY_INSTRUCTION["en"]
                     retry_response = async_to_sync(retry_call)(
                         retry_message,
                         f"admin-batch-{ctx['user_id']}-{model['key']}-{ctx['run_id']}-{node_id}",
@@ -3130,6 +3151,7 @@ def _process_batch_pair(ctx, task_ctx, model, dl_lock, context_block=""):
                         return None
                     response_text, tokens = _extract_model_response(retry_response)
                     prompt_tokens = _extract_prompt_tokens(retry_response)
+                    cached_prompt_tokens += _extract_cached_prompt_tokens(retry_response)
                     cleaned_text = _clean_model_text(response_text, effective_ext)
                     if not cleaned_text:
                         cleaned_text = "Модель вернула пустой ответ (нет содержимого)."
@@ -3355,6 +3377,7 @@ def _process_batch_pair(ctx, task_ctx, model, dl_lock, context_block=""):
             "duration": duration,
             "tokens": tokens,
             "tokens_prompt": prompt_tokens,
+            "tokens_cached": cached_prompt_tokens,
             "short_response": short_response,
             "status": status,
             "verdict": verdict,
@@ -3476,7 +3499,7 @@ def _prompt_debug_text(prompt, task_ctx, task, pending_additions):
     from ai.services.prompt_debug import PROMPT_DEBUG_HEADER
 
     text = prompt.get_effective_text(
-        "Русский", task_ctx["prog_lang_name"], task_ctx["topic_name"], task.statement, "",
+        "English", task_ctx["prog_lang_name"], task_ctx["topic_name"], task.statement, "",
     )
     pending = []
     for addition in pending_additions:
@@ -3490,11 +3513,14 @@ def _prompt_debug_text(prompt, task_ctx, task, pending_additions):
     return text + "".join("\n- " + addition for addition in pending)
 
 
-def _accumulate_usage(usage, *, duration=0.0, tokens=0, prompt_tokens=0):
+def _accumulate_usage(usage, *, duration=0.0, tokens=0, prompt_tokens=0, tokens_cached=0):
     """Прибавить стоимость вызова к суммарному usage пары (in place)."""
     usage["duration"] = round(float(usage.get("duration") or 0) + float(duration or 0), 2)
     usage["tokens"] = int(usage.get("tokens") or 0) + int(tokens or 0)
     usage["prompt_tokens"] = int(usage.get("prompt_tokens") or 0) + int(prompt_tokens or 0)
+    cached_total = int(usage.get("tokens_cached") or 0) + int(tokens_cached or 0)
+    if cached_total or "tokens_cached" in usage:
+        usage["tokens_cached"] = cached_total
     return usage
 
 
@@ -3544,13 +3570,16 @@ def _propose_prompt_addition(ctx, model, task_ctx, item, prompt_text):
     response_text, tokens = _extract_model_response(response)
     usage["tokens"] = tokens or 0
     usage["prompt_tokens"] = _extract_prompt_tokens(response) or 0
+    cached_tokens = _extract_cached_prompt_tokens(response) or 0
+    if cached_tokens:
+        usage["tokens_cached"] = cached_tokens
     addition = sanitize_addition(_clean_model_text(response_text, ""))
     return addition, usage, ""
 
 
 def _prompt_debug_item(ctx, task_ctx, model, *, payload, result_obj, status, verdict,
                        failure_reason, short_response="", duration=0.0, tokens=0,
-                       prompt_tokens=0):
+                       prompt_tokens=0, tokens_cached=0):
     """result_item пары отладки в контракте batch-результата (UI общий)."""
     task = task_ctx["task"]
     return {
@@ -3564,6 +3593,7 @@ def _prompt_debug_item(ctx, task_ctx, model, *, payload, result_obj, status, ver
         "duration": duration,
         "tokens": tokens,
         "tokens_prompt": prompt_tokens,
+        "tokens_cached": tokens_cached,
         "short_response": short_response,
         "status": status,
         "verdict": verdict,
@@ -3902,6 +3932,7 @@ def _run_prompt_debug_attempts(ctx, task_ctx, model, dl_lock, prompt, payload, s
             duration=item.get("duration") or 0,
             tokens=item.get("tokens") or 0,
             prompt_tokens=item.get("tokens_prompt") or 0,
+            tokens_cached=item.get("tokens_cached") or 0,
         )
         solved = item.get("verdict") == _VERDICT_SOLVED
         state["solved"] = solved
@@ -4160,6 +4191,7 @@ def _attach_prompt_debug_verification(ctx, model, task_ctx, item):
         duration=item.get("duration") or 0,
         tokens=item.get("tokens") or 0,
         prompt_tokens=item.get("tokens_prompt") or 0,
+        tokens_cached=item.get("tokens_cached") or 0,
     )
     payload["usage"] = usage
     if item.get("result_id"):
@@ -4174,6 +4206,7 @@ def _attach_prompt_debug_verification(ctx, model, task_ctx, item):
     item["duration"] = usage["duration"]
     item["tokens"] = usage["tokens"]
     item["tokens_prompt"] = usage["prompt_tokens"]
+    item["tokens_cached"] = usage.get("tokens_cached") or 0
     ctx["prompt_debug_payloads"][key] = payload
     verdict = payload["verification"]["verdict"]
     _append_run_log(
@@ -4566,6 +4599,13 @@ def _finalize_batch_run(ctx, *, record_stats, rerun, rerun_pairs):
                 if not (row.get("_live") and not row.get("result_id"))
             ]
             report_source = db_results if rerun else (job.get("results") or [])
+            cache_line = _ollama_cache_stats_line(report_source)
+            if cache_line:
+                # Уже под _jobs_lock: _append_run_log звать нельзя (нереентерабельный).
+                job.setdefault("log_lines", []).append({
+                    "ts": time.time(), "text": cache_line,
+                })
+                job["updated_at_ts"] = time.time()
             job["report"] = _build_batch_report(
                 report_source,
                 run_topic_id=test_run.topic_id,

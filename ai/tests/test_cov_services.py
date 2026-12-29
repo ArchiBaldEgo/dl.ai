@@ -637,15 +637,15 @@ class MessageComposerCovTests(SimpleTestCase):
 
         builder = SolveModeBuilder()
         self.assertIn(
-            "на языке Pascal",
+            "in Pascal",
             builder._build_default_message("Russian", "Pascal", "", "M"),
         )
         self.assertEqual(
             builder._build_default_message("Russian", "", "", "M"),
-            "У меня есть задача по программированию. Реши задачу.\n\nЗадача:\nM",
+            "I have a programming problem. Solve it.\n\nProblem:\nM",
         )
         self.assertIn(
-            "J'ai un problème de programmation en Pascal, sujet T.",
+            "in Pascal, topic T",
             builder._build_default_message("Français", "Pascal", "T", "M"),
         )
 
@@ -653,14 +653,11 @@ class MessageComposerCovTests(SimpleTestCase):
         from ai.services.message_composer import FindErrorModeBuilder
 
         builder = FindErrorModeBuilder()
-        self.assertIn(
-            "I have a programming problem in Pascal, topic T.",
-            builder._build_default_message("English", "Pascal", "T", "M", "C"),
-        )
-        self.assertIn(
-            "J'ai un problème de programmation en Pascal, sujet T.",
-            builder._build_default_message("Français", "Pascal", "T", "M", "C"),
-        )
+        for lang in ("English", "Français"):
+            self.assertIn(
+                "I have a programming problem in Pascal, topic T.",
+                builder._build_default_message(lang, "Pascal", "T", "M", "C"),
+            )
 
     def test_compose_unknown_builder_and_register_builder(self):
         from ai.services.message_composer import (

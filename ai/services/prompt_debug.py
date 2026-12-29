@@ -201,7 +201,8 @@ def build_debug_message(
         f"{PROMPT_DEBUG_ADDITION_MAX} символов).\n"
         "— Только текст дополнения: без markdown, без списков, без примеров кода, "
         "без пояснений и без повторения уже сказанного.\n"
-        "— Формулируй как требование к модели («Проверяй…», «Учитывай…»), по-русски.\n\n"
+        "— Формулируй как требование к модели («Проверяй…», «Учитывай…»), "
+        "на английском языке (как и сам промпт).\n\n"
     )
     sections = [
         ("ТЕКУЩИЙ ПРОМПТ", current_prompt, 2200),
@@ -230,8 +231,10 @@ def build_debug_message(
 def resolve_edit_target(prompt) -> tuple[str, str]:
     """Куда писать дополнения и от какого текста отталкиваться.
 
-    Приоритет тот же, что у ``Prompt.get_effective_text``: заданный
-    ``prompt_text_override`` → ``shared_prompt`` → ``prompt_text_ru``.
+    Модель всегда получает английский текст промпта
+    (``Prompt.get_effective_text("English", ...)``), поэтому правим именно
+    его: заданный ``prompt_text_override`` → ``shared_prompt`` → английский
+    ``prompt_text_en`` (если заполнен), иначе fallback на ``prompt_text_ru``.
     Для общего промпта берётся СЫРОЙ текст (без подстановки плейсхолдеров),
     иначе ``{message}`` первого прогона навсегда застыло бы в override.
     """
@@ -239,8 +242,13 @@ def resolve_edit_target(prompt) -> tuple[str, str]:
         return "prompt_text_override", prompt.prompt_text_override
     if prompt.shared_prompt_id:
         shared = prompt.shared_prompt
-        base = get_localized_text(shared, "Русский", "prompt_text") or shared.prompt_text_ru
+        base = (
+            get_localized_text(shared, "English", "prompt_text")
+            or shared.prompt_text_ru
+        )
         return "prompt_text_override", base or ""
+    if (prompt.prompt_text_en or "").strip():
+        return "prompt_text_en", prompt.prompt_text_en
     return "prompt_text_ru", prompt.prompt_text_ru or ""
 
 

@@ -660,12 +660,9 @@ class PromptDefaultsAccessTests(_AdminViewRequestMixin, TestCase):
         bare = self._view_as_group("Эмуля-bare-td", [])
         self.assertNotIn("AiTestData", self._nav_tools(su, view_as_group=bare))
 
-class PromptTranslateTabsArityTests(SimpleTestCase):
-    """translateField(targetKey, sourceText) зовётся РОВНО двумя
-    аргументами (target, текст-источник). Раньше вызов шёл тремя
-    (kind, key, source.text): «kind» попадал в targetKey → сервер получал
-    target="name"/"text" и всегда отвечал 400 «Неизвестный целевой язык»
-    — автоперевод RU→EN/FR никогда не срабатывал."""
+class PromptTranslateTabsTests(SimpleTestCase):
+    """Табы RU/EN/FR в админке только переключают поля; перевод остальных
+    двух языков — фоновая задача сервера после сохранения (не Google/AJAX)."""
 
     def _source(self):
         from pathlib import Path
@@ -675,10 +672,14 @@ class PromptTranslateTabsArityTests(SimpleTestCase):
         )
         return path.read_text(encoding="utf-8")
 
-    def test_translate_field_called_with_two_args(self):
+    def test_tabs_switch_fields_without_client_translation(self):
         src = self._source()
-        self.assertIn("translateField(key, source.text)", src)
-        self.assertNotIn("translateField(kind, key", src)
+        self.assertIn("selectLang", src)
+        self.assertIn("form-row", src)
+        self.assertNotIn("translate-field", src)
+        self.assertNotIn("translateField", src)
+        self.assertNotIn("fetch(", src)
+        self.assertIn("переведутся автоматически после сохранения", src)
 
     def test_batch_results_template_renders_dl_link_and_interim_note(self):
         """Карточка результата: r.dl_url → ссылка в DL (escapeHtml НЕ нужен —

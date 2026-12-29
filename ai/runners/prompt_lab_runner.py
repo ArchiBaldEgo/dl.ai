@@ -608,12 +608,11 @@ def _compose_case_message(
     )
     if reference_used:
         fence = _code_fence(group.file_extension or ".mpc")
+        from ai.services.message_composer import _FIND_ERROR_REFERENCE_HEADER
         message = (
             f"{message}\n\n"
-            "Ниже — правильная реализация этой же задачи. Используй её только "
-            "как ориентир по смыслу/алгоритму; не копируй её и не считай "
-            "различия в стиле ошибками. Ошибки ищи в ошибочной программе выше.\n\n"
-            f"Правильная программа:\n```{fence}\n"
+            f"{_FIND_ERROR_REFERENCE_HEADER['English']}\n\n"
+            f"Correct program:\n```{fence}\n"
             f"{reference_code.rstrip()}\n```"
         )
     if include_eval_suffix:

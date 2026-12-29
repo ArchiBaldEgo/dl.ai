@@ -1792,7 +1792,7 @@ class BatchParallelWorkerTests(TransactionTestCase):
 
         # Ровно один авто-ретрай: второй вызов с припиской про лимит длины.
         self.assertEqual(len(calls), 2)
-        self.assertIn("лимитом длины", calls[1])
+        self.assertIn("cut off by the length limit", calls[1])
         run = AIModelTestRun.objects.get(run_id=run_id)
         row = AIModelTestResult.objects.get(run=run, model_key="Ollama_Test_Cut")
         self.assertEqual(row.verdict, "solved")
@@ -1834,7 +1834,7 @@ class BatchParallelWorkerTests(TransactionTestCase):
             arm_runner._jobs.pop(run_id, None)
 
         self.assertEqual(len(calls), 2)
-        self.assertIn("лимитом длины", calls[1])
+        self.assertIn("cut off by the length limit", calls[1])
         run = AIModelTestRun.objects.get(run_id=run_id)
         row = AIModelTestResult.objects.get(run=run, model_key="Web_Test_Cut")
         self.assertEqual(row.verdict, "solved")

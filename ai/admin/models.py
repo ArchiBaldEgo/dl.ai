@@ -75,6 +75,40 @@ from ..services.user_directory import (
 User = get_user_model()
 
 
+def _localized_fields_changed(form, field_bases):
+    changed = set(getattr(form, "changed_data", []) or [])
+    hits = set()
+    for base in field_bases:
+        for lang in ("ru", "en", "fr"):
+            name = f"{base}_{lang}"
+            if name in changed:
+                hits.add(name)
+    return hits
+
+
+def _schedule_background_translation(model_admin, request, obj, form, change, object_type):
+    """Поставить перевод остальных языков после сохранения объекта.
+
+    При редактировании переводим, только если изменилось хотя бы одно
+    локализованное поле (изменение привязки/режима перевод не запускает).
+    """
+    from ai.services.prompt_translation import OBJECT_SPECS, schedule_translation
+
+    changed_fields = _localized_fields_changed(form, OBJECT_SPECS[object_type])
+    if change and not changed_fields:
+        return None
+    task = schedule_translation(
+        obj, object_type, changed_fields=changed_fields if change else None,
+    )
+    if task is not None:
+        model_admin.message_user(
+            request,
+            "Перевод на остальные языки запущен в фоне — обновите страницу через несколько секунд.",
+            level="info",
+        )
+    return task
+
+
 class TopicInline(admin.TabularInline):
     model = Topic
     extra = 1
@@ -99,6 +133,12 @@ class _StaffOnlyAdminMixin:
         if self.ACCESS_KEY and not allowed:
             allowed = user_has_key(request.user, self.ACCESS_KEY)
         return allowed
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        _schedule_background_translation(
+            self, request, obj, form, change, "shared_prompt",
+        )
 
     def has_module_permission(self, request):
         return self._has_access(request)
@@ -146,19 +186,23 @@ class TopicAdmin(_StaffOnlyAdminMixin, admin.ModelAdmin):
 
     @admin.action(description="Автоперевод → EN / FR")
     def auto_translate_selected(self, request, queryset):
-        from ai.services.auto_translate import translate_object
-        translated, skipped, failed = 0, 0, 0
+        from ai.services.prompt_translation import schedule_translation
+
+        queued = 0
         for obj in queryset:
-            results = translate_object(obj, ["topic_name"])
-            for v in results.values():
-                if v.startswith("skipped"):
-                    skipped += 1
-                elif v == "failed":
-                    failed += 1
-                else:
-                    translated += 1
-        msg = f"Переведено: {translated}, пропущено: {skipped}, ошибок: {failed}"
-        self.message_user(request, msg, level=("success" if not failed else "warning"))
+            if schedule_translation(obj, "topic") is not None:
+                queued += 1
+        self.message_user(
+            request,
+            f"Поставлено в очередь на перевод: {queued}",
+            level="success" if queued else "warning",
+        )
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        _schedule_background_translation(
+            self, request, obj, form, change, "topic",
+        )
 
 
 class PromptUserIdFilter(admin.SimpleListFilter):
@@ -512,11 +556,11 @@ class PromptAdmin(FastChangelistAdminMixin, UniversalUserSearchMixin, admin.Mode
     def get_fieldsets(self, request, obj=None):
         # Локализованные поля (prompt_name_ru/en/fr, prompt_text_ru/en/fr)
         # рендерятся ЯЗЫКОВЫМИ ТАБАМИ RU/EN/FR (prompt_translate_tabs.js):
-        # на экране всегда 1 название + 1 textarea; при переключении таба
-        # пустой язык авто-переводится с заполненного (AJAX →
-        # translate-field/ → Google Translate). Базовые prompt_name /
-        # prompt_text (fallback для старых записей) и переопределение текста
-        # спрятаны в свёрнутый блок, чтобы не громоздить форму.
+        # на экране всегда 1 название + 1 textarea. Остальные 2 языка
+        # переводятся в фоне после сохранения (LLM, PromptTranslationTask).
+        # Базовые prompt_name / prompt_text (fallback для старых записей) и
+        # переопределение текста спрятаны в свёрнутый блок, чтобы не
+        # громоздить форму.
         main_fields = (
             "mode", "programming_language", "topic", "shared_prompt",
             "prompt_name_ru", "prompt_name_en", "prompt_name_fr",
@@ -546,11 +590,6 @@ class PromptAdmin(FastChangelistAdminMixin, UniversalUserSearchMixin, admin.Mode
         urls = super().get_urls()
         custom = [
             path(
-                "translate-field/",
-                self.admin_site.admin_view(self.admin_translate_field_view),
-                name="ai_prompt_translate_field",
-            ),
-            path(
                 "editor-search/",
                 self.admin_site.admin_view(self.editor_search_view),
                 name="ai_prompt_editor_search",
@@ -578,34 +617,6 @@ class PromptAdmin(FastChangelistAdminMixin, UniversalUserSearchMixin, admin.Mode
             text = f'{item["display"]} ({dl_id})' if dl_id else item["display"]
             results.append({"id": item["id"], "text": text})
         return JsonResponse({"results": results})
-
-    def admin_translate_field_view(self, request):
-        """AJAX-перевод для языковых табов формы промпта.
-
-        POST text + target (ru|en|fr) → Google Translate (deep-translator,
-        тот же сервис, что у массового автоперевода). Только для тех, кто
-        может редактировать промпты; /ai/admin/ исключён из RateLimitMiddleware.
-        """
-        from django.http import JsonResponse
-
-        if request.method != "POST":
-            return JsonResponse({"success": False, "error": "Метод не поддерживается"}, status=403)
-        if not self.has_change_permission(request):
-            return JsonResponse({"success": False, "error": "Нет прав на редактирование промптов"}, status=403)
-        text = (request.POST.get("text") or "").strip()
-        target = request.POST.get("target") or ""
-        if target not in ("ru", "en", "fr"):
-            return JsonResponse({"success": False, "error": "Неизвестный целевой язык"}, status=400)
-        if not text:
-            return JsonResponse({"success": False, "error": "Нет текста для перевода"}, status=400)
-        from ..services.auto_translate import translate_text
-        translated = translate_text(text, target)
-        if not translated:
-            return JsonResponse(
-                {"success": False, "error": "Сервис перевода недоступен, попробуйте позже"},
-                status=502,
-            )
-        return JsonResponse({"success": True, "text": translated})
 
     def get_readonly_fields(self, request, obj=None):
         if is_staff_or_superuser(request.user):
@@ -642,6 +653,9 @@ class PromptAdmin(FastChangelistAdminMixin, UniversalUserSearchMixin, admin.Mode
         super().save_model(request, obj, form, change)
         if not is_superuser_user(request.user):
             obj.editors.add(request.user)
+        _schedule_background_translation(
+            self, request, obj, form, change, "prompt",
+        )
 
     def export_prompts_csv(self, request, queryset):
         response = HttpResponse(content_type="text/csv")
@@ -669,19 +683,20 @@ class PromptAdmin(FastChangelistAdminMixin, UniversalUserSearchMixin, admin.Mode
 
     @admin.action(description="Автоперевод → EN / FR")
     def auto_translate_selected(self, request, queryset):
-        from ai.services.auto_translate import translate_object
-        translated, skipped, failed = 0, 0, 0
+        from ai.services.prompt_translation import schedule_translation
+
+        queued = 0
         for obj in queryset:
-            results = translate_object(obj, ["prompt_name", "prompt_text"])
-            for v in results.values():
-                if v.startswith("skipped"):
-                    skipped += 1
-                elif v == "failed":
-                    failed += 1
-                else:
-                    translated += 1
-        msg = f"Переведено: {translated}, пропущено: {skipped}, ошибок: {failed}"
-        self.message_user(request, msg, level=("success" if not failed else "warning"))
+            object_type = (
+                "shared_prompt" if isinstance(obj, SharedPrompt) else "prompt"
+            )
+            if schedule_translation(obj, object_type) is not None:
+                queued += 1
+        self.message_user(
+            request,
+            f"Поставлено в очередь на перевод: {queued}",
+            level="success" if queued else "warning",
+        )
 
     def programming_language_name(self, obj):
         # Язык промпта: приоритет у темы (тема всегда принадлежит языку);
@@ -761,19 +776,20 @@ class SharedPromptAdmin(FastChangelistAdminMixin, _StaffOnlyAdminMixin, admin.Mo
 
     @admin.action(description="Автоперевод → EN / FR")
     def auto_translate_selected(self, request, queryset):
-        from ai.services.auto_translate import translate_object
-        translated, skipped, failed = 0, 0, 0
+        from ai.services.prompt_translation import schedule_translation
+
+        queued = 0
         for obj in queryset:
-            results = translate_object(obj, ["prompt_name", "prompt_text"])
-            for v in results.values():
-                if v.startswith("skipped"):
-                    skipped += 1
-                elif v == "failed":
-                    failed += 1
-                else:
-                    translated += 1
-        msg = f"Переведено: {translated}, пропущено: {skipped}, ошибок: {failed}"
-        self.message_user(request, msg, level=("success" if not failed else "warning"))
+            object_type = (
+                "shared_prompt" if isinstance(obj, SharedPrompt) else "prompt"
+            )
+            if schedule_translation(obj, object_type) is not None:
+                queued += 1
+        self.message_user(
+            request,
+            f"Поставлено в очередь на перевод: {queued}",
+            level="success" if queued else "warning",
+        )
 
     def has_module_permission(self, request):
         return self._has_access(request)

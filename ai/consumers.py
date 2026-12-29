@@ -414,10 +414,15 @@ class MyConsumer(AsyncWebsocketConsumer):
         prog_lng_name, topic_name, prompt_name = await self.prompt_resolver.resolve_context_names(
             prog_lng_id, topic_id, prompt_id, language
         )
+        # В промпт модели подставляем английское название темы (стабильный
+        # префикс кэша); для логов/ленты остаётся локализованное topic_name.
+        _, model_topic_name = await self.prompt_resolver.resolve_model_names(
+            prog_lng_id, topic_id
+        )
 
         compose_data = {
             **data,
-            "topic_name": topic_name,
+            "topic_name": model_topic_name or topic_name,
             "programming_language_name": prog_lng_name or "",
         }
         message, log_mode = await self.composer.compose(compose_data, getattr(self, "old_language", None))

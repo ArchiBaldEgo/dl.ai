@@ -634,9 +634,9 @@ a.ai-docs-chapter:hover {
 
 /* ───────────── Языковые табы RU/EN/FR в форме промпта ───────────── */
 
-/* Вместо 3 полей названия + 3 textarea — 1 название + 1 textarea с табами
-   языков (prompt_translate_tabs.js); пустой язык авто-переводится AJAX-ом
-   с заполненного (PromptAdmin.admin_translate_field_view). */
+/* Языковые табы RU/EN/FR (prompt_translate_tabs.js) только показывают/
+   прячут строки полей; остальные языки переводит фоновая задача сервера
+   после сохранения (PromptTranslationTask). */
 .ai-lang-tabs {
   display: flex;
   flex-wrap: wrap;

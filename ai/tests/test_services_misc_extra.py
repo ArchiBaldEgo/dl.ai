@@ -934,12 +934,13 @@ class PromptResolverExtraTests(TestCase):
             programming_language_name="Pascal",
         )
         self.assertEqual(text, "Text EN Pascal")
+        # Модель всегда получает английский текст независимо от UI-языка.
         self.assertEqual(
             async_to_sync(resolver.resolve_text)(
-                str(self.prompt.pk), programming_language_name="Pascal",
-                allowed_mode="solve",
+                str(self.prompt.pk), ui_language="Русский",
+                programming_language_name="Pascal", allowed_mode="solve",
             ),
-            "Текст RU Pascal",
+            "Text EN Pascal",
         )
         # Чужой режим не применяется (защита от протухшего ai_state).
         self.assertIsNone(

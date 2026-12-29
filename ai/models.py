@@ -2885,4 +2885,61 @@ class EmailSubscriptions(models.Model):
   def __str__(self):
     return f"{self.user} — {self.get_subscription_type_display()}: Подписан"
 
+
+class PromptTranslationTask(models.Model):
+    """Фоновая задача перевода промпта/темы на другие языки (RU/EN/FR)."""
+
+    STATUS_PENDING = "pending"
+    STATUS_RUNNING = "running"
+    STATUS_DONE = "done"
+    STATUS_FAILED = "failed"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = (
+        (STATUS_PENDING, "В очереди"),
+        (STATUS_RUNNING, "В работе"),
+        (STATUS_DONE, "Готово"),
+        (STATUS_FAILED, "Ошибка"),
+        (STATUS_CANCELLED, "Отменена"),
+    )
+
+    OBJECT_PROMPT = "prompt"
+    OBJECT_SHARED_PROMPT = "shared_prompt"
+    OBJECT_TOPIC = "topic"
+    OBJECT_CHOICES = (
+        (OBJECT_PROMPT, "Промпт"),
+        (OBJECT_SHARED_PROMPT, "Общий промпт"),
+        (OBJECT_TOPIC, "Тема"),
+    )
+
+    object_type = models.CharField(max_length=16, choices=OBJECT_CHOICES)
+    object_id = models.PositiveIntegerField()
+    source_lang = models.CharField(max_length=2)
+    targets = models.JSONField(default=list)
+    source_hash = models.CharField(max_length=64)
+    status = models.CharField(
+        max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True,
+    )
+    error = models.TextField(blank=True, default="")
+    attempts = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "ai_prompttranslationtask"
+        verbose_name = "Задача перевода промпта"
+        verbose_name_plural = "Задачи перевода промптов"
+        ordering = ("id",)
+        indexes = [
+            models.Index(fields=["status", "id"], name="ai_prompttrans_status_idx"),
+            models.Index(
+                fields=["object_type", "object_id"], name="ai_prompttrans_object_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"{self.object_type}#{self.object_id} "
+            f"{self.source_lang} -> {','.join(self.targets or [])} [{self.status}]"
+        )
+
 # end of models.py

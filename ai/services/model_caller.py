@@ -85,12 +85,16 @@ class ModelCallResult:
         error_message: str = "",
         is_error: bool = False,
         prompt_tokens: Any = 0,
+        cached_prompt_tokens: Any = 0,
     ):
         self.response_text = response_text
         # tokens — токены ОТВЕТА (completion); prompt_tokens — токены ВХОДА.
         # Итог (prompt + completion) считается на странице «Контроль токенов».
         self.tokens = tokens
         self.prompt_tokens = prompt_tokens
+        # 6-й элемент хендлеров, поддерживающих prefix-cache (Ollama):
+        # сколько токенов промпта взято из серверного кэша. У остальных 0.
+        self.cached_prompt_tokens = cached_prompt_tokens
         self.model_title = model_title
         self.error_message = error_message
         self.is_error = is_error
@@ -183,6 +187,7 @@ class ModelCaller:
         """
         is_error = False
         prompt_tokens = 0
+        cached_prompt_tokens = 0
         tokens = 0
         if isinstance(response, tuple):
             response_text = response[0] if len(response) > 0 else ""
@@ -190,6 +195,9 @@ class ModelCaller:
             # 5-й элемент кортежа — токены промпта (учёт prompt+completion).
             if len(response) > 4:
                 prompt_tokens = response[4] or 0
+            # 6-й (опционально) — кэшированные токены промпта (Ollama).
+            if len(response) > 5:
+                cached_prompt_tokens = response[5] or 0
             # Clients signal a 200-OK-but-error body (rate limit, «все боты
             # заняты», parse failure, …) via a 3rd tuple element = True. This
             # is the structured signal that replaces log_writer's text-marker
@@ -213,6 +221,7 @@ class ModelCaller:
             response_text=response_text,
             tokens=tokens,
             prompt_tokens=prompt_tokens,
+            cached_prompt_tokens=cached_prompt_tokens,
             model_title=title,
             is_error=is_error,
         )

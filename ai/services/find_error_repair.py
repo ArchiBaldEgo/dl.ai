@@ -128,7 +128,7 @@ def build_repair_message(
         from .language_requirements import language_requirements
 
         requirements = language_requirements(
-            file_extension=ext, ui_suffix="ru",
+            file_extension=ext, ui_suffix="en",
         )
         if requirements:
             parts.append(requirements)
