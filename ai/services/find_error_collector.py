@@ -20,6 +20,7 @@ import json
 import re
 from datetime import datetime
 
+from django.db import IntegrityError
 from django.utils import timezone
 
 from ai.models import (
@@ -37,6 +38,7 @@ SOURCE_SOLVE_DL = "solve_dl"
 SOURCE_ARM_BATCH = "arm_batch"
 SOURCE_DL_API = "dl_api"
 SOURCE_ARCHIVE = "archive"
+NOTES_MAX_CHARS = 8000
 
 _SLUG_RE = re.compile(r"[^0-9A-Za-zА-Яа-яЁё_.-]+")
 
@@ -179,22 +181,35 @@ def collect_failed_case(
         )
 
         case = FindErrorCase.objects.filter(source_ref=case_ref).first()
+        created = False
         if case is None:
             short_model = _slug(model_key or model_title or source, limit=24)
-            case = FindErrorCase.objects.create(
-                group=group,
-                name=f"auto_{short_model}_{digest[:8]}",
-                source_ref=case_ref,
-                code=code,
-                status=FindErrorCase.STATUS_DRAFT,
-                source_hash=digest,
-                notes=notes_add,
-                created_by=created_by if getattr(created_by, "pk", None) else None,
-            )
-        else:
-            # Дописываем заметку (история попыток), код не меняем — он тот же.
+            try:
+                case = FindErrorCase.objects.create(
+                    group=group,
+                    name=f"auto_{short_model}_{digest[:8]}",
+                    source_ref=case_ref,
+                    code=code,
+                    status=FindErrorCase.STATUS_DRAFT,
+                    source_hash=digest,
+                    notes=notes_add,
+                    created_by=created_by if getattr(created_by, "pk", None) else None,
+                )
+                created = True
+            except IntegrityError:
+                case = FindErrorCase.objects.filter(source_ref=case_ref).first()
+        if case is None:
+            return None
+        if not created:
             existing_notes = (case.notes or "").strip()
-            case.notes = (existing_notes + "\n\n" + notes_add).strip() if existing_notes else notes_add
+            combined = (existing_notes + "\n\n" + notes_add).strip() if existing_notes else notes_add
+            while len(combined) > NOTES_MAX_CHARS:
+                idx = combined.find("\n\n[auto:")
+                if idx == -1:
+                    combined = combined[-NOTES_MAX_CHARS:]
+                    break
+                combined = combined[idx + 2:]
+            case.notes = combined
             case.save(update_fields=["notes", "updated_at"])
 
         # Метки: только если их ещё нет (ручные правки не трогаем).
@@ -268,14 +283,15 @@ def collect_from_task_solution(
     course_id=None,
     dl_test_data: str = "",
     extra_notes: str = "",
+    queue_id=None,
 ) -> FindErrorCase | None:
-    """Обёртка для ручной отправки из «Реши задачу» (TaskSolution)."""
     if solution is None:
         return None
     verdict = getattr(solution, "verdict", "") or ""
     if verdict == "passed":
         return None
-    notes = f"queue_id={getattr(solution, 'queue_id', None)}"
+    qid = queue_id if queue_id is not None else getattr(solution, "queue_id", None)
+    notes = f"queue_id={qid}"
     if extra_notes:
         notes = f"{notes}; {extra_notes}"
     return collect_failed_case(
@@ -329,7 +345,10 @@ def collect_from_arm_result(result, *, task=None, course_id=None) -> FindErrorCa
         dl_test_data=getattr(result, "dl_test_data", "") or "",
         verdict=getattr(result, "verdict", "") or "",
         created_by=None,
-        extra_notes=f"run={getattr(result, 'run_id', None) or getattr(getattr(result, 'run', None), 'run_id', '')}",
+        extra_notes=(
+            f"run={getattr(result, 'run_id', None) or getattr(getattr(result, 'run', None), 'run_id', '')}; "
+            f"queue_id={getattr(result, 'dl_queue_id', None)}"
+        ),
     )
 
 def collect_from_dl_api(

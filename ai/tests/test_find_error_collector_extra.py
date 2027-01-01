@@ -584,3 +584,66 @@ class CollectFromDlApiTests(TestCase):
         self.assertEqual(case.group.statement, "")
         self.assertEqual(case.group.topic_name, "")
         self.assertEqual(case.group.source_ref, "auto/dl_api/999/no-lang/no-topic")
+
+class _QueueIdAndIntegrityTests(TestCase):
+    def test_task_solution_queue_id_passed_explicitly(self):
+        from types import SimpleNamespace
+        from ai.services.find_error_collector import collect_from_task_solution
+        sol = SimpleNamespace(
+            code="int main(){return 1;}",
+            verdict="failed",
+            task_node_id=999,
+            course_id=1,
+            programming_language_id=None,
+            topic_name="",
+            model_key="m",
+            model_title="M",
+            dl_comment="wrong",
+            queue_id=None,
+            created_by=None,
+        )
+        case = collect_from_task_solution(sol, queue_id=4242)
+        self.assertIsNotNone(case)
+        self.assertIn("queue_id=4242", case.notes)
+
+    def test_integrity_error_falls_back_to_existing(self):
+        from unittest.mock import patch
+        from django.db import IntegrityError
+        from ai.services.find_error_collector import collect_failed_case
+        first = collect_failed_case(
+            code="int main(){return 2;}",
+            source="find_error",
+            model_key="m2",
+            parsed_codes=[3],
+        )
+        self.assertIsNotNone(first)
+        with patch.object(
+            type(first), "objects", wraps=type(first).objects
+        ) as _m, patch(
+            "ai.models.FindErrorCase.objects.create",
+            side_effect=IntegrityError("dup"),
+        ):
+            again = collect_failed_case(
+                code="int main(){return 2;}",
+                source="find_error",
+                model_key="m2",
+                parsed_codes=[3],
+            )
+        self.assertIsNotNone(again)
+        self.assertEqual(again.pk, first.pk)
+
+    def test_notes_are_capped(self):
+        from ai.services.find_error_collector import collect_failed_case, NOTES_MAX_CHARS
+        code = "int main(){return 3;}"
+        for i in range(50):
+            collect_failed_case(
+                code=code,
+                source="find_error",
+                model_key="m3",
+                extra_notes=f"iter={i}; " + ("x" * 500),
+            )
+        case = FindErrorCase.objects.filter(source_hash__isnull=False).filter(
+            code=code
+        ).first()
+        self.assertIsNotNone(case)
+        self.assertLessEqual(len(case.notes or ""), NOTES_MAX_CHARS)
