@@ -8,7 +8,7 @@ Task, AIRequestLog, AIModelTestRun и др.
 import csv
 import copy
 
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
 from django.contrib.admin.utils import flatten_fieldsets
 from django.contrib.admin.widgets import (
@@ -104,7 +104,8 @@ def _schedule_background_translation(model_admin, request, obj, form, change, ob
         model_admin.message_user(
             request,
             "Перевод на остальные языки запущен в фоне — обновите страницу через несколько секунд.",
-            level="info",
+            level=messages.INFO,
+            fail_silently=True,
         )
     return task
 

@@ -71,3 +71,6 @@ logs/
 
 bot/worker/logs/
 bot/worker/logs/*backup.env
+
+# Дампы памяти упавших процессов (WSL/докер)
+core.[0-9]*

@@ -39,7 +39,10 @@ class SchedulerCommandTests(SimpleTestCase):
             cmd = scheduler.Command(stdout=out)
             cmd.handle()
         cls.assert_called_once()
-        fake_scheduler.add_job.assert_called_once()
+        job_ids = [call.kwargs.get("id") for call in fake_scheduler.add_job.call_args_list]
+        self.assertEqual(len(job_ids), 2)
+        self.assertIn("prompt_translations", job_ids)
+        self.assertIn("weekly", job_ids)
         fake_scheduler.start.assert_called_once()
         self.assertIn("APScheduler started", out.getvalue())
 
